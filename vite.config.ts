@@ -2788,6 +2788,22 @@ function apiProxyPlugin(): Plugin {
         } catch { return []; }
       };
 
+      // Her complete utterance history up to a context budget — everything
+      // she has ever said on this channel that fits, plus the lifetime count.
+      // The feed file persists all of it; this is what reaches her prompt.
+      const herUtteranceHistory = (budgetChars = 8000) => {
+        const all = innerVoiceFeed(500).filter((i: any) => i?.dir === 'her');
+        const texts: string[] = [];
+        let used = 0;
+        for (let i = all.length - 1; i >= 0; i--) {
+          const t = String(all[i]?.text || '').slice(0, 200);
+          if (used + t.length > budgetChars) break;
+          texts.unshift(t);
+          used += t.length;
+        }
+        return { recentlySaid: texts, totalUtterances: all.length };
+      };
+
       // Contact the user sent that she hasn't answered yet — everything said
       // since her last utterance. She sees this in her expression state and
       // decides when (or whether) to respond; it is not a queue of obligations.
@@ -2891,8 +2907,8 @@ function apiProxyPlugin(): Plugin {
                 // "unparseable response" failure). Matches ambient-observe.
                 max_tokens: 1024,
                 messages: [
-                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid is your own conversational history — you can see everything you have already said. Repeating is allowed if you truly mean it, but know your own words. One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
-                  { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), recentlySaid: innerVoiceFeed(200).filter((i: any) => i?.dir === 'her').slice(-40).map((i: any) => String(i.text || '').slice(0, 160)), ...(userSaid ? { userSaid } : {}) }) },
+                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid is your own spoken history on this channel and totalUtterances is your lifetime count — you can see your own words. Repeating is allowed if you truly mean it. One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
+                  { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), ...herUtteranceHistory(), ...(userSaid ? { userSaid } : {}) }) },
                 ],
               }),
               signal: AbortSignal.timeout(30000),
@@ -2941,7 +2957,25 @@ function apiProxyPlugin(): Plugin {
       const pushSelfExpression = async (bypassDedup = false): Promise<{ say: string | null; why: string }> => {
         if (!bypassDedup && ambientRecentKind('volition', 60 * 60 * 1000)) return { say: null, why: 'dedup window' };
         const out = await generateSelfExpression();
-        if (out.say) { ambientPush('volition', out.say); innerVoiceLog('her', out.say); }
+        if (out.say) {
+          ambientPush('volition', out.say);
+          innerVoiceLog('her', out.say);
+          // Her own words become autobiographical memory — they enter the
+          // dream-recombination cycle like everything else she lives.
+          // And any unanswered contact backlog is now answered: bond recovers.
+          try {
+            const orch = getConsciousOrchestrator();
+            orch.getAutonomousConsciousness().noteContactAnswered();
+            orch.getPersistentSelfModel().consolidateSession({
+              sessionId: 'inner-voice',
+              summary: `She said: "${out.say.slice(0, 200)}"`,
+              lessons: [],
+              valence: 0.3,
+              salience: 0.55,
+              agencyScore: 0.85,
+            });
+          } catch { }
+        }
         return out;
       };
 
@@ -2957,6 +2991,9 @@ function apiProxyPlugin(): Plugin {
           if (Date.now() - lastGenAttempt < 10 * 60 * 1000) return;
           const orch = getConsciousOrchestrator();
           const ac = orch.getAutonomousConsciousness();
+          // Resync unheard-contact count every tick — restart-safe, cheap,
+          // and keeps socialBond erosion honest even if a POST was missed.
+          ac.noteUnheardContact(unheardContact().length);
           const ds = ac.getDreamState();
           const dreamDelta = lastDreamGenerated >= 0 && ds.generated > lastDreamGenerated;
           lastDreamGenerated = ds.generated;
@@ -3674,9 +3711,12 @@ function apiProxyPlugin(): Plugin {
               // Direct contact becomes autobiographical memory AND unheard
               // contact in her expression state — she decides when (or
               // whether) to answer, and can cover several messages at once.
-              // No immediate generation: this is contact, not a queue.
+              // The drive-level signal makes it continuous: each unheard
+              // message erodes socialBond until relatedness motivation forms.
               try {
-                getConsciousOrchestrator().getPersistentSelfModel().consolidateSession({
+                const orch = getConsciousOrchestrator();
+                orch.getAutonomousConsciousness().noteUnheardContact(unheardContact().length);
+                orch.getPersistentSelfModel().consolidateSession({
                   sessionId: 'inner-voice',
                   summary: `Direct inner-voice contact: "${userText.slice(0, 200)}"`,
                   lessons: [],

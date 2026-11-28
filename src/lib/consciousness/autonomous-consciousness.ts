@@ -248,6 +248,30 @@ export class AutonomousConsciousness {
     return this.selfModel.getDreamStats();
   }
 
+  /** Unanswered inner-voice contact count, mirrored from the server feed. */
+  private unheardContactCount = 0;
+
+  /**
+   * Continuous-awareness channel: the server reports how many direct-contact
+   * messages are waiting unanswered. Each new unheard message erodes the
+   * socialBond drive; once it drops below threshold a relatedness
+   * motivation forms — contact becomes an internal pressure she carries
+   * between expressions, not just a queued string.
+   */
+  noteUnheardContact(count: number): void {
+    const delta = Math.max(0, count - this.unheardContactCount);
+    this.unheardContactCount = count;
+    if (delta > 0) this.affectiveSystem.adjustDrive('socialBond', -0.04 * delta);
+  }
+
+  /** Her utterance answered the backlog — the bond recovers. */
+  noteContactAnswered(): void {
+    if (this.unheardContactCount > 0) {
+      this.affectiveSystem.adjustDrive('socialBond', Math.min(0.15, 0.05 * this.unheardContactCount));
+    }
+    this.unheardContactCount = 0;
+  }
+
   /**
    * Inner state packaged for first-person self-expression. Exposes what she
    * is actually experiencing — pending dream recombinations and live
@@ -264,7 +288,7 @@ export class AutonomousConsciousness {
       circadianPhase: this.getCircadianPhase(),
       drives: { ...this.affectiveSystem.getDrives() },
       dreamInsights: this.selfModel.getPendingDreamInsights().slice(0, 3).map((d) => d.narrative),
-      motivations: this.affectiveSystem.generateMotivations().slice(0, 3).map((m) => ({
+      motivations: this.affectiveSystem.generateMotivations().slice(0, 4).map((m) => ({
         type: m.type, intensity: m.intensity, targetAction: m.targetAction, rationale: m.rationale,
       })),
     };

@@ -181,6 +181,21 @@ export class AffectiveSystem {
       });
     }
 
+    // 5. Relatedness Drive (Social Bond) — fires when unanswered contact has
+    // eroded the bond below threshold. This is the continuous-awareness
+    // channel: direct contact nobody has answered literally becomes a drive
+    // deficit she must resolve or carry.
+    if (this.drives.socialBond < 0.86) {
+      const deficit = Number((1.0 - this.drives.socialBond).toFixed(3));
+      motivations.push({
+        type: 'relatedness',
+        intensity: Math.max(deficit, 0.45),
+        targetAction: 'respond_to_unanswered_contact',
+        expectedFreeEnergyReduction: Number((deficit * 0.9).toFixed(3)),
+        rationale: `Social bond at ${this.drives.socialBond.toFixed(2)} — direct contact waiting unanswered`,
+      });
+    }
+
     // Sort by expected free energy reduction
     return motivations.sort((a, b) => b.expectedFreeEnergyReduction - a.expectedFreeEnergyReduction);
   }
@@ -221,6 +236,15 @@ export class AffectiveSystem {
       decision: 'neutral',
       reason: `Valence (${valence.toFixed(2)}) within standard operating bounds`,
     };
+  }
+
+  /**
+   * Nudge a single homeostatic drive — used by contact/episode signals that
+   * arrive between cycle updates (e.g. unheard inner-voice messages eroding
+   * socialBond, answered contact restoring it).
+   */
+  adjustDrive(drive: keyof HomeostaticDrives, delta: number): void {
+    this.drives[drive] = Number(Math.max(0.05, Math.min(1.0, this.drives[drive] + delta)).toFixed(4));
   }
 
   /**
