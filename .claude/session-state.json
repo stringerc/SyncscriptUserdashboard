@@ -1,20 +1,18 @@
 {
-  "timestamp": "2026-11-23T08:04:15Z",
-  "session_id": "a1cc2de2-c71a-47eb-aec3-99280053f971",
+  "timestamp": "2026-11-26T03:01:11Z",
+  "session_id": "5094147f-6a54-4305-b0a6-e1f37f8fd891",
   "cwd": "/Users/Apple/syncscript",
   "product_rank_a": "SESSION_START.md + MEMORY.md (product)",
   "git": {
     "branch": "security-hardening",
-    "uncommitted": " M .claude/active-task.md\n M .claude/session-state.json\n M .cortex/bus/state.json\n M MEMORY.md\n M SESSION_START.md\n D build/index.html\n M dream-log.md\n M morning-briefing.md\n M node_modules/.package-lock.json\n M node_modules/.vite/deps/@radix-ui_react-avatar@1__1__3.js\n M node_modules/.vite/deps/@radix-ui_react-slot@1__1__2.js\n M node_modules/.vite/deps/_metadata.json\n M node_modules/.vite/deps/class-variance-authority@0__7__1.js\n M node_modules/.vite/deps/clsx.js\n M node_modules/.vite/deps/lucide-react.js\n M node_modules/.vite/deps/motion_react.js\n M node_modules/.vite/deps/react-dom_client.js\n M node_modules/.vite/deps/react-router-dom.js\n M node_modules/.vite/deps/react.js\n M node_modules/.vite/deps/react_jsx-dev-runtime.js",
-    "recent_commits": "8390266f Inner speech: verbal reasoning inside the cognitive loop\n936fcf3d Voice-turn forensics: error beacon + honest provider-exhaustion fallback\n2374257c Social embodiment: commitment ledger, trust priors, shared utility\nc952a275 Memory consolidation: offline dreaming \u2014 thread rewiring, pattern mining, hypotheses\n4b8e06fb Active inference planner: counterfactual rollouts scored by world model"
+    "uncommitted": " M .claude/active-task.md\n M .claude/session-state.json\n M .cortex/bus/state.json\n M MEMORY.md\n M SESSION_START.md\n M build/index.html\n M dream-log.md\n M morning-briefing.md\n M node_modules/.package-lock.json\n M node_modules/.vite/deps/@radix-ui_react-avatar@1__1__3.js\n M node_modules/.vite/deps/_metadata.json\n M package-lock.json\n M src/components/cortex/CortexCoreScene.tsx\n M src/components/cortex/useVisualizerVoice.ts\n M src/lib/cortex-webcam-parallax.ts\n?? .cortex/mission/\n?? .cortex/ops/\n?? .cortex/tasks/\n?? <original_target_path>\n?? <target-file-path>",
+    "recent_commits": "e86283bc Breath v2: richer experience inputs, adaptive veto band, episode themes, trails\n7fce42ac Persist self-model snapshot to disk — close the amnesia gap\n54b8837b Complete the consciousness breath: VetoAgent, self-model loop, same-cycle phi recovery, 3D viz\nfbfda4d3 Surface consciousness breath on the visualizer HUD\n5b109a9f Arm autonomous consciousness loop — GAL breathes continuously"
   },
   "recent_files": [
     "/Users/Apple/.claude/CLAUDE.md",
     "/Users/Apple/AGENTS.md",
     "/Users/Apple/CONSOLIDPVE_DOCUMENTATION/PROCEDURES_CONSOLIDPVE.md"
   ],
-  "active_task": "# Sticky active task (auto \u2014 do not treat as Rank A product history)  # Sticky active task (auto \u2014 do not treat as Rank A product history)  # Active task \u2014 splat visualizer  voice arbitration (2026-11-20)  STATUS: Phases 1-5 of EXTERNAL_STACK_DEEP_DIVE.md shipped  stress-tested. Prod build green (0b0e6742), verify:cortex full pass, inspect eval 6/6 @1.000. See bottom of file for final verifi",
-  "agent_intents": "",
-  "last_session_note": "2026-11-23d: aesthetic.ts (parsimony/coherence/resonance/grace scoring, wired into simulator), constitution adjudicateConflicts (irreversibility\u2192stakes\u2192priority moral weight), generative-dream.ts (synthetic scenario stress-testing, 15 dreams found orchestrate\u2192hostLoad fault line x8), TTS truncation heuristic (expected-bytes + hot-tail RMS).",
-  "updated_at": "2026-11-23T09:01:31.166229"
+  "active_task": "# Active task — Cortex Gazette morning brief (2026-11-25) STATUS: DONE — verified, pending user review/merge.  src/lib/cortex-morning-brief.ts — phoneText is now a plain iMessage dition (no ■/•/✗/markdown noise), watch items deduped by ",
+  "agent_intents": ""
 }

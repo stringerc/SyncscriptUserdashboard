@@ -100,6 +100,18 @@ export interface Task {
   isScheduled?: boolean; // True if task has been placed on calendar
   scheduledEventId?: string; // ID of the calendar event created from this task
   scheduledTime?: Date; // When it was scheduled (for unscheduling back to original state)
+
+  // Milestone-step nesting (event modal treats subtasks as milestones with steps)
+  steps?: Array<{
+    id: string;
+    title: string;
+    completed: boolean;
+    assignedTo?: { name: string; image?: string; fallback?: string } | Array<{ name: string; image?: string; fallback?: string }>;
+    completedBy?: string | null;
+    completedAt?: string | null;
+  }>;
+  completedBy?: string | null;
+  completedAt?: string | null;
   
   // Categorization
   category?: string;

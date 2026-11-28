@@ -651,6 +651,7 @@ export interface TaskEditHistory {
 export type CommentReactionType = '👍' | '❤️' | '🎉' | '😄' | '👀' | '🚀';
 
 export interface CommentReaction {
+  id?: string;
   emoji: CommentReactionType;
   userId: string;
   userName: string;
@@ -707,7 +708,11 @@ export interface TaskActivity {
 }
 
 export interface TaskWatcher {
+  id?: string;
+  taskId?: string;
   userId: string;
+  addedAt?: string;
+  addedBy?: string;
   userName: string;
   userImage?: string;
   userFallback?: string;
@@ -730,6 +735,12 @@ export interface TaskDependency {
   taskId?: string;
   dependentTaskId: string;
   dependsOnTaskId: string;
+  /** @deprecated legacy alias for dependsOnTaskId */
+  fromTaskId?: string;
+  /** @deprecated legacy alias for dependentTaskId */
+  toTaskId?: string;
+  createdAt?: string;
+  createdBy?: string;
   dependsOn?: string;
   type: DependencyType;
   lag?: number;

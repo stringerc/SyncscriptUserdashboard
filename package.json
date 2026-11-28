@@ -297,7 +297,7 @@
     "setup:engram:minimal": "bash ./integrations/engram-up-minimal.sh",
     "bringup:engram:tunnel": "bash ./scripts/bringup-engram-tunnel-supabase.sh",
     "bringup:hermes:tunnel": "bash ./scripts/bringup-hermes-tunnel-supabase.sh",
-    "bringup:hermes:target": "bash -c 'test -n \"${HERMES_BASE_URL_TARGET:-}\" || { echo \"Set HERMES_BASE_URL_TARGET=https://… (stable executor URL)\"; exit 1; }; exec bash ./scripts/bringup-hermes-tunnel-supabase.sh'",
+    "bringup:hermes:target": "bash -c 'test -n \"${HERMES_BASE_URL_TARGET:-}\" || { echo \"Set HERMES_BASE_URL_TARGET=https://\u2026 (stable executor URL)\"; exit 1; }; exec bash ./scripts/bringup-hermes-tunnel-supabase.sh'",
     "doc:agent-playbooks": "node -e \"console.log(require('fs').readFileSync('integrations/agent-playbooks/README.md','utf8'))\"",
     "verify:hermes:edge-live": "ENGRAM_LIVE_USE_DEFAULT_PROJECT_URL=1 node scripts/verify-hermes-edge-live.mjs",
     "verify:openclaw:edge-live": "node scripts/verify-openclaw-edge-live.mjs",
@@ -318,7 +318,7 @@
     "runbook:kokoro:named-tunnel": "cat deploy/kokoro-tts-ec2/NAMED_TUNNEL_SETUP_RUNBOOK.md",
     "runbook:oracle:syncscript": "cat deploy/oracle/README.md",
     "oracle:quickstart": "cat deploy/oracle/QUICKSTART.md",
-    "oracle:env:copy-example": "node -e \"const fs=require('fs');const p='deploy/oracle/env.local';if(fs.existsSync(p)){console.log('deploy/oracle/env.local already exists — edit it or remove to recopy');process.exit(0);}fs.copyFileSync('deploy/oracle/env.local.example',p);console.log('Created deploy/oracle/env.local — fill OCIDs, fingerprint, OCI_KEY_FILE, then: npm run oracle:config:generate');\"",
+    "oracle:env:copy-example": "node -e \"const fs=require('fs');const p='deploy/oracle/env.local';if(fs.existsSync(p)){console.log('deploy/oracle/env.local already exists \u2014 edit it or remove to recopy');process.exit(0);}fs.copyFileSync('deploy/oracle/env.local.example',p);console.log('Created deploy/oracle/env.local \u2014 fill OCIDs, fingerprint, OCI_KEY_FILE, then: npm run oracle:config:generate');\"",
     "oracle:config:generate": "bash deploy/oracle/scripts/generate-oci-config.sh",
     "oracle:config:verify": "bash deploy/oracle/scripts/oci-verify-connection.sh",
     "oracle:retry-a1-launch": "bash deploy/oracle/scripts/retry-launch-a1.sh",
@@ -481,6 +481,7 @@
     "test:cortex:live-practice": "node scripts/cortex-live-browser-practice.mjs",
     "test:cortex:complex-browser": "node scripts/cortex-complex-browser-battery.mjs",
     "test:consciousness:roadmap": "npx vitest run src/lib/__tests__/consciousness-roadmap-integration.test.ts",
-    "stress:consciousness:roadmap": "npx tsx scripts/stress-test-conscious-roadmap.ts"
+    "stress:consciousness:roadmap": "npx tsx scripts/stress-test-conscious-roadmap.ts",
+    "typecheck:changed": "node scripts/typecheck-changed.mjs"
   }
 }

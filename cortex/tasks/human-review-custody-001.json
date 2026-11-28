@@ -1,0 +1,23 @@
+{
+  "task_id": "human-review-custody-001",
+  "goal_id": "custody-daughter-001",
+  "type": "human_review",
+  "priority": "critical",
+  "status": "dispatched",
+  "dispatched_at": "2026-11-18T18:55:00.000Z",
+  "deadline": "2026-11-19T18:55:00.000Z",
+  "reviewer": {
+    "role": "qualified_family_law_attorney",
+    "qualifications": ["bar_admitted", "family_law_specialist", "custody_case_experience"]
+  },
+  "scope": {
+    "goal": "Get custody of my daughter back",
+    "constraints": ["one goal only", "no scope expansion", "24h deadline"],
+    "non_goals": ["legal_advice", "emotional_counseling", "family_mediation", "unrelated_matters"]
+  },
+  "deliverables": [
+    "written_resolution_notice",
+    "recorded_decision_in_episodic_memory"
+  ],
+  "verification": "receipt_of_written_confirmation_or_recorded_decision"
+}

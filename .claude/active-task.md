@@ -1,35 +1,31 @@
-# Active task — claim-check gate (ironclad grounding) (2026-11-24)
-STATUS: DONE — pending commit.
+# Active task — Cortex Gazette morning brief (2026-11-25)
+STATUS: DONE — verified, pending user review/merge.
 
-src/lib/cortex-agent/claim-check.ts — deterministic post-generation fact
-gate. Scans every agentic reply for CHECKABLE live-state claims and
-appends a deterministic correction when they mismatch measured truth:
-- port claims vs actual server port
-- "N/M SLOs" / "N SLOs passing" vs resilience-report.json
-- "N dirty/modified files" vs git status --porcelain
-- "N% free/headroom" vs memory_pressure (honest macOS metric)
-- file-exists claims vs workspace-root resolution (incl. one-level
-  subdirectory scan, case-insensitive)
-- file-missing claims ("X doesn't exist", "no X file") — inverse check:
-  flags when the file DOES exist under a known root
-Vitals cached 30s; every scan logged to .cortex-runtime/claim-check.jsonl.
-Ambiguous prose ("provider degraded") deliberately unchecked — false
-corrections would be their own dishonesty.
+src/lib/cortex-morning-brief.ts — phoneText is now a plain iMessage
+dition (no ■/•/✗/markdown noise), watch items deduped by
+severity+normalized text, cap-aware trimming at PHONE_CAP=3800.
+printHtml is now "The Cortex Gazette" newspaper edition: masthead,
+dateline with Edition No., deterministic section headlines, lead-story
+fallback chain, desks/right rail/colophon, print-color-adjust:exact,
+self-contained serif/sans stacks, esc() escaping throughout.
 
-Wired at both reply paths: inbound bridge (reply corrected before
-cache store + audit) and voice SSE (correction rides the token stream).
+src/lib/__tests__/cortex-morning-brief.test.ts — focused coverage for
+phone cleanliness, dedupe, cap behavior, newspaper markers, escaping.
+
+scripts/cortex-morning-deliver.mjs — local-only (gitignored via
+scripts/*) prep appendix now flows after the colophon onto following
+pages before </body>.
 
 Verified:
-- Unit: synthetic replay of Cortex's actual bad reply flagged ALL 5
-  errors (port 5180, 10/10 SLOs, 26 dirty, 98% mem, launch_plan.md
-  missing) with correct actuals; clean text → 0 flags.
-- Live E2E: inbound "status check" → she called system_vitals +
-  list_dir unprompted and answered CORRECTLY (5173, 13/13 SLOs,
-  LAUNCH_PLAN.md in cortex-repos). claim-check logged flagged:0.
-- Typecheck clean, resilience 13/13.
+- npx vitest run src/lib/__tests__/cortex-morning-brief.test.ts — 23/23 pass
+- npm run guard:cortex-typecheck — PASSED
+- node --check scripts/cortex-morning-deliver.mjs — OK
+- headless Chrome sample render /tmp/cortex-gazette-sample.pdf — 1 page
 
-The loop is now: prompt rules steer → tools give truth → gate catches
-what slips. Three layers, last one deterministic.
+Notes:
+- spec/plan under docs/superpowers are gitignored (docs/); deliver script is gitignored (scripts/*).
+- unrelated commit ff5c5658 sits inside review range e8431fc..54e6fd7 (Discord relay, not this plan).
+- deferred minors logged in .superpowers/sdd/2026-11-25-cortex-gazette-morning-brief/progress.md
 
-updated: 2026-11-24T03:10:00Z
+updated: 2026-11-26T00:15:46Z
 cwd: /Users/Apple/syncscript

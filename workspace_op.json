@@ -1,0 +1,1 @@
+{"op":"write","ns":"agent:antigravity:policy","key":"bandit:orchestrate","value":{"arms":{"balanced":{"pulls":5,"rewardSum":4},"cheap-fast":{"pulls":17,"rewardSum":14}},"updatedAt":1795576392530,"lastArm":"cheap-fast"},"expectVersion":37}

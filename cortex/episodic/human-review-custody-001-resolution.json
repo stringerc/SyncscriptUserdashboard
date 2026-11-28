@@ -1,0 +1,13 @@
+{
+  "task_id": "human-review-custody-001",
+  "goal_id": "custody-daughter-001",
+  "resolution": {
+    "status": "pending_review",
+    "reviewer_assigned": null,
+    "written_notice_received": false,
+    "decision_recorded": false,
+    "outcome": null,
+    "completed_at": null
+  },
+  "verification": "awaiting_human_review_outcome"
+}

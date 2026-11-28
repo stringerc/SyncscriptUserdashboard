@@ -1,0 +1,32 @@
+{
+  "task_id": "human-review-custody-case-assessment-2026-11-18",
+  "goal_id": "get-custody-of-daughter-back",
+  "type": "human_review",
+  "priority": "critical",
+  "status": "dispatched",
+  "dispatched_at": "2026-11-18T18:55:00.000Z",
+  "deadline": "2026-11-19T18:55:00.000Z",
+  "assignee": {
+    "role": "qualified_family_law_attorney",
+    "specialization": "custody_case_review",
+    "jurisdiction": "applicable_state_law"
+  },
+  "spec": {
+    "objective": "Conduct immediate case review and provide written assessment of custody options",
+    "deliverables": [
+      "Written case assessment memo",
+      "Custody options analysis with probability estimates",
+      "Recommended next legal steps (non-binding)",
+      "Risk assessment for each option"
+    ],
+    "constraints": [
+      "No motion filing",
+      "No CPS contact",
+      "No settlement negotiation",
+      "Assessment only - no action execution"
+    ],
+    "verification": "Email confirmation of scheduled review appointment received"
+  },
+  "correlation_id": "corrective-sequence-001",
+  "escalation_tier": "cortex-deep"
+}

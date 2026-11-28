@@ -1067,7 +1067,7 @@ export function CalendarEventsPage() {
         const hasHorizontalChanges = dragHookRef.current.resizeState.currentXPosition !== null || 
                                       dragHookRef.current.resizeState.currentWidth !== null;
         
-        if (resizeEdge === 'end' || resizeEdge === 'bottom') {
+        if (resizeEdge === 'bottom' || resizeEdge === 'bottom-left' || resizeEdge === 'bottom-right') {
           // BOTTOM RESIZE: Change end time (existing behavior)
           const endHour = dragHookRef.current.resizeState.currentEndHour ?? dragHookRef.current.resizeState.originalEndTime.getHours();
           const endMinute = dragHookRef.current.resizeState.currentEndMinute ?? dragHookRef.current.resizeState.originalEndTime.getMinutes();
@@ -1118,7 +1118,7 @@ export function CalendarEventsPage() {
               description: 'Event duration must be between 0 and 24 hours',
             });
           }
-        } else if (resizeEdge === 'start' || resizeEdge === 'top') {
+        } else if (resizeEdge === 'top' || resizeEdge === 'top-left' || resizeEdge === 'top-right') {
           // TOP RESIZE: Change start time (NEW!)
           // RESEARCH: Google Calendar (2020) - Bidirectional resize
           const startHour = dragHookRef.current.resizeState.currentStartHour ?? dragHookRef.current.resizeState.originalStartTime.getHours();
@@ -1369,7 +1369,7 @@ export function CalendarEventsPage() {
     });
     
     // Clear horizontal resize state
-    dragHook.endHorizontalResize();
+    dragHook.endResize();
   };
   
   // PHASE 5: Helper to get parent event name for hierarchy display

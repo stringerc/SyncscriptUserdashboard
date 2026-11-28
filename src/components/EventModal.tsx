@@ -180,12 +180,12 @@ export function EventModal({
       if (milestone) {
         // Check if there are incomplete steps
         const steps = milestone.steps ?? [];
-        const hasIncompleteSteps = steps.some((step) => !step.completed);
+        const hasIncompleteSteps = steps.some((step: any) => !step.completed);
 
         if (!milestone.completed && hasIncompleteSteps) {
           // Warn user before completing milestone with incomplete steps
           const confirmed = window.confirm(
-            `This milestone has ${steps.filter((s) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
+            `This milestone has ${steps.filter((s: any) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
           );
           if (!confirmed) return;
         }
@@ -213,12 +213,12 @@ export function EventModal({
     if (task) {
       const milestone = (task.subtasks ?? []).find((m) => m.id === milestoneId);
       if (milestone && milestone.steps) {
-        const step = milestone.steps.find(s => s.id === stepId);
+        const step = milestone.steps.find((s: any) => s.id === stepId);
         if (step) {
           step.completed = !step.completed;
           
           // Check if all steps are now complete
-          if (step.completed && (milestone.steps ?? []).every((s) => s.completed)) {
+          if (step.completed && (milestone.steps ?? []).every((s: any) => s.completed)) {
             toast.success('All steps complete!', {
               description: `Consider marking "${milestone.title}" as complete`,
               action: {
@@ -318,7 +318,7 @@ export function EventModal({
             '!max-w-[1400px] w-[95vw] max-h-[90vh] bg-[#1a1d24] border-gray-800 text-white p-0 overflow-hidden flex flex-col !border-l-4 !border-l-teal-500',
             stackAboveVoiceShell && '!z-[100022]',
           )}
-          onCloseAutoFocus={stackAboveVoiceShell ? (e) => e.preventDefault() : undefined}
+          onCloseAutoFocus={stackAboveVoiceShell ? (e: Event) => e.preventDefault() : undefined}
         >
           {/* Header - Fixed at top */}
           <DialogHeader className="p-6 pb-4 border-b border-gray-800 shrink-0">
@@ -756,8 +756,8 @@ export function EventModal({
                           name={member.name}
                           image={member.avatar}
                           fallback={member.name[0]}
-                          progress={member.progress}
-                          animationType={member.progress >= 80 ? 'glow' : member.progress >= 50 ? 'pulse' : 'heartbeat'}
+                          progress={member.progress ?? 0}
+                          animationType={(member.progress ?? 0) >= 80 ? 'glow' : (member.progress ?? 0) >= 50 ? 'pulse' : 'heartbeat'}
                           size={48}
                           className="flex-shrink-0"
                         />

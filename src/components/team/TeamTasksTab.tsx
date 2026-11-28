@@ -140,7 +140,7 @@ const ENERGY_VALUES = {
 export function TeamTasksTab({ teamId }: TeamTasksTabProps) {
   const { teams, addTeamEnergy, addTeamActivity } = useTeam();
   const { completeMilestone, completeStep } = useEnergy();
-  const { tasks: contextTasks, addTask, deleteTask, deleteTeamTask } = useTasks();
+  const { tasks: contextTasks, deleteTask, deleteTeamTask } = useTasks();
   const team = teams.find((t) => t.id === teamId);
 
   // Mock tasks - in production, fetch from TasksContext filtered by teamId
@@ -1097,7 +1097,8 @@ export function TeamTasksTab({ teamId }: TeamTasksTabProps) {
         
         <TabsContent value="templates" className="space-y-4">
           <TaskTemplateLibrary
-            onSelectTemplate={(template) => {
+            teamId={teamId}
+            onCreateFromTemplate={(template) => {
               // Create task from template
               const newTask: TeamTask = {
                 id: `task-${Date.now()}`,
@@ -1119,7 +1120,7 @@ export function TeamTasksTab({ teamId }: TeamTasksTabProps) {
                   })),
                 })),
                 assignedTo: template.defaultAssignees 
-                  ? team.members.filter(m => template.defaultAssignees?.includes(m.id))
+                  ? team.members.filter(m => template.defaultAssignees?.includes(m.userId))
                   : [],
                 teamId,
               };
@@ -1214,7 +1215,7 @@ export function TeamTasksTab({ teamId }: TeamTasksTabProps) {
             fallback: 'YO',
           }}
           teamMembers={team.members.map(m => ({
-            id: m.id,
+            id: m.userId,
             name: m.name,
             image: m.image,
             fallback: m.fallback || m.name.substring(0, 2).toUpperCase(),
@@ -1231,16 +1232,11 @@ export function TeamTasksTab({ teamId }: TeamTasksTabProps) {
               id: `comment-${Date.now()}`,
               taskId: selectedTaskForDetails.id,
               content,
-              plainText: content,
               authorId: CURRENT_USER_ID,
               authorName: 'You',
               authorImage: '',
               authorFallback: 'YO',
-              mentions: mentions.map((userId, idx) => ({
-                userId,
-                userName: team.members.find(m => m.id === userId)?.name || 'Unknown',
-                position: idx * 10,
-              })),
+              mentions,
               reactions: [],
               parentCommentId: parentId,
               createdAt: new Date().toISOString(),
@@ -1345,9 +1341,9 @@ export function TeamTasksTab({ teamId }: TeamTasksTabProps) {
                 id: `watcher-${Date.now()}`,
                 taskId: selectedTaskForDetails.id,
                 userId,
-                userName: team.members.find(m => m.id === userId)?.name || 'Unknown',
-                userImage: team.members.find(m => m.id === userId)?.image || '',
-                userFallback: team.members.find(m => m.id === userId)?.fallback || 'U',
+                userName: team.members.find(m => m.userId === userId)?.name || 'Unknown',
+                userImage: team.members.find(m => m.userId === userId)?.image || '',
+                userFallback: team.members.find(m => m.userId === userId)?.fallback || 'U',
                 addedAt: new Date().toISOString(),
                 addedBy: CURRENT_USER_ID,
                 notificationPreferences: {

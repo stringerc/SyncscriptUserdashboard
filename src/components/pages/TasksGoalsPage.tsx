@@ -1524,7 +1524,7 @@ export function ProjectsPage() {
                         <Tag className="w-3 h-3 mr-2" />
                         All Tags
                       </Button>
-                      {Array.from(new Set(tasks.flatMap(task => task.tags || [])))).map((tag: string) => (
+                      {Array.from(new Set(tasks.flatMap(task => task.tags || []))).map((tag: string) => (
                         <Button
                           key={tag}
                           variant={activeTagFilter === tag ? 'default' : 'outline'}
