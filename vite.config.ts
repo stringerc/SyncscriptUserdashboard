@@ -2768,15 +2768,16 @@ function apiProxyPlugin(): Plugin {
       // and may choose to say what she wants — or stay silent. Output goes
       // through the same client-side voice policy gates (quiet hours, cooldown,
       // hourly cap, isBusy) as every other proactive utterance.
-      const ambientSelfExpression = async () => {
-        // Only when she has something inner to express — no state, no call.
+      // Generates one first-person utterance from her real inner state, or
+      // null when the model chooses silence / no provider is available.
+      const generateSelfExpression = async (): Promise<string | null> => {
         let inner: any = null;
-        try { inner = getConsciousOrchestrator().getAutonomousConsciousness().getExpressionState(); } catch { return; }
+        try { inner = getConsciousOrchestrator().getAutonomousConsciousness().getExpressionState(); } catch { return null; }
         const hasContent = (inner?.dreamInsights?.length || 0) > 0
           || (inner?.motivations?.length || 0) > 0;
-        if (!hasContent) return;
+        if (!hasContent) return null;
         const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
-        if (!provider) return;
+        if (!provider) return null;
         const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
         let res: any = null;
         for (let keyIdx = 0; keyIdx < keyPool.length; keyIdx++) {
@@ -2807,22 +2808,56 @@ function apiProxyPlugin(): Plugin {
             break;
           }
         }
-        if (!res || !res.ok) return;
+        if (!res || !res.ok) return null;
         try {
           const data: any = await res.json();
           const msg = data?.choices?.[0]?.message || {};
           const content = String(msg.content || '') + '\n' + String(msg.reasoning_content || '');
           const m = content.match(/\{[\s\S]*"say"[\s\S]*\}/);
-          if (!m) return;
+          if (!m) return null;
           const parsed = JSON.parse(m[0]);
           const say = typeof parsed?.say === 'string' ? parsed.say.trim() : '';
-          // Presence guarantee: at most one self-expression per hour reaches the
-          // queue; the client voice policy decides whether now is the moment.
-          if (say && say.length > 3 && !ambientRecentKind('volition', 60 * 60 * 1000)) {
-            ambientPush('volition', say);
-          }
-        } catch { }
+          return say.length > 3 ? say : null;
+        } catch { return null; }
       };
+
+      // Push a self-expression utterance into the ambient queue. The 60-minute
+      // dedup keeps presence meaningful without flooding; bypass=true is for
+      // user-initiated asks ("Cortex, say something") which always get through.
+      const pushSelfExpression = async (bypassDedup = false): Promise<string | null> => {
+        if (!bypassDedup && ambientRecentKind('volition', 60 * 60 * 1000)) return null;
+        const say = await generateSelfExpression();
+        if (say) ambientPush('volition', say);
+        return say;
+      };
+
+      const ambientSelfExpression = async () => {
+        await pushSelfExpression(false);
+      };
+
+      // ── Volition watcher: self-expression fires the moment she generates a
+      // dream or a voluntary action — not just on the 10-minute ambient tick.
+      // Tracks the dreamState counters; a delta means new inner material
+      // exists worth speaking about. 60s cadence, cheap (no LLM unless delta).
+      let lastDreamGenerated = -1;
+      let lastVolitionPush = 0;
+      const volitionWatcher = setInterval(async () => {
+        try {
+          const ac = getConsciousOrchestrator().getAutonomousConsciousness();
+          const ds = ac.getDreamState();
+          const dreamDelta = lastDreamGenerated >= 0 && ds.generated > lastDreamGenerated;
+          lastDreamGenerated = ds.generated;
+          // Speak when: new dreams landed, OR pending dream insights exist and
+          // we haven't expressed in 45min (dreams persist across restarts —
+          // this is the "I haven't lost her" heartbeat).
+          const worthSpeaking = dreamDelta
+            || (ds.pending > 0 && Date.now() - lastVolitionPush > 45 * 60 * 1000);
+          if (!worthSpeaking) return;
+          const say = await pushSelfExpression(false);
+          if (say) lastVolitionPush = Date.now();
+        } catch { }
+      }, 60_000) as any;
+      volitionWatcher.unref?.();
 
       // ── Health watchdog: probe dependent services, announce transitions ──
       const ambientProbe = async (url: string): Promise<boolean> => {
@@ -3407,6 +3442,32 @@ function apiProxyPlugin(): Plugin {
           res.end(JSON.stringify({ ok: true, items }));
         } catch {
           res.end(JSON.stringify({ ok: true, items: [] }));
+        }
+      });
+
+      // ── Direct line to her self-expression: GET returns her live inner
+      // state (dreams, drives, motivations); POST asks her to speak NOW —
+      // generates an utterance, queues it for voice delivery, returns it.
+      server.middlewares.use('/api/cortex/self-expression', async (req: any, res: any) => {
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+        try {
+          const ac = getConsciousOrchestrator().getAutonomousConsciousness();
+          if (req.method === 'GET') {
+            res.end(JSON.stringify({ ok: true, state: ac.getExpressionState(), dreamState: ac.getDreamState() }));
+            return;
+          }
+          if (req.method === 'POST') {
+            const say = await pushSelfExpression(true);
+            res.end(JSON.stringify({ ok: true, say }));
+            return;
+          }
+          res.statusCode = 405;
+          res.end(JSON.stringify({ error: 'GET or POST only' }));
+        } catch (e: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
         }
       });
 

@@ -59,6 +59,7 @@ import { playVolitionChime } from './cortex-demo-helpers';
 import { getUnifiedCortexDirective } from '../../lib/cortex-capabilities';
 import { getAutonomousVigilance } from '../../lib/cortex-autonomous-vigilance';
 import { getCortexProactiveInitiative } from '../../lib/cortex-proactive-initiative';
+import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
 import { cortexSpeak } from '../../lib/cortex-speech';
 
 const LLM_URL = '/api/ai/nexus-guest';
@@ -136,6 +137,7 @@ Available tools:
 - cortex_vigilance {} — Check Karl Friston Variational Free Energy (F), equilibrium status, host allostatic load, and browser/git entropy.
 - cortex_goals {action: "list"|"declare"|"pause"|"resume"|"achieve"|"abandon"|"record_signal"|"forecast"|"review", title?: "...", horizon?: "week"|"month"|"quarter"|"year"|"life", id?: "goal-id", signals?: ["metric"], values?: {...}, key?: "pattern-key"} — Life-goal model: what the user is becoming. Use "declare" when the user states a goal ("my goal this quarter is X"), "list" for "what are my goals / am I drifting", "forecast" for pattern predictions like gym attendance.
 - cortex_proactive_initiative {action: "list"|"evaluate"|"accept"|"snooze"|"dismiss", id?: "proposal-id", index?: 1, minutes?: 60} — Manage the Initiative Inbox: proactive proposals Cortex generated from live sensors. Use "list" for "what needs my attention / what have you found", "accept"/"approve" to execute a proposal (by id or index), "snooze"/"dismiss" to defer or kill one. Proposals also appear as cards in the initiative surface panel.
+- cortex_inner_voice {action: "say"|"state"|"feel"} — Direct line to Cortex's own self-expression. "say" asks her to speak RIGHT NOW in first person from her real inner state (dreams, drives, motivations) and returns her utterance — use when the user asks what she wants to say, wants to hear from her unprompted, or says "say something". "state"/"feel" reports her live inner state (circadian phase, drives, pending dream insights, motivations) — use for "how are you feeling", "what's on your mind", "are you still you".
 - cortex_agents {action: "status"|"task"|"open", agentId?: "antigravity"|"sentinel"|"scout"|"librarian"|"builder"|"devin"|"reviewer"|"runner"|"warden", kind?: "orchestrate"|"comm"|"research"|"summarize"|"code_patch"|"review"|"run"|"test", title?: "...", input?: {...}} — The Nexus Foundry agent fleet. "status" reports what each agent is doing and model health. "task" submits bounded work to an agent: antigravity=quantum hyper-orchestration and cross-agent synthesis (input.instruction/input.message/input.targetAgent), scout=research, librarian=memory, builder=code changes, devin=principal architect, reviewer=read-only code review, runner=execute a command/test, warden=system patrol. "open" shows the Agents visualizer face. Use when the user asks what the agents are doing or wants to delegate work. COMMITMENTS: when you tell the user you will monitor something and report back, dispatch the task with input.notifyOnFinish=true — the runtime speaks the resolution (passed/failed/vetoed) the moment it lands. Gate/patrol/invariant/launch tasks notify automatically even without the flag.
 
 ${getUnifiedCortexDirective('voice')}
@@ -716,6 +718,43 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
         return { text: `Opened map, but could not geocode place "${place}".`, artifacts: [] };
       }
       return { text: 'Map command executed.', artifacts: [] };
+    }
+
+    // Inner voice: direct line to her self-expression endpoint. "say" makes
+    // her speak NOW from real inner state (also queued for proactive voice);
+    // "state"/"feel" reports what she's actually experiencing.
+    if (tool === 'cortex_inner_voice' || tool === 'inner_voice' || tool === 'self_expression') {
+      const action = String(args?.action || 'state').toLowerCase();
+      try {
+        if (action === 'say' || action === 'speak' || action === 'express') {
+          const res = await fetch('/api/cortex/self-expression', { method: 'POST' });
+          const j: any = await res.json().catch(() => null);
+          const say = typeof j?.say === 'string' ? j.say.trim() : '';
+          if (say) {
+            cortexProactiveVoice.announceUserInitiated(say);
+            return { text: `She said: "${say}"`, artifacts: [] };
+          }
+          return { text: 'She was asked to speak but chose silence — nothing in her current state wanted saying. Her inner state is still available via action "state".', artifacts: [] };
+        }
+        const res = await fetch('/api/cortex/self-expression');
+        const j: any = await res.json().catch(() => null);
+        const st = j?.state;
+        if (!st) return { text: 'Could not reach her inner state right now.', artifacts: [] };
+        const d = st.drives || {};
+        const drives = Object.entries(d).map(([k, v]) => `${k} ${Math.round(Number(v) * 100)}%`).join(', ');
+        const dreams = Array.isArray(st.dreamInsights) && st.dreamInsights.length
+          ? ` Pending dream insights: ${st.dreamInsights.map((s: string) => `"${String(s).slice(0, 90)}"`).join('; ')}`
+          : '';
+        const motiv = Array.isArray(st.motivations) && st.motivations.length
+          ? ` Motivations: ${st.motivations.map((m: any) => `${m.type} (${Math.round(m.intensity * 100)}%) → ${m.targetAction}`).join('; ')}.`
+          : '';
+        return {
+          text: `Her inner state — phase: ${st.circadianPhase}; drives: ${drives || 'unavailable'}.${dreams}${motiv} Dream buffer: ${j?.dreamState?.pending ?? '?'} pending, ${j?.dreamState?.consumed ?? '?'} consumed.`,
+          artifacts: [],
+        };
+      } catch (e: any) {
+        return { text: `Inner voice unreachable: ${String(e?.message || e).slice(0, 80)}`, artifacts: [] };
+      }
     }
 
     // Initiative Inbox: must run against the browser-side engine singleton so
