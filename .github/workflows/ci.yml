@@ -15,6 +15,8 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci --ignore-scripts
+      - name: Full-project typecheck (tsc --noEmit must stay clean)
+        run: npm run typecheck
       - name: Cortex lib test suite (surfaces, agents, spatial cluster, goals)
         run: npx vitest run src/lib/__tests__/
       - name: Typecheck cortex subsystem (libs + agent runtime)

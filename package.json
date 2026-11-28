@@ -482,6 +482,7 @@
     "test:cortex:complex-browser": "node scripts/cortex-complex-browser-battery.mjs",
     "test:consciousness:roadmap": "npx vitest run src/lib/__tests__/consciousness-roadmap-integration.test.ts",
     "stress:consciousness:roadmap": "npx tsx scripts/stress-test-conscious-roadmap.ts",
-    "typecheck:changed": "node scripts/typecheck-changed.mjs"
+    "typecheck:changed": "node scripts/typecheck-changed.mjs",
+    "typecheck": "tsc --noEmit"
   }
 }
