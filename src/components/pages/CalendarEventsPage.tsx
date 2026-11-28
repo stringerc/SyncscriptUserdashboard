@@ -1466,6 +1466,14 @@ export function CalendarEventsPage() {
   
   // DEBUG: Log current state
   const [showNewEventDialog, setShowNewEventDialog] = useState(false);
+  const [newEventDraft, setNewEventDraft] = useState<{ date: Date; time: string } | null>(null);
+  const openCreateEventDialog = useCallback((start: Date) => {
+    setNewEventDraft({
+      date: start,
+      time: `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`,
+    });
+    setShowNewEventDialog(true);
+  }, []);
   const [showSmartEventDialog, setShowSmartEventDialog] = useState(false);
   const [isSmartEventOpen, setIsSmartEventOpen] = useState(false);
   
@@ -2354,11 +2362,7 @@ export function CalendarEventsPage() {
               onCreateEvent={(date) => {
                 const startTime = new Date(date);
                 startTime.setHours(9, 0, 0, 0); // Default 9 AM
-                const endTime = new Date(startTime);
-                endTime.setHours(10, 0, 0, 0); // Default 1 hour
-                setNewEventStartTime(startTime);
-                setNewEventEndTime(endTime);
-                setShowEventModal(true);
+                openCreateEventDialog(startTime);
               }}
               getParentEventName={getParentEventName}
               onUnschedule={handleUnscheduleEvent}
@@ -2481,11 +2485,7 @@ export function CalendarEventsPage() {
                 events={filteredEvents}
                 onEventClick={handleOpenEvent}
                 onCreateEvent={(startTime) => {
-                  const endTime = new Date(startTime);
-                  endTime.setHours(startTime.getHours() + 1); // Default 1 hour
-                  setNewEventStartTime(startTime);
-                  setNewEventEndTime(endTime);
-                  setShowEventModal(true);
+                  openCreateEventDialog(startTime);
                 }}
                 selectedEventIds={selectedEventIds}
                 onToggleEventSelection={toggleEventSelection}
@@ -2506,11 +2506,7 @@ export function CalendarEventsPage() {
                 onCreateEvent={(date) => {
                   const startTime = new Date(date);
                   startTime.setHours(9, 0, 0, 0); // Default 9 AM
-                  const endTime = new Date(startTime);
-                  endTime.setHours(10, 0, 0, 0); // Default 1 hour
-                  setNewEventStartTime(startTime);
-                  setNewEventEndTime(endTime);
-                  setShowEventModal(true);
+                  openCreateEventDialog(startTime);
                 }}
                 selectedEventIds={selectedEventIds}
               />
@@ -2522,8 +2518,8 @@ export function CalendarEventsPage() {
                 events={filteredEvents}
                 onEventClick={handleOpenEvent}
                 onEditEvent={(event) => {
-                  setSelectedEventForEdit(event);
-                  setShowEventModal(true);
+                  setSelectedEvent(event);
+                  setEventModalOpen(true);
                 }}
                 onDeleteEvent={(event) => {
                   if (confirm(`Delete "${event.title}"?`)) {
@@ -2802,7 +2798,12 @@ export function CalendarEventsPage() {
       {/* RESEARCH: 7 cutting-edge studies (Google Calendar, Notion, Motion AI, Apple, Asana, OpenTable, Foursquare) */}
       <UniversalEventCreationModal
         open={showNewEventDialog}
-        onOpenChange={setShowNewEventDialog}
+        onOpenChange={(open) => {
+          setShowNewEventDialog(open);
+          if (!open) setNewEventDraft(null);
+        }}
+        prefilledDate={newEventDraft?.date}
+        prefilledTime={newEventDraft?.time}
         onEventCreated={(event) => {
           toast.success('Event added to calendar!', { description: event.title });
         }}
@@ -3479,6 +3480,7 @@ function TimelineCalendarView({ currentDate, events, onEventClick, onUnschedule 
 }
 
 function EventCard({ event, compact = false, showAttendees = false }: { event: any; compact?: boolean; showAttendees?: boolean }) {
+  const { profile } = useUserProfile();
   const colorClasses = {
     blue: 'bg-blue-600/20 border-blue-600/50 text-blue-300',
     purple: 'bg-purple-600/20 border-purple-600/50 text-purple-300',

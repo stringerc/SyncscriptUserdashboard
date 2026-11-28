@@ -457,6 +457,7 @@ export function TodayScheduleTimeline({ className = '' }: TodayScheduleTimelineP
       // ═══════════════════════════════════════════════════════════════════════
       if (event.location && !event.location.toLowerCase().includes('zoom') && !event.location.toLowerCase().includes('meet')) {
         const travelDuration = 20; // Default 20min
+        const prepDuration = durationMinutes >= 60 ? 15 : durationMinutes >= 30 ? 10 : 5;
         const travelStart = new Date(startTime.getTime() - (prepDuration + travelDuration) * 60 * 1000);
         const travelEnd = new Date(startTime.getTime() - prepDuration * 60 * 1000);
         

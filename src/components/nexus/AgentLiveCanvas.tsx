@@ -64,7 +64,7 @@ interface LiveTokenResponse {
   ws_url: string;
 }
 
-export function AgentLiveCanvas({ runId, isActive, fallbackScreenshotB64, fallbackUrlLabel }: Props) {
+export function AgentLiveCanvas({ runId, isActive, fallbackScreenshotB64, fallbackUrlLabel, suppressUrlFooter = false }: Props) {
   const { accessToken } = useAuth();
   const { visible, batteryLow, saveData, effectiveType } = usePageVisibility();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);

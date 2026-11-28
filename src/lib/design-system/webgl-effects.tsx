@@ -59,7 +59,7 @@ export function createProgram(gl: WebGLRenderingContext, vsSource: string, fsSou
   return { program, uniforms, attributes };
 }
 
-export function resizeCanvas(canvas: HTMLCanvasContext): void {
+export function resizeCanvas(canvas: HTMLCanvasElement): void {
   const dpr = window.devicePixelRatio || 1;
   const rect = canvas.getBoundingClientRect();
   canvas.width = rect.width * dpr;

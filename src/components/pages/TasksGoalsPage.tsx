@@ -1838,6 +1838,15 @@ function TaskManagementSection({
       : null) ||
     'anonymous-user';
   const currentProfileName = String(profile?.name || '').trim().toLowerCase();
+  const currentUserName = profile?.name || 'You';
+  const currentUserId = currentProfileUserId;
+  const currentUserAvatar = profile?.avatar || '/favicon.svg';
+  const currentUserInitials = getUserInitials(currentUserName);
+  const [taskDateScope, setTaskDateScope] = useState<'today' | 'upcoming' | 'all'>('today');
+  const [daypartFilter, setDaypartFilter] = useState<'all' | 'morning' | 'afternoon' | 'evening' | 'night'>('all');
+  const [addStepDialogOpen, setAddStepDialogOpen] = useState(false);
+  const [selectedMilestoneForStep, setSelectedMilestoneForStep] = useState<{ taskId: string; milestoneId: string } | null>(null);
+  const [newStepTitle, setNewStepTitle] = useState('');
 
   const propagatedAssignedTaskIds = useMemo(() => {
     const projection = getAssignmentProjectionForUser(currentProfileUserId);

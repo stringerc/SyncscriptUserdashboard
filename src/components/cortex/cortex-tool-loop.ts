@@ -28,6 +28,7 @@ import {
 } from './cortex-demo-helpers';
 import { cortexSignalBus } from './CortexVisualizer';
 import { readCortexSSE } from './cortex-stream';
+import { tokenizeText as tokenizeTextExternal } from '../../utils/cortex-efference-copy';
 
 /** First balanced {...} span — fenced tool calls may nest JSON (artifact
  *  payloads, chart series) that a lazy regex would truncate at the first }. */

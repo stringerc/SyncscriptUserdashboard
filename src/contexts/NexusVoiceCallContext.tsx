@@ -1459,6 +1459,13 @@ export function NexusVoiceCallProvider({ children }: { children: ReactNode }) {
     endCallInProgressRef.current = true;
 
     const playGoodbye = options?.playGoodbye ?? false;
+
+    // Snapshot call artifacts before teardown clears messages/session —
+    // used by the post-call summary request below.
+    const msgsSnap = [...messagesRef.current];
+    const toolsSnap = [...callToolTracesRef.current];
+    const sidSnap = sessionId;
+
     try {
       activeRef.current = false;
       processingRef.current = false;

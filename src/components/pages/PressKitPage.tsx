@@ -1,5 +1,5 @@
 import { useNavigate } from 'react-router';
-import { ArrowLeft, Mail, Building2, Users, Calendar, TrendingUp } from 'lucide-react';
+import { ArrowLeft, Mail, Building2, Users, Calendar, TrendingUp, Download } from 'lucide-react';
 import { motion } from 'motion/react';
 
 const BRAND_COLORS = [

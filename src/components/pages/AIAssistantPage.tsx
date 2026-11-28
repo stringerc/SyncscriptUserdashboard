@@ -279,7 +279,7 @@ export function AIAssistantPage() {
 
           {/* Chat Interface */}
           <TabsContent value="chat" className="space-y-6 mt-6">
-            <ConversationalInterface message={message} setMessage={setMessage} aiSettings={aiSettings} />
+            <ConversationalInterface message={message} setMessage={setMessage} aiSettings={aiSettings} onOpenVoiceEngine={() => setShowVoiceEngine(true)} />
           </TabsContent>
 
           {/* PHASE 2: Memory Tab */}
@@ -371,10 +371,11 @@ export function AIAssistantPage() {
       );
 }
 
-function ConversationalInterface({ message, setMessage, aiSettings }: { 
+function ConversationalInterface({ message, setMessage, aiSettings, onOpenVoiceEngine }: { 
   message: string; 
   setMessage: (msg: string) => void;
   aiSettings: any;
+  onOpenVoiceEngine: () => void;
 }) {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -872,7 +873,7 @@ function ConversationalInterface({ message, setMessage, aiSettings }: {
       <div className="space-y-4 min-h-[400px] lg:h-full overflow-y-auto hide-scrollbar">
         {/* Call Nexus - Voice AI */}
         <button
-          onClick={() => setShowVoiceEngine(true)}
+          onClick={onOpenVoiceEngine}
           className="w-full group bg-gradient-to-r from-indigo-600/20 to-purple-600/20 hover:from-indigo-600/30 hover:to-purple-600/30 border border-indigo-500/40 hover:border-indigo-400/60 rounded-xl p-4 transition-all text-left"
         >
           <div className="flex items-center gap-3 mb-2">

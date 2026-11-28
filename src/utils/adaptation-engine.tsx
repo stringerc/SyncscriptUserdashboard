@@ -92,6 +92,7 @@ export class AdaptationEngine {
    * Adapt timing parameters based on energy peaks
    */
   private static adaptTimeParameter(param: AdaptableParam, userPrefs: UserPreferences): AdaptableParam {
+    const paramName = param.name.toLowerCase();
     const defaultTime = param.defaultValue as string;
     let adaptedTime = defaultTime;
     let reason = '';

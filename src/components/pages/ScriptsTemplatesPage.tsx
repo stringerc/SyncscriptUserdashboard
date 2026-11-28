@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { 
   FileText, Code, Zap, Plus, Search, Filter, Star, 
   Download, Copy, Play, Clock, TrendingUp, Sparkles,
@@ -442,6 +442,92 @@ export function ScriptsTemplatesPage() {
     { id: 'focus', label: 'Focus & Deep Work', count: scripts.filter(s => s.category === 'focus').length },
     { id: 'reporting', label: 'Reporting & Docs', count: scripts.filter(s => s.category === 'reporting').length },
   ];
+
+  const filteredScripts = useMemo(() => {
+    let result = [...scripts];
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      result = result.filter(s =>
+        s.name.toLowerCase().includes(q) ||
+        s.description.toLowerCase().includes(q) ||
+        s.tags.some(t => t.toLowerCase().includes(q))
+      );
+    }
+
+    if (selectedCategory !== 'all') {
+      result = result.filter(s => s.category === selectedCategory);
+    }
+
+    if (selectedSource !== 'all') {
+      result = result.filter(s => s.authorType === selectedSource);
+    }
+
+    if (minRating > 0) {
+      result = result.filter(s => s.rating >= minRating);
+    }
+
+    if (showSavedOnly) {
+      result = result.filter(s => s.saved || savedScripts.includes(s.id));
+    }
+
+    switch (sortBy) {
+      case 'rating':
+        result.sort((a, b) => b.rating - a.rating);
+        break;
+      case 'popular':
+        result.sort((a, b) => b.uses - a.uses);
+        break;
+      case 'recent':
+      default:
+        break; // source data is already ordered most-recent first
+    }
+
+    return result;
+  }, [scripts, searchQuery, selectedCategory, selectedSource, minRating, showSavedOnly, savedScripts, sortBy]);
+
+  const handleScriptClick = (script: Script) => {
+    setSelectedScript(script);
+    setIsDetailModalOpen(true);
+    ScriptAnalyticsTracker.trackEvent({
+      scriptId: script.id,
+      scriptName: script.name,
+      action: 'view',
+    });
+  };
+
+  const handleImportAsIs = () => {
+    if (!selectedScript) return;
+    ScriptAnalyticsTracker.trackEvent({
+      scriptId: selectedScript.id,
+      scriptName: selectedScript.name,
+      action: 'import',
+      adaptationType: 'none',
+    });
+    const analytics = ScriptAnalyticsTracker.getAnalytics();
+    const timeSaved = ScriptAnalyticsTracker.getTotalTimeSaved();
+    setUsageStats({
+      totalViews: analytics.totalViews,
+      totalImports: analytics.totalImports,
+      timeSaved,
+    });
+    toast.success('Script Imported!', {
+      description: `${selectedScript.name} added to workspace as-is`,
+      duration: 5000,
+    });
+    setIsDetailModalOpen(false);
+  };
+
+  const handleAdaptToResonance = () => {
+    if (!selectedScript?.adaptableParams?.length) return;
+    const result = AdaptationEngine.adaptScript(
+      selectedScript.adaptableParams,
+      preferences,
+      selectedScript.category
+    );
+    setAdaptedParams(result.params);
+    setShowPersonalization(true);
+  };
 
   const handleImportPersonalized = () => {
     if (selectedScript) {

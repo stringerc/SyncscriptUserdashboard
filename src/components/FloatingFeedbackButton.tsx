@@ -81,6 +81,18 @@ export function FloatingFeedbackButton({
   discordInviteUrl = 'https://discord.gg/2rq38UJrDJ',
   className = '' 
 }: FloatingFeedbackButtonProps) {
+  const [sessionCount, setSessionCount] = useState(() =>
+    typeof window !== 'undefined'
+      ? parseInt(localStorage.getItem('syncscript_session_count') || '0', 10)
+      : 0
+  );
+  const [hasSeenWelcome, setHasSeenWelcome] = useState(() =>
+    typeof window !== 'undefined' &&
+    localStorage.getItem('syncscript_feedback_welcome_seen') === 'true'
+  );
+  const [showTooltip, setShowTooltip] = useState(false);
+  const hideFab = typeof window !== 'undefined' && shouldHideFeedbackFab(window.location.pathname);
+
   // Initialize session tracking
   useEffect(() => {
     const newCount = sessionCount + 1;

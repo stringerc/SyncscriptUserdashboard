@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { Brain, X, Sparkles, TrendingUp, Target, Zap } from 'lucide-react';
 import { Button } from './ui/button';
 import { ScrollArea } from './ui/scroll-area';
+import { AIInsightsComingSoonOverlay } from './AIInsightsComingSoonOverlay';
 
 interface AIInsightsPanelProps {
   isOpen: boolean;
@@ -16,6 +17,7 @@ interface AIInsightsPanelProps {
 }
 
 export function AIInsightsPanel({ isOpen, onClose }: AIInsightsPanelProps) {
+  const [showComingSoon, setShowComingSoon] = useState(true);
   
   if (!isOpen) return null;
 
@@ -103,6 +105,9 @@ export function AIInsightsPanel({ isOpen, onClose }: AIInsightsPanelProps) {
             </div>
           </div>
         </ScrollArea>
+
+        {/* Coming-soon overlay (content renders beneath at reduced opacity) */}
+        {showComingSoon && <AIInsightsComingSoonOverlay />}
 
         {/* Click overlay */}
         <div
