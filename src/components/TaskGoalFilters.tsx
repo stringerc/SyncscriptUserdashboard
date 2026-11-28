@@ -60,11 +60,12 @@ export function TaskGoalFiltersComponent({
 
   const toggleFilter = (category: keyof TaskGoalFilters, value: string) => {
     const current = filters[category];
+    if (!Array.isArray(current)) return;
     const updated = current.includes(value)
       ? current.filter(v => v !== value)
       : [...current, value];
     
-    onFiltersChange({ ...filters, [category]: updated });
+    onFiltersChange({ ...filters, [category]: updated } as TaskGoalFilters);
   };
 
   const clearFilters = () => {

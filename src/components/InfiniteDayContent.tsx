@@ -1010,6 +1010,7 @@ const InfiniteDayContentComponent = ({
               >
                 <CalendarEventCard
                   event={event}
+                  itemType="event"
                   onClick={() => onEventClick(event)}
                   onMouseDown={(e, evt) => {
                     console.log('🎯 CalendarEventCard onMouseDown - forwarding to hook');

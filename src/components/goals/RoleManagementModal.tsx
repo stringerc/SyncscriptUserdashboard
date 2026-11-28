@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { AnimatedAvatar } from '@/components/task/AnimatedAvatar';
+import { AnimatedAvatar } from '@/components/AnimatedAvatar';
 import { Crown, Shield, User, Eye, Info, Check, AlertCircle, UserPlus, X } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -253,7 +253,7 @@ export function RoleManagementModal({
                         {canManageRoles && collaborator.role !== 'creator' ? (
                           <Select
                             value={effectiveRole}
-                            onValueChange={(value) => handleRoleChange(collaborator.id, value)}
+                            onValueChange={(value: any) => handleRoleChange(collaborator.id, value)}
                           >
                             <SelectTrigger className="w-[140px] bg-gray-800 border-gray-700 text-white">
                               <SelectValue />

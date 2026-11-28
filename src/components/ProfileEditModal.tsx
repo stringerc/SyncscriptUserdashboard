@@ -39,8 +39,8 @@ export function ProfileEditModal({ isOpen, onClose }: ProfileEditModalProps) {
     name: profile.name,
     bio: profile.bio,
     timezone: profile.timezone,
-    workingHoursStart: profile.workingHours.start,
-    workingHoursEnd: profile.workingHours.end,
+    workingHoursStart: profile.workingHours?.start ?? '09:00',
+    workingHoursEnd: profile.workingHours?.end ?? '17:00',
   });
 
   useEffect(() => {
@@ -49,8 +49,8 @@ export function ProfileEditModal({ isOpen, onClose }: ProfileEditModalProps) {
         name: profile.name,
         bio: profile.bio,
         timezone: profile.timezone,
-        workingHoursStart: profile.workingHours.start,
-        workingHoursEnd: profile.workingHours.end,
+        workingHoursStart: profile.workingHours?.start ?? '09:00',
+        workingHoursEnd: profile.workingHours?.end ?? '17:00',
       });
     }
   }, [isOpen, profile]);
@@ -182,7 +182,7 @@ export function ProfileEditModal({ isOpen, onClose }: ProfileEditModalProps) {
                 <Clock className="w-4 h-4" />
                 Timezone
               </Label>
-              <Select value={formData.timezone} onValueChange={(value) => setFormData({ ...formData, timezone: value })}>
+              <Select value={formData.timezone} onValueChange={(value: any) => setFormData({ ...formData, timezone: value })}>
                 <SelectTrigger className="bg-gray-800/50 border-gray-700 text-white">
                   <SelectValue />
                 </SelectTrigger>

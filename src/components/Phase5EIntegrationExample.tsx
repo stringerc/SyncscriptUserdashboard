@@ -34,6 +34,8 @@ const mockEvents: Event[] = [
     startTime: new Date('2024-01-15'),
     endTime: new Date('2024-03-31'),
     completed: false,
+    hierarchyType: 'primary' as const,
+    isScheduled: true,
     isPrimaryEvent: true,
     primaryEventId: 'event-1',
     depth: 0,
@@ -58,6 +60,8 @@ const mockEvents: Event[] = [
     startTime: new Date('2024-01-15'),
     endTime: new Date('2024-02-15'),
     completed: false,
+    hierarchyType: 'milestone' as const,
+    isScheduled: true,
     isPrimaryEvent: false,
     primaryEventId: 'event-1',
     parentEventId: 'event-1',
@@ -83,6 +87,8 @@ const mockEvents: Event[] = [
     startTime: new Date('2024-02-01'),
     endTime: new Date('2024-03-15'),
     completed: false,
+    hierarchyType: 'milestone' as const,
+    isScheduled: true,
     isPrimaryEvent: false,
     primaryEventId: 'event-1',
     parentEventId: 'event-1',
@@ -361,7 +367,7 @@ export function Phase5EIntegrationExample() {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={(e) => {
+                          onClick={(e: any) => {
                             e.stopPropagation();
                             setSelectedEvent(event);
                           }}

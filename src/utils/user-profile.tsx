@@ -14,6 +14,9 @@ export interface UserProfile {
   energyReadinessOverride: number | null;
   // Optional free-text status shown when status is 'custom' (or overrides label)
   customStatus?: string;
+  bio?: string;
+  timezone?: string;
+  workingHours?: { start: string; end: string };
 }
 
 interface UserProfileContextType {

@@ -86,9 +86,9 @@ interface TaskDetailModalProps {
   onUpdateWatcherNotifications: (
     userId: string,
     preferences: {
-      notifyOnComments: boolean;
-      notifyOnStatusChange: boolean;
-      notifyOnAssignment: boolean;
+      notifyOnComments?: boolean;
+      notifyOnStatusChange?: boolean;
+      notifyOnAssignment?: boolean;
     }
   ) => void;
   onAddDependency: (dependency: Omit<TaskDependency, 'id' | 'createdAt' | 'createdBy'>) => void;

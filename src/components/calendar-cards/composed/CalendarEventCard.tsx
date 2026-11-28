@@ -12,7 +12,6 @@ import {
   calculateEnergyLevel, 
   calculateEventResonance 
 } from '../../../utils/calendar-intelligence';
-import { EventHoverCard } from '../../calendar/EventHoverCard';
 
 /**
  * ═══════════════════════════════════════════════════════════════
@@ -84,7 +83,7 @@ export interface CalendarEventCardProps {
   // Expand/collapse
   isExpanded?: boolean;
   showExpandButton?: boolean;
-  onToggleExpand?: () => void;
+  onToggleExpand?: (eventId?: string) => void;
   isHoveringCard?: boolean; // NEW: Track if hovering over card
   isManuallyExpanded?: boolean; // NEW: Track if manually locked expanded (separate from hover state)
   
@@ -186,7 +185,7 @@ export function CalendarEventCard({
   
   // Hierarchy detection
   const isPrimaryEvent = event.isPrimaryEvent ?? true;
-  const isSubEvent = !isPrimaryEvent && event.parentEventId;
+  const isSubEvent = Boolean(!isPrimaryEvent && event.parentEventId);
   const childCount = event.childEventIds?.length || 0;
   
   // Task progress
@@ -315,8 +314,8 @@ export function CalendarEventCard({
   if (enableClick && onClick) {
     card = (
       <InteractiveCard
-        onClick={onClick}
-        onDoubleClick={onDoubleClick}
+        onClick={() => onClick?.(event)}
+        onDoubleClick={() => onDoubleClick?.(event)}
         isDragging={isDragging}
         isResizing={isResizing}
         disableClickTracking={true} // ✅ DISABLE click tracking for free-form drag compatibility

@@ -14,7 +14,7 @@ import { Zap, TrendingUp, ArrowRight } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Card, CardContent, CardHeader } from '../ui/card';
 import { Badge } from '../ui/badge';
-import { useSubscription } from '../contexts/SubscriptionContext'; // Assuming correct path
+import { useSubscription } from '../../contexts/SubscriptionContext'; // Assuming correct path
 
 interface TaskUpsellPromoterProps {
   tasksCreatedToday: number;

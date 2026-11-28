@@ -35,6 +35,8 @@ interface ProfileMenuProps {
   energyLevel?: number;
   dailyStreak?: number;
   onNavigate?: (route: string) => void;
+  lowEnergyMode?: boolean;
+  onLowEnergyModeChange?: (enabled: boolean) => void;
 }
 
 export function ProfileMenu({
@@ -81,7 +83,7 @@ export function ProfileMenu({
 
   return (
     <>
-      <DropdownMenu open={open} onOpenChange={(isOpen) => {
+      <DropdownMenu open={open} onOpenChange={(isOpen: boolean) => {
         setOpen(isOpen);
         if (!isOpen) setShowAnimPicker(false);
       }}>
@@ -178,7 +180,7 @@ export function ProfileMenu({
           {onLowEnergyModeChange && typeof lowEnergyMode === 'boolean' && (
             <div
               className="mb-2 mx-2 px-2 py-2.5 rounded-lg border border-gray-600/80 bg-[#252a34]/90"
-              onPointerDown={(e) => e.stopPropagation()}
+              onPointerDown={(e: any) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 min-w-0">
@@ -194,10 +196,10 @@ export function ProfileMenu({
                 </div>
                 <Switch
                   checked={!lowEnergyMode}
-                  onCheckedChange={(checked) => onLowEnergyModeChange(!checked)}
+                  onCheckedChange={(checked: boolean) => onLowEnergyModeChange(!checked)}
                   data-nav="low-energy-mode-toggle"
                   className="data-[state=checked]:bg-emerald-500 data-[state=unchecked]:bg-red-500 flex-shrink-0"
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(e: any) => e.stopPropagation()}
                 />
               </div>
             </div>
@@ -210,7 +212,7 @@ export function ProfileMenu({
             <>
               <div
                 className="flex items-center justify-between px-2 py-2 rounded-md hover:bg-gray-700/50 cursor-pointer transition-colors"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.preventDefault();
                   e.stopPropagation();
                   setShowAnimPicker(prev => !prev);
@@ -250,7 +252,7 @@ export function ProfileMenu({
                                 ? 'bg-gray-800/50 border-gray-700 hover:border-gray-500'
                                 : 'bg-gray-900/50 border-gray-800 opacity-50 cursor-not-allowed'
                             }`}
-                            onClick={(e) => {
+                            onClick={(e: any) => {
                               e.preventDefault();
                               e.stopPropagation();
                               if (unlocked) handleSelectAnimation(anim.type);

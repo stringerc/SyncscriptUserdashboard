@@ -245,7 +245,7 @@ export function TeamScriptCard({
                   variant="ghost"
                   size="sm"
                   className="h-8 w-8 p-0"
-                  onClick={(e) => e.stopPropagation()}
+                  onClick={(e: any) => e.stopPropagation()}
                 >
                   <MoreVertical className="w-4 h-4" />
                 </Button>
@@ -253,7 +253,7 @@ export function TeamScriptCard({
               <DropdownMenuContent align="end" className="bg-[#1e2128] border-gray-800">
                 {canEdit && onEdit && (
                   <DropdownMenuItem
-                    onClick={(e) => {
+                    onClick={(e: any) => {
                       e.stopPropagation();
                       onEdit(script);
                     }}
@@ -265,7 +265,7 @@ export function TeamScriptCard({
                 )}
                 {onShare && (
                   <DropdownMenuItem
-                    onClick={(e) => {
+                    onClick={(e: any) => {
                       e.stopPropagation();
                       onShare(script);
                     }}
@@ -279,7 +279,7 @@ export function TeamScriptCard({
                   <>
                     <DropdownMenuSeparator className="bg-gray-800" />
                     <DropdownMenuItem
-                      onClick={(e) => {
+                      onClick={(e: any) => {
                         e.stopPropagation();
                         onDelete(script);
                       }}
@@ -395,7 +395,7 @@ export function TeamScriptCard({
         <div className="flex items-center gap-2">
           {onApply && (
             <Button
-              onClick={(e) => {
+              onClick={(e: any) => {
                 e.stopPropagation();
                 onApply(script);
               }}
@@ -409,7 +409,7 @@ export function TeamScriptCard({
 
           {onFavorite && (
             <Button
-              onClick={(e) => {
+              onClick={(e: any) => {
                 e.stopPropagation();
                 onFavorite(script);
               }}
@@ -429,7 +429,7 @@ export function TeamScriptCard({
 
           {onViewDetails && (
             <Button
-              onClick={(e) => {
+              onClick={(e: any) => {
                 e.stopPropagation();
                 onViewDetails(script);
               }}

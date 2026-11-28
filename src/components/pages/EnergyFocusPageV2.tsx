@@ -863,7 +863,7 @@ export function EnergyFocusPage() {
                     </defs>
                     
                     {/* ROYGBIV Zone Backgrounds */}
-                    {COLOR_LEVELS.map((level) => (
+                    {COLOR_LEVELS.map((level, idx) => (
                       <ReferenceArea
                         key={level.name}
                         y1={idx === 0 ? 0 : COLOR_LEVELS[idx - 1].energyRequired}
@@ -1004,7 +1004,7 @@ export function EnergyFocusPage() {
                     </defs>
                     
                     {/* ROYGBIV Zone Backgrounds */}
-                    {COLOR_LEVELS.map((level) => (
+                    {COLOR_LEVELS.map((level, idx) => (
                       <ReferenceArea
                         key={level.name}
                         y1={idx === 0 ? 0 : COLOR_LEVELS[idx - 1].energyRequired}

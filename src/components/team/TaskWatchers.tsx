@@ -60,9 +60,9 @@ interface TaskWatchersProps {
   onUpdateNotifications: (
     userId: string,
     preferences: {
-      notifyOnComments: boolean;
-      notifyOnStatusChange: boolean;
-      notifyOnAssignment: boolean;
+      notifyOnComments?: boolean;
+      notifyOnStatusChange?: boolean;
+      notifyOnAssignment?: boolean;
     }
   ) => void;
 }
@@ -313,7 +313,7 @@ export function TaskWatchers({
                 <Checkbox
                   id="notify-comments"
                   checked={currentUserWatcher.notifyOnComments}
-                  onCheckedChange={(checked) => {
+                  onCheckedChange={(checked: any) => {
                     onUpdateNotifications(currentUserId, {
                       ...currentUserWatcher,
                       notifyOnComments: !!checked,
@@ -337,7 +337,7 @@ export function TaskWatchers({
                 <Checkbox
                   id="notify-status"
                   checked={currentUserWatcher.notifyOnStatusChange}
-                  onCheckedChange={(checked) => {
+                  onCheckedChange={(checked: any) => {
                     onUpdateNotifications(currentUserId, {
                       ...currentUserWatcher,
                       notifyOnStatusChange: !!checked,
@@ -361,7 +361,7 @@ export function TaskWatchers({
                 <Checkbox
                   id="notify-assignment"
                   checked={currentUserWatcher.notifyOnAssignment}
-                  onCheckedChange={(checked) => {
+                  onCheckedChange={(checked: any) => {
                     onUpdateNotifications(currentUserId, {
                       ...currentUserWatcher,
                       notifyOnAssignment: !!checked,

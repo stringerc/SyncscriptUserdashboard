@@ -252,8 +252,8 @@ export function useScrambleText(
   
   const [displayText, setDisplayText] = useState(targetText);
   const [isAnimating, setIsAnimating] = useState(false);
-  const animationRef = useRef<number>();
-  const startTimeRef = useRef<number>();
+  const animationRef = useRef<number | undefined>(undefined);
+  const startTimeRef = useRef<number | undefined>(undefined);
   const reduceMotion = useReducedMotion();
   
   const scramble = useCallback(() => {
@@ -345,7 +345,7 @@ export function useTypewriter(
   const [displayText, setDisplayText] = useState('');
   const [isComplete, setIsComplete] = useState(false);
   const [showCursor, setShowCursor] = useState(true);
-  const timeoutRef = useRef<number>();
+  const timeoutRef = useRef<number>(undefined);
   const reduceMotion = useReducedMotion();
   
   useEffect(() => {

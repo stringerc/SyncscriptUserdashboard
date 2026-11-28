@@ -105,14 +105,14 @@ export function TiltCard({
   }, [reset, onMouseLeave]);
   
   // Transform style
-  const transformStyle = useMemo(() => ({
+  const transformStyle: React.CSSProperties = useMemo(() => ({
     transform: `perspective(${perspective}px) rotateX(${rotateXSpring}deg) rotateY(${rotateYSpring}deg) scale(${scaleSpring})`,
     transformStyle: 'preserve-3d',
     willChange: 'transform',
   }), [perspective, rotateXSpring, rotateYSpring, scaleSpring]);
   
   // Glare style
-  const glareStyle = useMemo(() => ({
+  const glareStyle: React.CSSProperties = useMemo(() => ({
     position: 'absolute',
     inset: 0,
     borderRadius: 'inherit',
@@ -137,7 +137,7 @@ export function TiltCard({
       onMouseLeave={handleMouseLeave}
     >
       {glare && <div style={glareStyle} aria-hidden="true" />}
-      <div style={{ transformStyle: 'preserve-3d', ...transformStyle }}>
+      <div style={transformStyle}>
         {children}
       </div>
     </div>
@@ -333,7 +333,7 @@ export function ExpandableCard({
       variants={containerVariants}
       transition={{
         duration: reduceMotion ? 0 : duration / 1000,
-        ease: easing,
+        ease: easing as any,
       }}
     >
       <div data-preview style={{ position: 'relative', zIndex: 1 }}>
@@ -494,8 +494,8 @@ export function StackedCards({
             whileHover={isTop && onCardClick ? { scale: scale * 1.02, y: yOffset - 8 } : undefined}
             onClick={isTop && onCardClick ? () => onCardClick(cards.length - 1 - index) : undefined}
           >
-            {React.cloneElement(card as React.ReactElement, {
-              style: { ...(card.props.style as any), width: '100%' },
+            {React.cloneElement(card as React.ReactElement<{ style?: React.CSSProperties }>, {
+              style: { ...(card as React.ReactElement<{ style?: React.CSSProperties }>).props.style, width: '100%' },
             })}
           </motion.div>
         );

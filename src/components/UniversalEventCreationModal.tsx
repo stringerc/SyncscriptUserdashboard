@@ -132,9 +132,9 @@ import { Textarea } from './ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Badge } from './ui/badge';
 import { toast } from 'sonner';
-import { AlternativesComparisonModal } from './AlternativesComparisonModal';
 import { useCalendarEvents } from '../hooks/useCalendarEvents';
-import { formatAppDate, getCurrentDate } from '../utils/app-date';
+import { getCurrentDate } from '../utils/app-date';
+import { createEvent, Event } from '../utils/event-task-types';
 
 /**
  * Event type definitions with smart defaults
@@ -149,6 +149,14 @@ const EVENT_TYPES = [
   { value: 'travel', label: 'Travel', icon: MapPin, duration: 120, energyCost: 'medium' },
   { value: 'other', label: 'Other', icon: CalendarIcon, duration: 60, energyCost: 'medium' },
 ] as const;
+
+function toDateInputValue(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 
 interface UniversalEventCreationModalProps {
   open: boolean;
@@ -175,7 +183,7 @@ export function UniversalEventCreationModal({
   
   // Form state
   const [title, setTitle] = useState(prefilledTitle || '');
-  const [date, setDate] = useState(prefilledDate ? formatAppDate(prefilledDate).split('T')[0] : formatAppDate(getCurrentDate()).split('T')[0]);
+  const [date, setDate] = useState(prefilledDate ? toDateInputValue(prefilledDate) : toDateInputValue(getCurrentDate()));
   const [time, setTime] = useState(prefilledTime || '10:00');
   const [eventType, setEventType] = useState(prefilledType || 'meeting');
   const [duration, setDuration] = useState(60);
@@ -193,7 +201,6 @@ export function UniversalEventCreationModal({
   // UI state
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [showBudgetWarning, setShowBudgetWarning] = useState(false);
-  const [showAlternatives, setShowAlternatives] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   
   // Update duration when type changes (smart defaults)
@@ -221,7 +228,7 @@ export function UniversalEventCreationModal({
       // Reset after animation
       setTimeout(() => {
         setTitle(prefilledTitle || '');
-        setDate(prefilledDate ? formatAppDate(prefilledDate).split('T')[0] : formatAppDate(getCurrentDate()).split('T')[0]);
+        setDate(prefilledDate ? toDateInputValue(prefilledDate) : toDateInputValue(getCurrentDate()));
         setTime(prefilledTime || '10:00');
         setEventType(prefilledType || 'meeting');
         setShowAdvanced(false);
@@ -255,14 +262,17 @@ export function UniversalEventCreationModal({
       const endDateTime = new Date(startDateTime.getTime() + duration * 60000);
       
       const newEvent = {
-        id: `evt_${Date.now()}`,
-        title: title.trim(),
-        startTime: formatAppDate(startDateTime),
-        endTime: formatAppDate(endDateTime),
-        type: eventType,
-        location: location.trim() || undefined,
-        description: description.trim() || undefined,
-        attendees: attendees ? attendees.split(',').map(a => a.trim()) : undefined,
+        ...createEvent({
+          id: `evt_${Date.now()}`,
+          title: title.trim(),
+          startTime: startDateTime,
+          endTime: endDateTime,
+          location: location.trim() || undefined,
+          description: description.trim() || undefined,
+          attendees: attendees ? attendees.split(',').map(a => ({ name: a.trim() })) : undefined,
+          createdBy: 'current-user',
+          category: eventType,
+        }),
         // Restaurant-specific data
         ...(eventType === 'restaurant' && {
           restaurantData: {
@@ -273,7 +283,7 @@ export function UniversalEventCreationModal({
             cuisine: cuisineType || undefined,
           }
         })
-      };
+      } as Event;
       
       // Add to calendar
       await addEvent(newEvent);
@@ -309,20 +319,11 @@ export function UniversalEventCreationModal({
       return;
     }
     
-    setShowAlternatives(true);
+    toast.info('Alternatives search is not connected yet', {
+      description: 'Restaurant alternative suggestions require the budgeting service.'
+    });
   }, [maxBudget, restaurantPrice]);
   
-  const handleSelectAlternative = useCallback((alternative: any) => {
-    setRestaurantName(alternative.name);
-    setRestaurantPrice(alternative.averageCostPerPlate.toString());
-    setCuisineType(alternative.cuisine);
-    setLocation(alternative.address);
-    setShowAlternatives(false);
-    
-    toast.success('Alternative selected!', {
-      description: `${alternative.name} - $${alternative.averageCostPerPlate}/person`
-    });
-  }, []);
   
   const isRestaurantEvent = eventType === 'restaurant';
   
@@ -632,26 +633,6 @@ export function UniversalEventCreationModal({
         </DialogContent>
       </Dialog>
       
-      {/* Restaurant Alternatives Modal */}
-      {isRestaurantEvent && (
-        <AlternativesComparisonModal
-          open={showAlternatives}
-          onOpenChange={setShowAlternatives}
-          originalEvent={{
-            id: 'temp',
-            title: restaurantName || title,
-            restaurantName: restaurantName || title,
-            pricePerPerson: parseFloat(restaurantPrice) || 0,
-            partySize: parseInt(partySize) || 2,
-            totalCost: (parseFloat(restaurantPrice) || 0) * (parseInt(partySize) || 2),
-            cuisine: cuisineType || 'Restaurant',
-            vibe: cuisineType || 'dining',
-            location: location || 'New York, NY',
-          }}
-          userBudget={parseFloat(maxBudget) || 0}
-          onSelectAlternative={handleSelectAlternative}
-        />
-      )}
     </>
   );
 }

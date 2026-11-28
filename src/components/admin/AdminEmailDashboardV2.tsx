@@ -715,7 +715,7 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
       {/* Scrollable Main Content */}
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-7xl mx-auto px-6 py-8">
-          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="space-y-6">
+          <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="space-y-6">
             <TabsList className="bg-gray-800/50 border border-gray-700">
               <TabsTrigger value="inbox" className="data-[state=active]:bg-gray-700">
                 <Inbox className="w-4 h-4 mr-2" />
@@ -841,7 +841,7 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
                 <PerformanceDashboard metrics={performanceMetrics} />
               ) : (
                 <>
-                  <EmailAnalyticsDashboard analytics={analytics} />
+                  <EmailAnalyticsDashboard />
                   <Card className="p-8 bg-gradient-to-r from-blue-900/20 to-purple-900/20 border-blue-500/30 text-center">
                     <Target className="w-12 h-12 text-blue-400 mx-auto mb-3" />
                     <h3 className="text-lg font-bold text-white mb-2">Upgrade to Performance Analytics</h3>
@@ -880,7 +880,7 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
 
             {/* Email Automation Tab - Keep existing */}
             <TabsContent value="email_automation" className="space-y-6">
-              <TestEmailGenerator onEmailGenerated={fetchEmails} />
+              <TestEmailGenerator />
             </TabsContent>
 
             {/* Feedback Intelligence Tab - Keep existing */}

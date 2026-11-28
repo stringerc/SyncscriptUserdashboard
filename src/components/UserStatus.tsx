@@ -16,7 +16,7 @@
 import { Circle } from 'lucide-react';
 import { Badge } from './ui/badge';
 
-export type UserStatusType = 'available' | 'online' | 'away' | 'in-meeting' | 'deep-focus' | 'offline' | 'custom';
+export type UserStatusType = 'available' | 'online' | 'away' | 'in-meeting' | 'deep-focus' | 'offline' | 'custom' | 'busy' | 'dnd';
 
 interface UserStatusProps {
   status: UserStatusType;

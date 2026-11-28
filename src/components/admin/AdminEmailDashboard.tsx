@@ -633,7 +633,7 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
       {/* Scrollable Main Content */}
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-7xl mx-auto px-6 py-8">
-          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="space-y-6">
+          <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="space-y-6">
             <TabsList className="bg-gray-800/50 border border-gray-700">
               <TabsTrigger value="inbox" className="data-[state=active]:bg-gray-700">
                 <Inbox className="w-4 h-4 mr-2" />
@@ -811,7 +811,7 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
                                 alert(errorMsg);
                               }
                             } catch (error) {
-                              alert(`❌ Error: ${error.message}`);
+                              alert(`❌ Error: ${error instanceof Error ? error.message : String(error)}`);
                             }
                           }}
                           className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-xs font-medium transition-colors flex items-center gap-2"
@@ -891,7 +891,7 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
                     />
                   </div>
                   
-                  <Select value={filter} onValueChange={(v) => setFilter(v as any)}>
+                  <Select value={filter} onValueChange={(v: any) => setFilter(v as any)}>
                     <SelectTrigger className="w-[180px] bg-gray-800/50 border-gray-700 text-white">
                       <SelectValue />
                     </SelectTrigger>
@@ -954,7 +954,7 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
 
                   <div className="flex items-center gap-2 ml-auto">
                     <span className="text-sm text-gray-400">Sort:</span>
-                    <Select value={sortBy} onValueChange={(v) => setSortBy(v as any)}>
+                    <Select value={sortBy} onValueChange={(v: any) => setSortBy(v as any)}>
                       <SelectTrigger className="w-[120px] bg-gray-800/50 border-gray-700 text-white">
                         <SelectValue />
                       </SelectTrigger>
@@ -1766,7 +1766,7 @@ function EmailTemplatesView({ templates, onUpdate }: { templates: EmailTemplate[
                   <label className="text-xs text-gray-400 mb-1 block">Category</label>
                   <Select
                     value={editForm.category}
-                    onValueChange={(v) => setEditForm({ ...editForm, category: v })}
+                    onValueChange={(v: any) => setEditForm({ ...editForm, category: v })}
                   >
                     <SelectTrigger className="bg-gray-800 border-gray-700 text-white">
                       <SelectValue />
@@ -1853,7 +1853,7 @@ function EmailTemplatesView({ templates, onUpdate }: { templates: EmailTemplate[
                     <label className="text-xs text-gray-400 mb-1 block">Category</label>
                     <Select
                       value={editForm.category}
-                      onValueChange={(v) => setEditForm({ ...editForm, category: v })}
+                      onValueChange={(v: any) => setEditForm({ ...editForm, category: v })}
                     >
                       <SelectTrigger className="bg-gray-800 border-gray-700 text-white">
                         <SelectValue />

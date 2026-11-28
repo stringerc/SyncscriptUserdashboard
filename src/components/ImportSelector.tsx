@@ -51,7 +51,7 @@ export function ImportSelector({ type, onImport }: ImportSelectorProps) {
 
   // Get connected integrations that support import
   const connectedIntegrations = INTEGRATIONS_DATA.filter(
-    (integration) => 
+    (integration: any) => 
       integration.connected && 
       ['notion', 'trello', 'github'].includes(integration.id.toLowerCase())
   );
@@ -155,7 +155,7 @@ export function ImportSelector({ type, onImport }: ImportSelectorProps) {
       <div className="flex items-center gap-2">
         {/* Connected Integration Icons */}
         <div className="flex items-center gap-1">
-          {connectedIntegrations.map((integration) => (
+          {connectedIntegrations.map((integration: any) => (
             <button
               key={integration.id}
               onClick={() => handleImportClick(integration.id)}
@@ -199,7 +199,7 @@ export function ImportSelector({ type, onImport }: ImportSelectorProps) {
               <div className="space-y-3">
                 <h4 className="text-sm font-medium text-white">Select a source:</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {connectedIntegrations.map((integration) => (
+                  {connectedIntegrations.map((integration: any) => (
                     <button
                       key={integration.id}
                       onClick={() => handleImportClick(integration.id)}

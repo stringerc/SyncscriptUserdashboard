@@ -402,7 +402,7 @@ export function EnhancedRoleManagementModal({
                   <Input
                     placeholder="Search by name or email..."
                     value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
+                    onChange={(e: any) => setSearchQuery(e.target.value)}
                     className="pl-10 bg-gray-900 border-gray-700 text-white"
                   />
                 </div>
@@ -556,10 +556,10 @@ export function EnhancedRoleManagementModal({
                         <div className="relative shrink-0">
                           <AnimatedAvatar
                             name={collaborator.name}
-                            image={collaborator.image}
+                            image={collaborator.image ?? ''}
                             fallback={collaborator.fallback}
                             size={48}
-                            animationType={collaborator.animationType}
+                            animationType={collaborator.animationType as 'glow' | 'heartbeat' | 'shake' | 'spin' | 'pulse' | 'wiggle' | 'bounce' | 'none' | undefined}
                             progress={collaborator.progress}
                           />
                           {collaborator.status && (
@@ -612,7 +612,7 @@ export function EnhancedRoleManagementModal({
                             {canManageRoles && collaborator.role !== 'creator' ? (
                               <Select
                                 value={effectiveRole}
-                                onValueChange={(value) => handleRoleChange(collaborator.id, value)}
+                                onValueChange={(value: any) => handleRoleChange(collaborator.id, value)}
                               >
                                 <SelectTrigger className="w-[140px] bg-gray-800 border-gray-700 text-white">
                                   <SelectValue />
@@ -708,7 +708,7 @@ export function EnhancedRoleManagementModal({
                   {canManageRoles && (
                     <Button
                       size="sm"
-                      onClick={(e) => {
+                      onClick={(e: any) => {
                         e.stopPropagation();
                         handleApplyTemplate(template.id);
                       }}

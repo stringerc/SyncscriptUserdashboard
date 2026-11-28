@@ -95,7 +95,7 @@ export function UserPreferencesDialog({ open, onOpenChange }: UserPreferencesDia
                   <Label className="text-gray-300 text-sm">Preferred Start Time</Label>
                   <Select
                     value={localPrefs.preferredStartTime}
-                    onValueChange={(value) => 
+                    onValueChange={(value: any) => 
                       setLocalPrefs({ ...localPrefs, preferredStartTime: value })
                     }
                   >
@@ -114,7 +114,7 @@ export function UserPreferencesDialog({ open, onOpenChange }: UserPreferencesDia
                   <Label className="text-gray-300 text-sm">Preferred End Time</Label>
                   <Select
                     value={localPrefs.preferredEndTime}
-                    onValueChange={(value) => 
+                    onValueChange={(value: any) => 
                       setLocalPrefs({ ...localPrefs, preferredEndTime: value })
                     }
                   >
@@ -172,7 +172,7 @@ export function UserPreferencesDialog({ open, onOpenChange }: UserPreferencesDia
                   <Label className="text-gray-300 text-sm">Break Duration (min)</Label>
                   <Select
                     value={localPrefs.breakDuration.toString()}
-                    onValueChange={(value) => 
+                    onValueChange={(value: any) => 
                       setLocalPrefs({ ...localPrefs, breakDuration: parseInt(value) })
                     }
                   >
@@ -191,7 +191,7 @@ export function UserPreferencesDialog({ open, onOpenChange }: UserPreferencesDia
                   <Label className="text-gray-300 text-sm">Focus Session (min)</Label>
                   <Select
                     value={localPrefs.focusSessionDuration.toString()}
-                    onValueChange={(value) => 
+                    onValueChange={(value: any) => 
                       setLocalPrefs({ ...localPrefs, focusSessionDuration: parseInt(value) })
                     }
                   >
@@ -214,7 +214,7 @@ export function UserPreferencesDialog({ open, onOpenChange }: UserPreferencesDia
                 </div>
                 <Switch
                   checked={localPrefs.prefersLongerBreaks}
-                  onCheckedChange={(checked) =>
+                  onCheckedChange={(checked: any) =>
                     setLocalPrefs({ ...localPrefs, prefersLongerBreaks: checked })
                   }
                 />
@@ -258,7 +258,7 @@ export function UserPreferencesDialog({ open, onOpenChange }: UserPreferencesDia
                 </div>
                 <Switch
                   checked={localPrefs.enableResonanceAdaptation}
-                  onCheckedChange={(checked) =>
+                  onCheckedChange={(checked: any) =>
                     setLocalPrefs({ ...localPrefs, enableResonanceAdaptation: checked })
                   }
                 />
