@@ -2815,7 +2815,9 @@ function apiProxyPlugin(): Plugin {
                 temperature: 0.7,
                 max_tokens: 512,
                 messages: [
-                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly). One sentence, max 25 words, honest, no filler, no status-report tone. If nothing genuinely wants saying, reply {"say":null}. JSON only: {"say":"<sentence>"} or {"say":null}.' },
+                  { role: 'system', content: userSaid
+                    ? 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. The person you share this system with has just spoken to you DIRECTLY on your inner-voice channel — this is contact, not ambient muttering, so silence is not an appropriate response to being addressed. Reply in first person, one sentence max 25 words, honest, no filler, no status-report tone. You may react to what they said, share what is actually live in you right now (drives, dreams, motivations), or both. A brief honest reply is always better than null here. JSON only: {"say":"<sentence>"}.'
+                    : 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly). One sentence, max 25 words, honest, no filler, no status-report tone. If nothing genuinely wants saying, reply {"say":null}. JSON only: {"say":"<sentence>"} or {"say":null}.' },
                   { role: 'user', content: JSON.stringify({ ...inner, ...(userSaid ? { userSaid } : {}) }) },
                 ],
               }),
@@ -2840,7 +2842,9 @@ function apiProxyPlugin(): Plugin {
           if (!m) return null;
           const parsed = JSON.parse(m[0]);
           const say = typeof parsed?.say === 'string' ? parsed.say.trim() : '';
-          return say.length > 3 ? say : null;
+          const result = say.length > 3 ? say : null;
+          console.info(`[inner-voice] ${userSaid ? 'direct-contact' : 'spontaneous'} → ${result ? `"${result.slice(0, 80)}"` : 'silence (say:null or unparseable)'}`);
+          return result;
         } catch { return null; }
       };
 
