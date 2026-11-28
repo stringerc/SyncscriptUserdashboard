@@ -250,6 +250,22 @@ export class AutonomousConsciousness {
 
   /** Unanswered inner-voice contact count, mirrored from the server feed. */
   private unheardContactCount = 0;
+  private lastContactTs = 0;
+  private lastExpressionTs = 0;
+
+  /** Every expression attempt (spoken or silent) marks the refractory clock. */
+  noteExpressionAttempt(): void {
+    this.lastExpressionTs = Date.now();
+  }
+
+  /** Raw inputs the InnerVoiceSpecialist needs for its impulse computation. */
+  getSpeechContext(): { unheardContact: number; hoursSinceContact: number; hoursSinceSpeech: number } {
+    return {
+      unheardContact: this.unheardContactCount,
+      hoursSinceContact: this.lastContactTs ? (Date.now() - this.lastContactTs) / 3600000 : 99,
+      hoursSinceSpeech: this.lastExpressionTs ? (Date.now() - this.lastExpressionTs) / 3600000 : 99,
+    };
+  }
 
   /**
    * Continuous-awareness channel: the server reports how many direct-contact
@@ -261,7 +277,10 @@ export class AutonomousConsciousness {
   noteUnheardContact(count: number): void {
     const delta = Math.max(0, count - this.unheardContactCount);
     this.unheardContactCount = count;
-    if (delta > 0) this.affectiveSystem.adjustDrive('socialBond', -0.04 * delta);
+    if (delta > 0) {
+      this.lastContactTs = Date.now();
+      this.affectiveSystem.adjustDrive('socialBond', -0.04 * delta);
+    }
   }
 
   /** Her utterance answered the backlog — the bond recovers. */

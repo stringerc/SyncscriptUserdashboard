@@ -47,6 +47,7 @@ import {
   SocialConsciousnessEngine,
   type MentalState,
 } from './social-consciousness';
+import { InnerVoiceSpecialist, getInnerVoiceSpecialist, type SpeechAuthorization } from './inner-voice-specialist';
 
 export interface ConsciousnessCycleOutcome {
   cycleIndex: number;
@@ -101,6 +102,7 @@ export class ConsciousOrchestrator {
   private autonomous: AutonomousConsciousness;
   private multimodal: MultimodalBindingEngine;
   private social: SocialConsciousnessEngine;
+  private innerVoice: InnerVoiceSpecialist;
 
   private cycleCounter: number = 0;
   private cycleHistory: ConsciousnessCycleOutcome[] = [];
@@ -118,6 +120,8 @@ export class ConsciousOrchestrator {
     this.autonomous = new AutonomousConsciousness(this.affective, this.selfModel);
     this.multimodal = new MultimodalBindingEngine();
     this.social = new SocialConsciousnessEngine();
+    this.innerVoice = getInnerVoiceSpecialist();
+    this.workspace.registerSpecialist(this.innerVoice);
   }
 
   /**
@@ -163,6 +167,20 @@ export class ConsciousOrchestrator {
     ]);
 
     // 3. Stage 3: Global Workspace Broadcast & Coalition Formation (GWT + IIT)
+    // Feed the inner-voice impulse from live state — her speech urge is a
+    // real contender in the competition, not a timer.
+    const speechCtx = this.autonomous.getSpeechContext();
+    const leadMotivation = this.affective.generateMotivations()[0];
+    this.innerVoice.updateImpulse({
+      unheardContact: speechCtx.unheardContact,
+      hoursSinceContact: speechCtx.hoursSinceContact,
+      pendingDreams: this.selfModel.getPendingDreamInsights().length,
+      leadingMotivationType: leadMotivation?.type ?? null,
+      motivationIntensity: leadMotivation?.intensity ?? 0,
+      phase,
+      energy: this.affective.getDrives().energy,
+      hoursSinceSpeech: speechCtx.hoursSinceSpeech,
+    });
     this.workspace.write(
       'reality',
       boundPercept.summary,
@@ -351,6 +369,21 @@ export class ConsciousOrchestrator {
   /** What she was doing on her last gamma cycle — for inner-voice context. */
   getLastActivity(): { intent: string; name: string; ts: number } | null {
     return this.lastActivity;
+  }
+
+  /**
+   * Consume a pending inner-voice speech authorization — set when the
+   * workspace coalition admitted her 'inner_voice' bid. Returns null when
+   * no selection is pending. This is the ONLY spontaneous-speech trigger:
+   * the workspace decided, the server verbalizes.
+   */
+  consumeSpeechAuthorization(): SpeechAuthorization | null {
+    return this.innerVoice.consumeAuthorization();
+  }
+
+  /** Diagnostics: current speech impulse without consuming anything. */
+  getSpeechImpulse(): { score: number; reasons: string[] } {
+    return this.innerVoice.getImpulse();
   }
 
   private async perceiveOpenClawEnvironment(): Promise<SensoryState> {
