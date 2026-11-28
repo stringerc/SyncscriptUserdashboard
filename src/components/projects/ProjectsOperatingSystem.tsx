@@ -209,7 +209,7 @@ function getIncompleteBlockingTasks(task: AnyTask, byId: Map<string, AnyTask>): 
   const dependencyIds = extractBlockingDependencyIds(task);
   return dependencyIds
     .map((id) => byId.get(id))
-    .filter((dep): dep is AnyTask => Boolean(dep) && !dep.completed);
+    .filter((dep): dep is AnyTask => dep != null && !dep.completed);
 }
 
 function classifyTaskStatus(task: AnyTask, byId: Map<string, AnyTask>): 'pending' | 'todo' | 'doing' | 'done' {
@@ -253,7 +253,7 @@ function dueInLabel(dueAt: string | null | undefined): string {
 function normalizeForHash(value: unknown): unknown {
   if (Array.isArray(value)) return value.map((entry) => normalizeForHash(entry));
   if (value && typeof value === 'object') {
-    const record = value as Record<string, unknown>;
+    const record = value as unknown as Record<string, unknown>;
     const keys = Object.keys(record).sort();
     const normalized: Record<string, unknown> = {};
     for (const key of keys) {
@@ -427,7 +427,7 @@ function readBatch1ReadinessHistory(): Batch1ReadinessSnapshot[] {
     return parsed
       .map((entry) => {
         if (!entry || typeof entry !== 'object') return null;
-        const record = entry as Record<string, unknown>;
+        const record = entry as unknown as Record<string, unknown>;
         const workspaceId = String(record.workspaceId || '').trim();
         const capturedAt = String(record.capturedAt || '').trim();
         const verdict = record.verdict === 'go' ? 'go' : 'no_go';
@@ -472,7 +472,7 @@ function readBatch1ReadinessCheckpoints(): Batch1ReadinessCheckpoint[] {
     return parsed
       .map((entry) => {
         if (!entry || typeof entry !== 'object') return null;
-        const record = entry as Record<string, unknown>;
+        const record = entry as unknown as Record<string, unknown>;
         const checkpointId = String(record.checkpointId || '').trim();
         const label = String(record.label || '').trim();
         const workspaceId = String(record.workspaceId || '').trim();
@@ -939,7 +939,7 @@ export function ProjectsOperatingSystem({
   }, [projectTasks, selectedProjectId]);
 
   useEffect(() => {
-    void syncShadowProjectProjection(projects as Array<Record<string, unknown>>).catch(() => {
+    void syncShadowProjectProjection(projects as unknown as Array<Record<string, unknown>>).catch(() => {
       // Shadow reads are non-authoritative in Batch 1; never block project state updates.
     });
   }, [projects]);
@@ -947,10 +947,10 @@ export function ProjectsOperatingSystem({
   useEffect(() => {
     // Backfill all shadow projections whenever authority/strict routing changes or core domain snapshots move.
     void Promise.all([
-      syncShadowTaskProjection(tasks as Array<Record<string, unknown>>),
-      syncShadowGoalProjection(goals as Array<Record<string, unknown>>),
-      syncShadowScheduleProjection(calendarEvents as Array<Record<string, unknown>>),
-      syncShadowProjectProjection(projects as Array<Record<string, unknown>>),
+      syncShadowTaskProjection(tasks as unknown as Array<Record<string, unknown>>),
+      syncShadowGoalProjection(goals as unknown as Array<Record<string, unknown>>),
+      syncShadowScheduleProjection(calendarEvents as unknown as Array<Record<string, unknown>>),
+      syncShadowProjectProjection(projects as unknown as Array<Record<string, unknown>>),
     ]).catch(() => {
       // Never block system-health rendering on shadow backfill attempts.
     });
@@ -1408,7 +1408,7 @@ export function ProjectsOperatingSystem({
       toast.error(routed.errors[0] || 'Project create failed');
       return;
     }
-    const created = createdProject;
+    const created = createdProject as { id: string; name: string } | null;
     setProjectVersion((prev) => prev + 1);
     appendExecutionTrailEvent({
       type: 'run_created',
@@ -1490,7 +1490,7 @@ export function ProjectsOperatingSystem({
       toast.error(routed.errors[0] || 'Project rename failed');
       return;
     }
-    const updated = updatedProject;
+    const updated = updatedProject as { id: string; name: string } | null;
     if (!updated) return;
     setProjectVersion((prev) => prev + 1);
     appendExecutionTrailEvent({
@@ -1739,7 +1739,7 @@ export function ProjectsOperatingSystem({
             workspaceId: selectedProjectId,
             entityKind: 'event',
             entityId: eventId,
-            beforeState: orphanBefore && typeof orphanBefore === 'object' ? { ...(orphanBefore as Record<string, unknown>) } : {},
+            beforeState: orphanBefore && typeof orphanBefore === 'object' ? { ...(orphanBefore as unknown as Record<string, unknown>) } : {},
             afterState: { deleted: true },
             capturedAt: new Date().toISOString(),
           });
@@ -2483,8 +2483,8 @@ export function ProjectsOperatingSystem({
     if (typeof window === 'undefined') return;
     const plan = buildBatch5MigrationBoundaryPlan({
       workspaceId: selectedProjectId || 'workspace-main',
-      tasks: projectTasks as Array<Record<string, unknown>>,
-      scheduleEvents: projectCalendarEvents as Array<Record<string, unknown>>,
+      tasks: projectTasks as unknown as Array<Record<string, unknown>>,
+      scheduleEvents: projectCalendarEvents as unknown as Array<Record<string, unknown>>,
       mode: 'dry_run',
     });
     appendBatch5MigrationBoundaryPlan(plan);
@@ -2518,8 +2518,8 @@ export function ProjectsOperatingSystem({
       batch5MigrationPlans[0] ||
       buildBatch5MigrationBoundaryPlan({
         workspaceId: selectedProjectId || 'workspace-main',
-        tasks: projectTasks as Array<Record<string, unknown>>,
-        scheduleEvents: projectCalendarEvents as Array<Record<string, unknown>>,
+        tasks: projectTasks as unknown as Array<Record<string, unknown>>,
+        scheduleEvents: projectCalendarEvents as unknown as Array<Record<string, unknown>>,
         mode: 'dry_run',
       });
     if (batch5MigrationPlans.length === 0) {
@@ -2589,8 +2589,8 @@ export function ProjectsOperatingSystem({
       planId: latestPlan.planId,
       approvedCheckpointId: selectedSignoffCheckpoint.checkpointId,
       idempotencyKey,
-      tasks: projectTasks as Array<Record<string, unknown>>,
-      scheduleEvents: projectCalendarEvents as Array<Record<string, unknown>>,
+      tasks: projectTasks as unknown as Array<Record<string, unknown>>,
+      scheduleEvents: projectCalendarEvents as unknown as Array<Record<string, unknown>>,
       paritySnapshot: {
         taskCalendarParityPercent: parityScorePercent,
         crossSurfaceParityPercent: taskSurfaceParityPercent,
@@ -2602,8 +2602,8 @@ export function ProjectsOperatingSystem({
       planId: latestPlan.planId,
       approvedCheckpointId: selectedSignoffCheckpoint.checkpointId,
       idempotencyKey,
-      tasks: projectTasks as Array<Record<string, unknown>>,
-      scheduleEvents: projectCalendarEvents as Array<Record<string, unknown>>,
+      tasks: projectTasks as unknown as Array<Record<string, unknown>>,
+      scheduleEvents: projectCalendarEvents as unknown as Array<Record<string, unknown>>,
       paritySnapshot: {
         taskCalendarParityPercent: parityScorePercent,
         crossSurfaceParityPercent: taskSurfaceParityPercent,
@@ -3457,7 +3457,7 @@ export function ProjectsOperatingSystem({
     if (!blockerRun) return;
     const remainingIds = blockerRun.blockerIds.filter((id) => {
       const blockerTask = tasksById.get(id);
-      return Boolean(blockerTask) && !blockerTask.completed;
+      return blockerTask != null && !blockerTask.completed;
     });
 
     if (remainingIds.length === 0) {
@@ -3693,7 +3693,7 @@ export function ProjectsOperatingSystem({
       </div>
 
       {mode === 'projects' ? (
-        <Tabs value={internalTab} onValueChange={(v) => setInternalTab(v as ProjectTab)} className="w-full">
+        <Tabs value={internalTab} onValueChange={(v: string) => setInternalTab(v as ProjectTab)} className="w-full">
           <TabsList className="grid w-full max-w-xl grid-cols-3 bg-[#1a1d24]">
             <TabsTrigger value="overview">Project Overview</TabsTrigger>
             <TabsTrigger value="status">Status Board</TabsTrigger>
@@ -4177,7 +4177,7 @@ export function ProjectsOperatingSystem({
                           <div className="mt-1">
                             <Select
                               value={selectedApprovedCheckpointId}
-                              onValueChange={(value) => setSelectedApprovedCheckpointId(value)}
+                              onValueChange={(value: string) => setSelectedApprovedCheckpointId(value)}
                               disabled={approvedBatch1Checkpoints.length === 0}
                             >
                               <SelectTrigger className="h-7 border-gray-700 bg-[#0f141d] text-[10px] text-gray-200">
@@ -4606,7 +4606,7 @@ export function ProjectsOperatingSystem({
                               {action.type === 'copy_missing_ids' && action.surface ? (
                                 <button
                                   type="button"
-                                  onClick={() => void copySurfaceGapList(action.surface)}
+                                  onClick={() => void copySurfaceGapList(action.surface!)}
                                   className="rounded border border-cyan-500/40 bg-cyan-500/10 px-1 py-0.5 text-[10px] text-cyan-200 hover:bg-cyan-500/20"
                                 >
                                   Copy IDs
@@ -4873,7 +4873,7 @@ export function ProjectsOperatingSystem({
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <Select
                     value={reconciliationModeFilter}
-                    onValueChange={(value) => setReconciliationModeFilter(value as 'all' | 'apply' | 'dry_run')}
+                    onValueChange={(value: string) => setReconciliationModeFilter(value as 'all' | 'apply' | 'dry_run')}
                   >
                     <SelectTrigger className="h-7 w-[120px] border-gray-700 bg-[#12151b] text-[10px] text-gray-200">
                       <SelectValue placeholder="Mode" />
@@ -4886,7 +4886,7 @@ export function ProjectsOperatingSystem({
                   </Select>
                   <Select
                     value={reconciliationOutcomeFilter}
-                    onValueChange={(value) => setReconciliationOutcomeFilter(value as 'all' | 'simulated' | 'applied' | 'skipped' | 'failed')}
+                    onValueChange={(value: string) => setReconciliationOutcomeFilter(value as 'all' | 'simulated' | 'applied' | 'skipped' | 'failed')}
                   >
                     <SelectTrigger className="h-7 w-[150px] border-gray-700 bg-[#12151b] text-[10px] text-gray-200">
                       <SelectValue placeholder="Outcome" />
@@ -4927,7 +4927,7 @@ export function ProjectsOperatingSystem({
                       <div className="mt-2">
                         <Select
                           value={coerceTaskProjectId(task)}
-                          onValueChange={(value) => {
+                          onValueChange={(value: string) => {
                             void handleAssignTaskProject(String(task.id), value);
                           }}
                         >
@@ -4958,7 +4958,7 @@ export function ProjectsOperatingSystem({
                       <div className="mt-2">
                         <Select
                           value={goalProjectMap[String(goal.id)] || 'project-general'}
-                          onValueChange={(value) => handleAssignGoalProject(String(goal.id), value)}
+                          onValueChange={(value: string) => handleAssignGoalProject(String(goal.id), value)}
                         >
                           <SelectTrigger className="h-8 border-gray-700 bg-[#12151b] text-xs text-gray-200">
                             <SelectValue placeholder="Assign project" />

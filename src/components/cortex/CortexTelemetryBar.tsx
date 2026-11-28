@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
 import { C } from './cortex-demo-helpers';
+import type { PhiResult } from '../../lib/integrated-information';
 
 interface CortexTelemetryBarProps {
   proactiveAuditData: any;
-  iitPhi: number;
+  iitPhi: PhiResult | null;
   sendMessage: (overrideText?: string) => void;
 }
 

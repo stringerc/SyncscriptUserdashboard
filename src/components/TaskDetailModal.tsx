@@ -183,7 +183,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
         if (!milestone.completed && hasIncompleteSteps) {
           // Warn user before completing milestone with incomplete steps
           const confirmed = window.confirm(
-            `This milestone has ${milestone.steps.filter(s => !s.completed).length} incomplete step(s). Mark as complete anyway?`
+            `This milestone has ${(milestone.steps ?? []).filter((s: any) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
           );
           if (!confirmed) return milestone;
         }
@@ -198,8 +198,8 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
           new_completed: !milestone.completed,
           has_incomplete_steps: hasIncompleteSteps,
           user_role: currentUserRole,
-          energy_level: energy.total,
-          energy_color: energy.color
+          energy_level: energy.totalEnergy,
+          energy_color: energy.currentColor?.color
         }, CURRENT_USER.name);
         
         toast.success(newCompleted ? 'Milestone completed! 🎉' : 'Milestone reopened', {
@@ -248,8 +248,8 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
           was_completed: step?.completed,
           new_completed: !step?.completed,
           user_role: currentUserRole,
-          energy_level: energy.total,
-          energy_color: energy.color
+          energy_level: energy.totalEnergy,
+          energy_color: energy.currentColor?.color
         }, CURRENT_USER.name);
         
         // Check if all steps are now complete
@@ -425,7 +425,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
           '!max-w-[1400px] w-[95vw] max-h-[90vh] bg-[#1a1d24] border-gray-800 text-white p-0 overflow-hidden !border-l-4 !border-l-blue-500 flex flex-col',
           stackAboveVoiceShell && '!z-[100022]',
         )}
-        onCloseAutoFocus={stackAboveVoiceShell ? (e) => e.preventDefault() : undefined}
+        onCloseAutoFocus={stackAboveVoiceShell ? (e: any) => e.preventDefault() : undefined}
       >
         <DialogHeader className="p-6 pb-4 border-b border-gray-800 shrink-0">
           <DialogTitle className="sr-only">{task.title}</DialogTitle>
@@ -768,7 +768,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                               <div className="flex items-start gap-3 group/milestone">
                                 {/* Clickable Milestone Checkbox */}
                                 <button
-                                  onClick={(e) => {
+                                  onClick={(e: any) => {
                                     e.stopPropagation();
                                     handleToggleMilestone(task.id, milestone.id);
                                   }}
@@ -811,7 +811,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                         <div className="flex items-center gap-1">
                                           {currentUserRole === 'creator' && (
                                             <button
-                                              onClick={(e) => {
+                                              onClick={(e: any) => {
                                                 e.stopPropagation();
                                                 setSelectedMilestoneForUser({ id: milestone.id, name: milestone.title, assignedTo: milestone.assignedTo });
                                                 setIsAddUserToMilestoneOpen(true);
@@ -841,7 +841,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                           size="sm"
                                           variant="outline"
                                           className="opacity-0 group-hover/milestone:opacity-100 transition-opacity h-7 px-3 text-xs bg-teal-500/10 border-teal-500/50 text-teal-400 hover:bg-teal-500/20 hover:text-teal-300"
-                                          onClick={(e) => {
+                                          onClick={(e: any) => {
                                             e.stopPropagation();
                                             handleToggleMilestone(task.id, milestone.id);
                                           }}
@@ -856,7 +856,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                           size="sm"
                                           variant="ghost"
                                           className="opacity-0 group-hover/milestone:opacity-100 transition-opacity h-7 px-2 text-xs text-gray-400 hover:text-teal-300 hover:bg-teal-500/10"
-                                          onClick={(e) => {
+                                          onClick={(e: any) => {
                                             e.stopPropagation();
                                             setShowAddStepForMilestone(showAddStepForMilestone === milestone.id ? null : milestone.id);
                                             setNewStepTitle('');
@@ -868,7 +868,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                       )}
                                       {currentUserRole === 'creator' && (
                                         <button
-                                          onClick={(e) => {
+                                          onClick={(e: any) => {
                                             e.stopPropagation();
                                             if (confirm(`Delete milestone "${milestone.title}"?`)) {
                                               const previousMilestones = milestones;
@@ -940,10 +940,10 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                 <div className="flex items-center gap-2">
                                   <Input
                                     value={newStepTitle}
-                                    onChange={(e) => setNewStepTitle(e.target.value)}
+                                    onChange={(e: any) => setNewStepTitle(e.target.value)}
                                     placeholder="Enter step title..."
                                     className="flex-1 h-7 text-xs bg-gray-800/50 border-gray-700 focus:border-teal-500"
-                                    onKeyDown={(e) => {
+                                    onKeyDown={(e: any) => {
                                       if (e.key === 'Enter' && newStepTitle.trim()) {
                                         handleAddStep(task.id, milestone.id, newStepTitle);
                                         setNewStepTitle('');
@@ -1013,7 +1013,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                           >
                                             {/* Clickable Step Checkbox */}
                                             <button
-                                              onClick={(e) => {
+                                              onClick={(e: any) => {
                                                 e.stopPropagation();
                                                 handleToggleStep(task.id, milestone.id, step.id);
                                               }}
@@ -1059,7 +1059,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                                 size="sm"
                                                 variant="outline"
                                                 className="opacity-0 group-hover/step:opacity-100 transition-opacity h-6 px-2 text-[10px] bg-teal-500/10 border-teal-500/50 text-teal-400 hover:bg-teal-500/20 hover:text-teal-300"
-                                                onClick={(e) => {
+                                                onClick={(e: any) => {
                                                   e.stopPropagation();
                                                   handleToggleStep(task.id, milestone.id, step.id);
                                                 }}
@@ -1070,7 +1070,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                             )}
                                             {canEdit && (
                                               <button
-                                                onClick={(e) => {
+                                                onClick={(e: any) => {
                                                   e.stopPropagation();
                                                   if (confirm(`Delete step "${step.title}"?`)) {
                                                     const previousMilestones = milestones;
@@ -1113,7 +1113,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                             )}
                                             {currentUserRole === 'creator' && (
                                               <button
-                                                onClick={(e) => {
+                                                onClick={(e: any) => {
                                                   e.stopPropagation();
                                                   setSelectedStepForUser({ id: step.id, milestoneId: milestone.id, name: step.title, assignedTo: step.assignedTo });
                                                   setIsAddUserToStepOpen(true);
@@ -1173,7 +1173,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                                       </div>
                                                       {canDeleteResources && (
                                                         <button
-                                                          onClick={(e) => {
+                                                          onClick={(e: any) => {
                                                             e.stopPropagation();
                                                             setStepResources({
                                                               ...stepResources,
@@ -1197,7 +1197,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                                 size="sm"
                                                 variant="outline"
                                                 className="h-5 gap-1 text-xs w-full hover:bg-gray-800"
-                                                onClick={(e) => {
+                                                onClick={(e: any) => {
                                                   e.stopPropagation();
                                                   setResourceContext({ type: 'step', id: step.id, milestoneId: milestone.id, name: step.title });
                                                   setIsAddResourceOpen(true);
@@ -1255,7 +1255,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                           </div>
                                           {canDeleteResources && (
                                             <button
-                                              onClick={(e) => {
+                                              onClick={(e: any) => {
                                                 e.stopPropagation();
                                                 setMilestoneResources({
                                                   ...milestoneResources,
@@ -1280,7 +1280,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                         size="sm"
                                         variant="outline"
                                         className="h-6 gap-1 text-xs hover:bg-gray-800"
-                                        onClick={(e) => {
+                                        onClick={(e: any) => {
                                           e.stopPropagation();
                                           setSelectedMilestoneForStep({ id: milestone.id, name: milestone.title, assignedTo: milestone.assignedTo });
                                           setIsAddStepOpen(true);
@@ -1293,7 +1293,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                         size="sm"
                                         variant="outline"
                                         className="h-6 gap-1 text-xs hover:bg-gray-800 border-purple-500/50 text-purple-400 hover:bg-purple-500/10"
-                                        onClick={(e) => {
+                                        onClick={(e: any) => {
                                           e.stopPropagation();
                                           setSelectedMilestoneForSuggestSteps({ id: milestone.id, name: milestone.title });
                                           setIsSuggestStepsOpen(true);
@@ -1309,7 +1309,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                       size="sm"
                                       variant="outline"
                                       className="h-6 gap-1 text-xs w-full hover:bg-gray-800 border-blue-500/50 text-blue-400 hover:bg-blue-500/10"
-                                      onClick={(e) => {
+                                      onClick={(e: any) => {
                                         e.stopPropagation();
                                         setResourceContext({ type: 'milestone', id: milestone.id, name: milestone.title });
                                         setIsAddResourceOpen(true);
@@ -1419,7 +1419,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                           >
                             <div className="flex items-center gap-3">
                               <div
-                                onClick={(e) => {
+                                onClick={(e: any) => {
                                   e.stopPropagation();
                                   setSelectedUser(collab);
                                   setIsUserProfileOpen(true);
@@ -1724,7 +1724,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
       <AddUserToMilestoneDialog
         open={isAddUserToMilestoneOpen}
         onOpenChange={setIsAddUserToMilestoneOpen}
-        onAdd={(user) => {
+        onAdd={(user: any) => {
           const previousMilestones = milestones;
           const nextMilestones = milestones.map(milestone => {
             if (milestone.id === selectedMilestoneForUser?.id) {
@@ -1748,7 +1748,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
         }}
         availableUsers={
           collaborators
-            .map(c => ({ name: c.name, image: c.image, fallback: c.fallback }))
+            .map(c => ({ name: c.name, image: c.image ?? '', fallback: c.fallback ?? '', progress: c.progress ?? 0, animationType: (c.animationType as any) || 'pulse', role: 'collaborator' as const }))
             .filter(user => !selectedMilestoneForUser?.assignedTo?.some(assignedUser => assignedUser.name === user.name))
         }
         milestoneName={selectedMilestoneForUser?.name || ''}
@@ -1757,7 +1757,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
       <AddUserToStepDialog
         open={isAddUserToStepOpen}
         onOpenChange={setIsAddUserToStepOpen}
-        onAdd={(user) => {
+        onAdd={(user: any) => {
           const previousMilestones = milestones;
           const nextMilestones = milestones.map(milestone => {
             if (milestone.id === selectedStepForUser?.milestoneId) {
@@ -1789,7 +1789,7 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
         }}
         availableUsers={
           collaborators
-            .map(c => ({ name: c.name, image: c.image, fallback: c.fallback }))
+            .map(c => ({ name: c.name, image: c.image ?? '', fallback: c.fallback ?? '', progress: c.progress ?? 0, animationType: (c.animationType as any) || 'pulse', role: 'collaborator' as const }))
             .filter(user => user.name !== selectedStepForUser?.assignedTo?.name)
         }
         stepName={selectedStepForUser?.name || ''}

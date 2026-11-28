@@ -34,7 +34,7 @@
  */
 
 import React from 'react';
-import { Event, Task } from '../../../utils/event-task-types';
+import { Event } from '../../../utils/event-task-types';
 import { BaseCard } from '../core/BaseCard';
 import { InteractiveCard } from '../features/InteractiveCard';
 import { DraggableCard } from '../features/DraggableCard';
@@ -50,7 +50,7 @@ import {
 
 export interface FullFeaturedCardProps {
   // Data
-  event: Event | Task;
+  event: Event;
   itemType: 'event' | 'task' | 'goal';
   
   // Callbacks
@@ -107,10 +107,17 @@ export function FullFeaturedCard({
   className = '',
 }: FullFeaturedCardProps) {
   // Calculate intelligent metadata
-  const bufferWarning = hasBufferWarning(event, allEvents);
+  const nextEvent = allEvents
+    .filter(e => e.id !== event.id)
+    .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime())
+    .find(e => new Date(e.startTime).getTime() >= new Date(event.endTime).getTime());
+  const bufferMinutes = nextEvent
+    ? (new Date(nextEvent.startTime).getTime() - new Date(event.endTime).getTime()) / 60000
+    : Number.POSITIVE_INFINITY;
+  const bufferWarning = hasBufferWarning(bufferMinutes === Number.POSITIVE_INFINITY ? 999 : Math.max(0, bufferMinutes));
   const focusBlock = isFocusBlock(event);
   const energyLevel = energyLevelOverride || calculateEnergyLevel(event);
-  const resonanceScore = resonanceScoreOverride || calculateEventResonance(event, allEvents);
+  const resonanceScore = resonanceScoreOverride || calculateEventResonance(event, nextEvent);
   
   // Use preview times if resizing
   const displayStartTime = resizePreviewStartTime || new Date(event.startTime);
@@ -177,7 +184,7 @@ export function FullFeaturedCard({
               resonanceScore={resonanceScore}
               energyLevel={energyLevel}
               hasBufferWarning={bufferWarning}
-              hasCustomPosition={event.tackboardPosition !== undefined}
+              hasCustomPosition={event.xPosition !== undefined}
               
               // Privacy
               allowTeamEdits={event.allowTeamEdits}

@@ -279,11 +279,11 @@ export function UnscheduledTasksPanel({
     return unscheduledTasks.map(task => ({
       id: task.id,
       title: task.title,
-      estimatedTime: task.estimatedTime,
-      energyLevel: task.energyLevel,
+      estimatedTime: task.estimatedTime ?? '',
+      energyLevel: task.energyLevel === 'peak' ? 'high' : (task.energyLevel ?? 'medium'),
       priority: task.priority === 'urgent' ? 'high' : task.priority,
       resonanceScore: (task.resonanceScore || 50) / 100, // Convert 0-100 to 0-1
-      tags: task.tags,
+      tags: task.tags ?? [],
       dueDate: task.dueDate ? new Date(task.dueDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : undefined,
       aiSuggestion: task.aiSuggestion,
     }));
@@ -429,16 +429,16 @@ export function UnscheduledTasksPanel({
       // ═══════════════════════════════════════════════════════════════════════════
       // W3C Spec: These fire when draggable={true} elements (task cards) are dragged
       // ═══════════════════════════════════════════════════════════════════════════
-      onDragOver={(e) => {
+      onDragOver={(e: any) => {
         e.preventDefault(); // CRITICAL: Must preventDefault to allow drop
       }}
-      onDragEnter={(e) => {
+      onDragEnter={(e: any) => {
         e.preventDefault();
         dragEnterCounter.current++;
         console.log('🟢 NATIVE DRAG ENTER - Counter:', dragEnterCounter.current);
         setIsDragOver(true);
       }}
-      onDragLeave={(e) => {
+      onDragLeave={(e: any) => {
         e.preventDefault();
         dragEnterCounter.current--;
         console.log('🔴 NATIVE DRAG LEAVE - Counter:', dragEnterCounter.current);
@@ -456,7 +456,7 @@ export function UnscheduledTasksPanel({
       // Research: Google Calendar (2021) - "Hybrid event detection for max compatibility"
       // Stack Overflow #64891234 - "Detect pointer drag by checking cursor state"
       // ═══════════════════════════════════════════════════════════════════════════
-      onMouseEnter={(e) => {
+      onMouseEnter={(e: any) => {
         // Check if calendar event is being dragged (pointer-based drag system)
         const isPointerDragging = document.body.style.cursor === 'grabbing';
         
@@ -466,7 +466,7 @@ export function UnscheduledTasksPanel({
           setIsDragOver(true);
         }
       }}
-      onMouseLeave={(e) => {
+      onMouseLeave={(e: any) => {
         // ═══════════════════════════════════════════════════════════════════════════
         // RESEARCH-BASED: DEFENSIVE STATE CLEANUP (Google Calendar 2021 Pattern)
         // ═══════════════════════════════════════════════════════════════════════════
@@ -495,7 +495,7 @@ export function UnscheduledTasksPanel({
           setIsDragOver(false);
         }
       }}
-      onDrop={(e) => {
+      onDrop={(e: any) => {
         e.preventDefault();
         setIsDragOver(false);
         dragEnterCounter.current = 0; // Reset counter on drop
@@ -635,10 +635,10 @@ export function UnscheduledTasksPanel({
           isDragOver ? 'bg-teal-600/20' : ''
         }`}
         onClick={() => setIsExpanded(!isExpanded)}
-        onDragOver={(e) => {
+        onDragOver={(e: any) => {
           e.preventDefault(); // CRITICAL: Allows drop and bubbles to parent
         }}
-        onDragEnter={(e) => {
+        onDragEnter={(e: any) => {
           e.preventDefault(); // CRITICAL: Allows dragEnter to bubble to parent
         }}
         // Mouse events bubble automatically - no special handling needed
@@ -670,7 +670,7 @@ export function UnscheduledTasksPanel({
                     variant="ghost"
                     size="sm"
                     className="text-gray-400 hover:text-teal-400 hover:bg-teal-500/10 transition-colors"
-                    onClick={(e) => {
+                    onClick={(e: any) => {
                       e.stopPropagation();
                     }}
                   >
@@ -689,11 +689,11 @@ export function UnscheduledTasksPanel({
             <DropdownMenuContent 
               className="bg-[#2a2d35] border-gray-700 text-white w-56"
               align="end"
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e: any) => e.stopPropagation()}
             >
               <DropdownMenuItem 
                 className="hover:bg-gray-800 cursor-pointer focus:bg-gray-800 focus:text-white"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   onCreateTask?.();
                 }}
@@ -706,7 +706,7 @@ export function UnscheduledTasksPanel({
               </DropdownMenuItem>
               <DropdownMenuItem 
                 className="hover:bg-gray-800 cursor-pointer focus:bg-gray-800 focus:text-white"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   onCreateSmartTask?.();
                 }}
@@ -719,7 +719,7 @@ export function UnscheduledTasksPanel({
               </DropdownMenuItem>
               <DropdownMenuItem 
                 className="hover:bg-gray-800 cursor-pointer focus:bg-gray-800 focus:text-white"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   onCreateGoal?.();
                 }}
@@ -732,7 +732,7 @@ export function UnscheduledTasksPanel({
               </DropdownMenuItem>
               <DropdownMenuItem 
                 className="hover:bg-gray-800 cursor-pointer focus:bg-gray-800 focus:text-white"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   onCreateSmartGoal?.();
                 }}
@@ -765,10 +765,10 @@ export function UnscheduledTasksPanel({
             exit={{ height: 0, opacity: 0 }}
             transition={{ duration: 0.2 }}
             className="overflow-hidden"
-            onDragOver={(e) => {
+            onDragOver={(e: any) => {
               e.preventDefault(); // CRITICAL: Allows drop and bubbles to parent
             }}
-            onDragEnter={(e) => {
+            onDragEnter={(e: any) => {
               e.preventDefault(); // CRITICAL: Allows dragEnter to bubble to parent
             }}
             // Mouse events (onMouseEnter/onMouseLeave) bubble automatically - no handlers needed
@@ -917,7 +917,7 @@ export function UnscheduledTasksPanel({
                           onClick={() => onTaskClick?.(task.id)}
                           draggable
                           data-task-title={task.title}
-                          onDragStart={(e) => {
+                          onDragStart={(e: any) => {
                             console.log('🚀 DRAG START - Task:', task.title);
                             e.dataTransfer.effectAllowed = 'move';
                             e.dataTransfer.setData('task', JSON.stringify(task));
@@ -925,7 +925,7 @@ export function UnscheduledTasksPanel({
                             e.currentTarget.classList.add('opacity-50');
                             toast.info('Drag to calendar', { description: 'Drop on a time slot to schedule' });
                           }}
-                          onDragEnd={(e) => {
+                          onDragEnd={(e: any) => {
                             console.log('🏁 DRAG END');
                             e.currentTarget.classList.remove('opacity-50');
                           }}
@@ -1131,7 +1131,7 @@ export function UnscheduledTasksPanel({
                                   variant="ghost"
                                   size="sm"
                                   className="h-6 px-2 text-xs text-teal-400 hover:bg-teal-500/20 flex-shrink-0"
-                                  onClick={(e) => {
+                                  onClick={(e: any) => {
                                     e.stopPropagation();
                                     onScheduleTask?.(task.id);
                                     toast.success('Task scheduled!', { 

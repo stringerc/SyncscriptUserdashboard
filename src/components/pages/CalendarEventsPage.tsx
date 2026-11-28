@@ -3558,7 +3558,7 @@ function EventCard({ event, compact = false, showAttendees = false }: { event: a
                   fallback={event.attendees[0].name.split(' ').map((n: string) => n[0]).join('')}
                   progress={event.attendees[0].progress}
                   animationType={event.attendees[0].animation}
-                  size="xl"
+                  size={52}
                 />
               )}
               <div className="flex-1">
@@ -3586,7 +3586,7 @@ function EventCard({ event, compact = false, showAttendees = false }: { event: a
                       fallback={attendee.name.split(' ').map((n: string) => n[0]).join('')}
                       progress={attendee.progress}
                       animationType={attendee.animation}
-                      size="md"
+                      size={36}
                     />
                   )}
                   <div className="flex-1 min-w-0">

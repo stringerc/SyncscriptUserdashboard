@@ -319,6 +319,7 @@ export default function CortexDemo() {
   interface DocumentData {
     title: string;
     content: string;
+    slug?: string;
     lastSaved?: number;
   }
   const [activeDocument, setActiveDocument] = useState<DocumentData>(() => {
@@ -1222,7 +1223,7 @@ export default function CortexDemo() {
     } else if (isVoiceActive && voiceStream.isListening) {
       currentState = 'listening';
       currentText = voiceStream.interimText || '';
-    } else if (activeMission && (activeMission.status === 'running' || activeMission.status === 'planning')) {
+    } else if (activeMission && (activeMission.status === 'running' || (activeMission.status as string) === 'planning')) {
       currentState = 'working';
       currentText = activeMission.title || 'Executing autonomous mission...';
     } else {
@@ -1232,7 +1233,7 @@ export default function CortexDemo() {
 
     cortexSignalBus.publish({
       state: currentState,
-      level: voiceStream.level ?? 0,
+      level: voiceStream.ttsOutputLevel ?? 0,
       text: currentText,
       agentName: 'CORTEX',
       channel: 'chat',
@@ -1241,10 +1242,10 @@ export default function CortexDemo() {
       phi: iitPhi && iitPhi.sampleCount >= 10
         ? iitPhi.phi
         : (proactiveAuditData?.metacognitive?.phi ?? 0),
-      missionProgress: activeMission && (activeMission.status === 'running' || activeMission.status === 'planning')
+      missionProgress: activeMission && (activeMission.status === 'running' || (activeMission.status as string) === 'planning')
         ? activeMission.overallProgress / 100
         : -1,
-      missionTitle: activeMission && (activeMission.status === 'running' || activeMission.status === 'planning')
+      missionTitle: activeMission && (activeMission.status === 'running' || (activeMission.status as string) === 'planning')
         ? activeMission.title
         : '',
     });
@@ -1647,7 +1648,7 @@ export default function CortexDemo() {
       const agent = getOrInitConsciousAgent();
       const turn = await agent.processInput({ text: userContent, priority: 0.95 });
       phi = turn.phi;
-      agency = turn.consciousnessReport?.agencyScore ?? 0.95;
+      agency = turn.consciousnessReport?.agencyLevel ?? 0.95;
 
       // Feed real per-turn signals into the IIT-Φ substrate so the
       // consciousness vitals reflect actual integration, not constants.
@@ -3319,6 +3320,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
                           title: activeDocument.title || 'Document',
                           format: 'markdown',
                           content: activeDocument.content || '',
+                          createdAt: Date.now(),
                           source: 'canvas_doc',
                         },
                         pinned: true,
@@ -4307,7 +4309,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
       </div>
 
       {/* ═══ INSPECTOR PANEL ═══ */}
-      {showInspector && (
+      {showInspector && snapshot && (
         <div style={{
           position: 'absolute', top: 0, right: 0, width: 320, height: '100%',
           background: 'rgba(10,10,11,0.95)', backdropFilter: 'blur(12px)',

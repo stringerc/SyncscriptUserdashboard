@@ -18,8 +18,8 @@ export type CollaboratorEntry = {
   email?: string;
   image?: string;
   fallback?: string;
-  animationType?: 'glow' | 'pulse' | 'heartbeat' | 'bounce' | 'wiggle' | 'shake';
-  status?: 'online' | 'away' | 'offline';
+  animationType?: 'glow' | 'pulse' | 'heartbeat' | 'bounce' | 'wiggle' | 'shake' | string;
+  status?: 'online' | 'away' | 'offline' | string;
 };
 
 export type TaskLikeForAvatar = {

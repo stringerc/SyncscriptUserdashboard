@@ -1193,7 +1193,7 @@ export function createEvent(input: {
   [key: string]: any;
 }): Event {
   const now = new Date();
-  const isPrimary = input.isPrimaryEvent ?? input.hierarchyType !== 'milestone' && input.hierarchyType !== 'step';
+  const isPrimary = input.isPrimaryEvent ?? (input.hierarchyType !== 'milestone' && input.hierarchyType !== 'step');
   return {
     completed: false,
     hierarchyType: input.hierarchyType ?? (isPrimary ? 'primary' : 'milestone'),

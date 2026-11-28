@@ -192,7 +192,7 @@ import { toast } from 'sonner';
 import { useUserProfile } from '../utils/user-profile';
 import { getTaskParticipantFaces } from '../utils/task-avatar-display';
 import { TaskParticipantAvatarStack } from './TaskParticipantAvatarStack';
-import { Task } from '../utils/event-task-types';
+import { Task } from '../types/task';
 import {
   isDashboardDemoTask,
   isDashboardOpenTask,
@@ -279,9 +279,9 @@ export function TodayScheduleRefined({ tasks: tasksProp, loading: loadingProp }:
       else score += 25;
       
       // Deadline urgency
-      const dueDate = new Date(task.dueDate);
-      if (dueDate < todayStart) score += 80; // Overdue
-      else if (dueDate >= todayStart && dueDate < todayEnd) score += 60; // Due today
+      const dueDate = task.dueDate ? new Date(task.dueDate) : null;
+      if (dueDate && dueDate < todayStart) score += 80; // Overdue
+      else if (dueDate && dueDate >= todayStart && dueDate < todayEnd) score += 60; // Due today
       
       // Energy level preference
       const energyScore = task.energyLevel === 'high' ? 3 : task.energyLevel === 'medium' ? 2 : 1;
@@ -832,7 +832,7 @@ export function TodayScheduleRefined({ tasks: tasksProp, loading: loadingProp }:
       
       {/* Modals */}
       <TaskDetailModal
-        task={(tasks || []).find(t => t.id === selectedTaskId) || null}
+        task={((tasks || []).find(t => t.id === selectedTaskId) || null) as any}
         open={selectedTaskId !== null}
         onOpenChange={(open) => !open && setSelectedTaskId(null)}
       />

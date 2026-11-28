@@ -18,6 +18,8 @@ import { ResponsiveContainer, AreaChart, Area, Line, XAxis, YAxis, CartesianGrid
 import { calculateOverallResonance, getEnergyLevelForHour, getCircadianCurve, calculateResonanceScore, type TimeSlot, type UserContext } from '../../utils/resonance-calculus';
 import { calculateResourceBalance } from '../../utils/resource-balance';
 import { generateQuickWins, findNextBestSlot, type QuickWin } from '../../utils/resonance-optimizer';
+import type { CalendarEvent } from '../../data/calendar-mock';
+import { createEvent } from '../../utils/event-task-types';
 import { useCalendarEvents } from '../../hooks/useCalendarEvents'; // Use real calendar events
 import { getCurrentDate } from '../../utils/app-date'; // CRITICAL: Use app date for consistency
 
@@ -135,6 +137,17 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
   
   // Get real calendar events from shared hook (syncs with Calendar page)
   const { events: realEvents, addEvent, updateEvent } = useCalendarEvents();
+  // Adapt event-task Events to the CalendarEvent shape the resonance optimizer expects
+  const optimizerEvents: CalendarEvent[] = realEvents.map(e => ({
+    id: e.id,
+    title: e.title,
+    start: new Date(e.startTime).toISOString(),
+    end: new Date(e.endTime).toISOString(),
+    type: 'event' as const,
+    description: e.description,
+    location: e.location,
+    energyLevel: e.energyLevel,
+  }));
   
   // Calculate resource balance (using real tasks and events)
   const resourceBalance = calculateResourceBalance(
@@ -171,7 +184,7 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
       
       // Map task energy to numeric
       const taskEnergyMap = { high: 1.0, medium: 0.65, low: 0.35 };
-      const taskEnergyLevel = taskEnergyMap[task.energyLevel];
+      const taskEnergyLevel = (taskEnergyMap as Record<string, number>)[task.energyLevel ?? 'medium'] ?? 0.65;
       
       // Perfect alignment = 1.0, complete mismatch = 0.0
       return 1.0 - Math.abs(circadianEnergy - taskEnergyLevel);
@@ -237,7 +250,7 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
   
   // ========== GENERATE REAL QUICK WINS ==========
   // Analyze schedule and find actionable improvements
-  const allQuickWins: QuickWin[] = generateQuickWins(realTasks, realEvents); // NOW USING REAL EVENTS
+  const allQuickWins: QuickWin[] = generateQuickWins(realTasks, optimizerEvents); // NOW USING REAL EVENTS
   
   // FILTER: Only show Quick Wins for actual tasks (not calendar events)
   // Calendar events need different handling (updateEvent instead of scheduleTask)
@@ -264,7 +277,7 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
 
   // ========== FIND REAL NEXT BEST SLOT ==========
   // Find optimal time for highest priority unscheduled task
-  const nextBestSlotData = findNextBestSlot(realTasks, realEvents); // NOW USING REAL EVENTS
+  const nextBestSlotData = findNextBestSlot(realTasks, optimizerEvents); // NOW USING REAL EVENTS
   
   // Fallback if no unscheduled tasks
   const nextBestSlot = nextBestSlotData || {
@@ -367,24 +380,24 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
       } else {
         // Create new calendar event
         console.log(`📅 Creating new calendar event for task "${task.title}"`);
-        addEvent({
+        addEvent(createEvent({
           id: `event-from-task-${task.id}-${Date.now()}`,
           title: task.title,
           description: task.description || '',
           startTime: scheduledDateTime,
           endTime: endDateTime,
-          tasks: task.subtasks || [],
+          tasks: (task.subtasks || []) as any,
           hasScript: false,
-          resources: task.resources || [],
-          linksNotes: task.linksNotes || [],
-          teamMembers: task.assignedTo ? [task.assignedTo] : [],
-          createdBy: task.createdBy || 'user-1',
+          resources: (task as any).resources || [],
+          linksNotes: (task as any).linksNotes || [],
+          teamMembers: (task as any).assignedTo ? [(task as any).assignedTo] : [],
+          createdBy: (task as any).createdBy || 'user-1',
           createdAt: new Date(),
           updatedAt: new Date(),
           allowTeamEdits: true,
           createdFromTaskId: task.id, // Link back to original task
-          parentEventId: task.prepForEventId,
-        });
+          parentEventId: (task as any).prepForEventId,
+        }));
       }
 
       // CLOSE PREVIEW MODAL
@@ -489,30 +502,30 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
 
       // CREATE CALENDAR EVENT (THIS IS THE FIX!)
       console.log(`📅 Creating calendar event for task "${task.title}"`);
-      addEvent({
+      addEvent(createEvent({
         id: `event-from-task-${task.id}-${Date.now()}`,
         title: task.title,
         description: task.description || '',
         startTime: scheduledDateTime,
         endTime: endDateTime,
-        tasks: task.subtasks || [],
+        tasks: (task.subtasks || []) as any,
         hasScript: false,
-        resources: task.resources || [],
-        linksNotes: task.linksNotes || [],
-        teamMembers: task.assignedTo ? [task.assignedTo] : [],
-        createdBy: task.createdBy || 'user-1',
+        resources: (task as any).resources || [],
+        linksNotes: (task as any).linksNotes || [],
+        teamMembers: (task as any).assignedTo ? [(task as any).assignedTo] : [],
+        createdBy: (task as any).createdBy || 'user-1',
         createdAt: new Date(),
         updatedAt: new Date(),
         allowTeamEdits: true,
         createdFromTaskId: task.id,
-        parentEventId: task.prepForEventId,
-      });
+        parentEventId: (task as any).prepForEventId,
+      }));
 
       // Add to undo stack
       setUndoStack(prev => [
         ...prev,
         {
-          taskId: nextBestSlotData.taskId,
+          taskId: nextBestSlotData.taskId ?? nextBestSlotData.task?.id ?? '',
           previousTime: null,
           newTime: nextBestSlot.time,
           timestamp: Date.now(),
@@ -931,7 +944,7 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
                   <p className="text-gray-400 text-xs">Resonance</p>
                   <div className="flex items-center gap-2">
                     <p className="text-white text-xl">{nextBestSlot.resonanceScore.toFixed(2)}</p>
-                    <ResonanceBadge score={nextBestSlot.resonanceScore} size="xs" />
+                    <ResonanceBadge score={nextBestSlot.resonanceScore} size="sm" />
                   </div>
                 </div>
               </div>
@@ -1189,7 +1202,7 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
           quickWin={selectedQuickWin}
           task={realTasks.find(t => t.id === selectedQuickWin.taskId)}
           allTasks={realTasks}
-          allEvents={realEvents}
+          allEvents={optimizerEvents}
         />
       )}
 
