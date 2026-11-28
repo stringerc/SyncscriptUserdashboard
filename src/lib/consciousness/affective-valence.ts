@@ -335,6 +335,17 @@ export class AffectiveSystem {
     this.drives = { ...this.drives, ...partial };
   }
 
+  /** Drives + learned gains as one persistable blob — survives restarts
+   *  via the self-model snapshot so learning compounds, not resets. */
+  getLearningState(): { drives: HomeostaticDrives; driveGains: Record<keyof HomeostaticDrives, number> } {
+    return { drives: { ...this.drives }, driveGains: { ...this.driveGains } };
+  }
+
+  setLearningState(state: { drives?: Partial<HomeostaticDrives>; driveGains?: Partial<Record<keyof HomeostaticDrives, number>> } | null | undefined): void {
+    if (state?.drives) this.drives = { ...this.drives, ...state.drives };
+    if (state?.driveGains) this.driveGains = { ...this.driveGains, ...state.driveGains };
+  }
+
   getEmotionalTags(): EmotionalMemoryTag[] {
     return [...this.memoryTags];
   }

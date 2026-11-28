@@ -12,7 +12,7 @@
  * - Kleitman (1982): Basic Rest-Activity Cycle (BRAC) / Ultradian 90-minute oscillations
  */
 
-import type { ClosedLoopAction } from './sensorimotor-loop';
+import type { ClosedLoopAction, HomeostaticDrives } from './sensorimotor-loop';
 import type { AffectiveSystem, IntrinsicMotivation, EmotionalMemoryTag } from './affective-valence';
 import type { PersistentSelfModel, AutobiographicalEpisode } from './persistent-self-model';
 
@@ -336,7 +336,7 @@ export class AutonomousConsciousness {
     dreamInsights: string[];
     motivations: Array<{ type: string; intensity: number; targetAction: string; rationale: string }>;
     userModel?: Record<string, unknown> | null;
-    acquiredSkills?: Array<{ id: string; name: string; domain: string; timesUsed: number }>;
+    acquiredSkills?: Array<{ id: string; name: string; domain: string; timesUsed: number; learned?: string }>;
     capabilities?: { live: Array<{ id: string; name: string; affordance: string }>; attention: Array<{ id: string; name: string; status: string; evidence?: string }>; unverified: string[] };
     capabilityGaps?: Array<{ want: string; timesNoticed: number; status: string }>;
     /** What happens when she acts — per-kind attempts/outcomes/latency. */
@@ -345,6 +345,9 @@ export class AutonomousConsciousness {
     incubationsPending?: number;
     /** The story of us — derived from real records, no generated prose. */
     narrativeDigest?: Record<string, unknown>;
+    /** Per-drive learned gains — how much each signal class should move
+     *  each drive, learned from outcomes (L4). */
+    driveGains?: Record<string, number>;
   } {
     return {
       circadianPhase: this.getCircadianPhase(),
@@ -356,6 +359,7 @@ export class AutonomousConsciousness {
       userModel: this.selfModel.getUserModelSummary('primary_user'),
       acquiredSkills: this.selfModel.getAcquiredSkills().slice(0, 12).map((s) => ({
         id: s.id, name: s.name, domain: s.domain, timesUsed: s.timesUsed,
+        ...(s.summary ? { learned: s.summary.slice(0, 200) } : {}),
       })),
       capabilities: this.selfModel.getCapabilitySummary(),
       capabilityGaps: this.selfModel.getCapabilityGaps()
@@ -365,6 +369,7 @@ export class AutonomousConsciousness {
       agency: this.selfModel.getAgencySummary(),
       incubationsPending: this.selfModel.getPendingIncubations().length,
       narrativeDigest: this.selfModel.getNarrativeDigest(),
+      driveGains: { ...(this.affectiveSystem.getLearningState().driveGains as Record<string, number>) },
     };
   }
 
@@ -443,5 +448,97 @@ export class AutonomousConsciousness {
       dreamInsightsPending: this.selfModel.getPendingDreamInsights().length,
       timestamp: Date.now(),
     };
+  }
+
+  // ── L4: learned drives ──────────────────────────────────────────────
+  // Agency outcomes (speech engaged, proposal accepted/dismissed, agent
+  // task success/failure) flow through the self-model's driveEvents queue.
+  // Each wake cycle drains them into homeostatic drive updates, and the
+  // per-drive gains adjust on the same outcome verdict — drives learn
+  // both WHAT to want more/less of and HOW MUCH each signal should move
+  // them. Drives + gains persist in the self-model snapshot so learning
+  // compounds across restarts instead of resetting to 1.0.
+
+  private driveStateHydrated = false;
+  private drivePersistTick = 0;
+
+  private ensureDriveHydration(): void {
+    if (this.driveStateHydrated) return;
+    this.driveStateHydrated = true;
+    try {
+      const saved = this.selfModel.getDriveState();
+      if (saved) {
+        this.affectiveSystem.setLearningState({
+          drives: saved.drives as Partial<HomeostaticDrives>,
+          driveGains: saved.driveGains as Partial<Record<keyof HomeostaticDrives, number>>,
+        });
+      }
+    } catch { /* fresh state — defaults stand */ }
+  }
+
+  /** Map one agency outcome onto the drives it should move. */
+  private applyAgencyDriveEvent(kind: string, outcome: string): void {
+    const a = this.affectiveSystem;
+    const win = outcome === 'engaged' || outcome === 'accepted' || outcome === 'executed';
+    const lose = outcome === 'unanswered' || outcome === 'dismissed' || outcome === 'failed';
+
+    if (kind === 'inner_voice') {
+      // He answered → the relationship signal proved meaningful.
+      if (win) a.adjustDrive('socialBond', 0.02, 0.6);
+      else if (lose) a.adjustDrive('socialBond', -0.01, -0.3);
+      return;
+    }
+    if (kind === 'proposal') {
+      if (outcome === 'accepted' || outcome === 'executed') {
+        // Initiative validated → self-direction + follow-through strengthen.
+        a.adjustDrive('autonomy', 0.02, 0.5);
+        a.adjustDrive('goalProgress', 0.01, 0.4);
+      } else if (outcome === 'dismissed') {
+        // He declined the initiative — self-direction recedes slightly.
+        a.adjustDrive('autonomy', -0.015, -0.4);
+      } else if (lose) {
+        a.adjustDrive('predictionAccuracy', -0.02, -0.5);
+        a.adjustDrive('goalProgress', -0.01, -0.3);
+      }
+      return;
+    }
+    if (kind.startsWith('agent:')) {
+      if (win) {
+        a.adjustDrive('predictionAccuracy', 0.015, 0.5);
+        a.adjustDrive('goalProgress', 0.01, 0.4);
+      } else if (outcome === 'partial') {
+        a.adjustDrive('predictionAccuracy', 0.005, 0.1);
+      } else if (lose) {
+        a.adjustDrive('predictionAccuracy', -0.02, -0.5);
+      }
+    }
+  }
+
+  /**
+   * Called every consciousness cycle. Hydrates persisted drive state on
+   * first call, applies queued agency outcomes as drive updates, then
+   * persists the (possibly learned) state back to the self-model.
+   */
+  drainAgencyDriveEvents(): number {
+    try {
+      this.ensureDriveHydration();
+      const events = this.selfModel.drainDriveEvents();
+      for (const e of events) {
+        try { this.applyAgencyDriveEvent(e.kind, e.outcome); } catch { /* one bad event must not stall the drain */ }
+      }
+      // Persist on any applied event, else every ~10min — the snapshot is
+      // large and a 30s write cadence would churn the disk for nothing.
+      this.drivePersistTick++;
+      if (events.length > 0 || this.drivePersistTick % 20 === 0) {
+        const learning = this.affectiveSystem.getLearningState();
+        this.selfModel.saveDriveState(
+          learning.drives as unknown as Record<string, number>,
+          learning.driveGains as unknown as Record<string, number>,
+        );
+      }
+      return events.length;
+    } catch {
+      return 0;
+    }
   }
 }

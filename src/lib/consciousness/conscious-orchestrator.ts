@@ -135,6 +135,10 @@ export class ConsciousOrchestrator {
     const cycleStart = performance.now();
     this.cycleCounter++;
 
+    // L4: convert queued agency outcomes into drive updates every cycle,
+    // including during sleep — outcome learning doesn't pause for rest.
+    this.autonomous.drainAgencyDriveEvents();
+
     // 0. Circadian Phase & Sleep Gate
     const phase = this.autonomous.getCircadianPhase();
     if (phase === 'deep_sleep' || phase === 'dream') {

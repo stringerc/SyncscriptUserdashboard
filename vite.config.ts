@@ -3416,7 +3416,23 @@ function apiProxyPlugin(): Plugin {
       // ── Skill compilation drain ──
       // Successful curiosity-driven tasks compile into her acquired-skills
       // repertoire (persisted in the self-model). The MicroPsi loop closes:
-      // urge → goal → successful execution → reusable capability.
+      // urge → goal → successful execution → reusable capability. The skill
+      // stores WHAT the probe learned (result summary), and a new probe that
+      // revisits a learned domain counts as genuine reuse (timesUsed).
+      const extractSkillSummary = (result: unknown): string | undefined => {
+        try {
+          if (result == null) return undefined;
+          if (typeof result === 'string') return result.slice(0, 400) || undefined;
+          const r: any = result;
+          const text = r.answer ?? r.summary ?? r.text ?? r.output ?? r.findings ?? r.result;
+          const s = typeof text === 'string' ? text
+            : Array.isArray(r.results) ? r.results.map((x: any) => String(x?.title || x?.text || x)).join(' · ')
+            : JSON.stringify(r).slice(0, 400);
+          return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 400) || undefined;
+        } catch { return undefined; }
+      };
+      const skillTokens = (s: string) => new Set(s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter((w) => w.length > 3));
+
       const skillDrain = setInterval(() => {
         try {
           const snap = agentRuntime.snapshot();
@@ -3428,11 +3444,22 @@ function apiProxyPlugin(): Plugin {
             if (known.has(skillId)) continue;
             if (t.status === 'completed') {
               const query = String(t.input?.query || t.title || 'unexplored capability').slice(0, 120);
+              // Reuse detection: a completed probe that overlaps an existing
+              // skill's vocabulary is her returning to learned territory.
+              const qTokens = skillTokens(query);
+              for (const s of selfModel.getAcquiredSkills()) {
+                const sTokens = skillTokens(String(s.name || ''));
+                const overlap = [...qTokens].filter((w) => sTokens.has(w)).length;
+                if (qTokens.size > 0 && overlap / Math.min(qTokens.size, sTokens.size || 1) >= 0.5) {
+                  selfModel.noteSkillUse(s.id);
+                }
+              }
               selfModel.addAcquiredSkill({
                 id: skillId,
                 name: `scout-probe: ${query.slice(0, 60)}`,
                 domain: 'research',
                 sourceTaskId: t.id,
+                summary: extractSkillSummary(t.result),
               });
               console.info(`[skills] compiled acquired skill from ${t.id}: "${query.slice(0, 60)}"`);
             }

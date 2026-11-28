@@ -121,6 +121,9 @@ export interface AcquiredSkill {
   domain: string;
   /** The task/probe that taught her this — provenance, not just a label. */
   sourceTaskId?: string;
+  /** What the probe actually returned — the learned content itself,
+   *  so the skill is usable knowledge, not just a name. */
+  summary?: string;
   timesUsed: number;
   lastUsedTs: number;
 }
@@ -198,6 +201,12 @@ export interface SelfModelSnapshot {
   speechPending?: number[];
   /** Sleep-incubated wants awaiting governed proposal. */
   incubations?: IncubationRecord[];
+  /** Homeostatic drive values + learned per-drive gains (L4). */
+  driveState?: { drives: Record<string, number>; driveGains: Record<string, number> };
+  /** Agency outcomes queued for the affective layer to convert into
+   *  drive updates — decoupled so any caller (incl. the initiative
+   *  engine) can report outcomes without importing consciousness. */
+  driveEvents?: Array<{ kind: string; outcome: string; ts: number }>;
 }
 
 export class PersistentSelfModel {
@@ -272,6 +281,8 @@ export class PersistentSelfModel {
   private agencyLedger = new Map<string, AgencyRecord>();
   private speechPendingTs: number[] = [];
   private incubations = new Map<string, IncubationRecord>();
+  private driveEvents: Array<{ kind: string; outcome: string; ts: number }> = [];
+  private static readonly MAX_DRIVE_EVENTS = 100;
   private static readonly MAX_SPEECH_PENDING = 30;
   private static readonly MAX_INCUBATIONS = 30;
 
@@ -591,6 +602,7 @@ export class PersistentSelfModel {
       existing.timesUsed += 1;
       existing.lastUsedTs = Date.now();
       if (skill.sourceTaskId) existing.sourceTaskId = skill.sourceTaskId;
+      if (skill.summary && !existing.summary) existing.summary = skill.summary;
       this.persist();
       return existing;
     }
@@ -607,6 +619,17 @@ export class PersistentSelfModel {
 
   getAcquiredSkills(): AcquiredSkill[] {
     return [...this.acquiredSkills].sort((a, b) => b.lastUsedTs - a.lastUsedTs);
+  }
+
+  /** Record genuine reuse — she returned to a domain she already learned.
+   *  Matches by id or name; unknown skills are ignored (use ≠ discovery). */
+  noteSkillUse(idOrName: string): boolean {
+    const s = this.acquiredSkills.find((x) => x.id === idOrName || x.name === idOrName);
+    if (!s) return false;
+    s.timesUsed += 1;
+    s.lastUsedTs = Date.now();
+    this.persist();
+    return true;
   }
 
   /** Compact user-model summary for expression state / diagnostics. */
@@ -775,6 +798,7 @@ export class PersistentSelfModel {
       a.totalResponseMs += now - ts;
       a.responseCount++;
       a.lastTs = now;
+      this.queueDriveEvent('inner_voice', 'engaged');
     }
     this.persist();
   }
@@ -795,8 +819,42 @@ export class PersistentSelfModel {
       a.responseCount++;
     }
     a.lastTs = Date.now();
+    this.queueDriveEvent(kind, outcome);
     this.persist();
   }
+
+  /** Queue an outcome for the affective layer's drive learning. */
+  private queueDriveEvent(kind: string, outcome: string): void {
+    this.driveEvents.push({ kind, outcome, ts: Date.now() });
+    if (this.driveEvents.length > PersistentSelfModel.MAX_DRIVE_EVENTS) {
+      this.driveEvents.splice(0, this.driveEvents.length - PersistentSelfModel.MAX_DRIVE_EVENTS);
+    }
+  }
+
+  /** Drain queued agency outcomes — the consciousness layer applies them
+   *  as drive updates each wake cycle, then clears the queue. */
+  drainDriveEvents(): Array<{ kind: string; outcome: string; ts: number }> {
+    if (this.driveEvents.length === 0) return [];
+    const out = this.driveEvents;
+    this.driveEvents = [];
+    this.persist();
+    return out;
+  }
+
+  /** Persisted drive values + learned gains (L4). */
+  getDriveState(): { drives: Record<string, number>; driveGains: Record<string, number> } | null {
+    return this.driveStateSnapshot ? { ...this.driveStateSnapshot } : null;
+  }
+
+  saveDriveState(drives: Record<string, number>, driveGains: Record<string, number>): void {
+    this.driveStateSnapshot = {
+      drives: { ...drives },
+      driveGains: { ...driveGains },
+    };
+    this.persist();
+  }
+
+  private driveStateSnapshot: { drives: Record<string, number>; driveGains: Record<string, number> } | null = null;
 
   /** Compact per-kind effectiveness summary for expression state. */
   getAgencySummary(): Record<string, {
@@ -1036,6 +1094,8 @@ export class PersistentSelfModel {
       agencyLedger: Object.fromEntries(this.agencyLedger.entries()),
       speechPending: [...this.speechPendingTs],
       incubations: [...this.incubations.values()],
+      driveState: this.driveStateSnapshot ? { ...this.driveStateSnapshot } : undefined,
+      driveEvents: [...this.driveEvents],
     };
   }
 
@@ -1092,6 +1152,17 @@ export class PersistentSelfModel {
       for (const i of snapshot.incubations) {
         this.incubations.set(this.incubationKey(i.want), i);
       }
+    }
+    if (snapshot.driveState) {
+      this.driveStateSnapshot = {
+        drives: { ...(snapshot.driveState.drives ?? {}) },
+        driveGains: { ...(snapshot.driveState.driveGains ?? {}) },
+      };
+    }
+    if (Array.isArray(snapshot.driveEvents)) {
+      this.driveEvents = snapshot.driveEvents
+        .filter((e) => e && typeof e.kind === 'string' && typeof e.outcome === 'string' && typeof e.ts === 'number')
+        .slice(-PersistentSelfModel.MAX_DRIVE_EVENTS);
     }
   }
 
