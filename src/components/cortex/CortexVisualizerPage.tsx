@@ -1,6 +1,6 @@
 "use client";
 
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { cortexSignalBus, CortexVisualizer, type VisualizerFace, type CortexSignalBusPayload, type CortexVoiceState } from './CortexVisualizer';
 import { CortexAgentsScene } from './CortexAgentsScene';
 import {
@@ -423,10 +423,56 @@ export default function CortexVisualizerPage() {
   });
   const [micLive, setMicLive] = useState(false);
   const [chatOpen, setChatOpen] = useState(true);
+  const [innerVoiceOpen, setInnerVoiceOpen] = useState(false);
+  const [innerVoice, setInnerVoice] = useState<any>(null);
+  const [innerSay, setInnerSay] = useState('');
+  const [innerInput, setInnerInput] = useState('');
+  const [innerBusy, setInnerBusy] = useState(false);
   const [coreMenuOpen, setCoreMenuOpen] = useState(false);
   const [navExpanded, setNavExpanded] = useState(false);
   const coreBtnRef = useRef<HTMLButtonElement | null>(null);
   const [coreMenuPos, setCoreMenuPos] = useState<{ top: number; left: number } | null>(null);
+
+  // ── Inner voice: her self-expression surface on the core visualizer ──
+  const refreshInnerVoice = useCallback(async () => {
+    try {
+      const r = await fetch('/api/cortex/self-expression');
+      const j: any = await r.json();
+      if (j?.state) setInnerVoice(j);
+    } catch { }
+  }, []);
+
+  const toggleInnerVoice = useCallback(() => {
+    setInnerVoiceOpen((v) => {
+      if (!v) refreshInnerVoice();
+      return !v;
+    });
+  }, [refreshInnerVoice]);
+
+  const letHerSpeak = useCallback(async () => {
+    setInnerBusy(true);
+    try {
+      const r = await fetch('/api/cortex/self-expression', { method: 'POST' });
+      const j: any = await r.json();
+      const say = typeof j?.say === 'string' ? j.say.trim() : '';
+      setInnerSay(say || '(she chose silence — nothing wanted saying right now)');
+      if (say) cortexSpeak(say);
+    } catch {
+      setInnerSay('(inner voice unreachable)');
+    } finally {
+      setInnerBusy(false);
+      refreshInnerVoice();
+    }
+  }, [refreshInnerVoice]);
+
+  const sendInnerText = useCallback(() => {
+    const t = innerInput.trim();
+    if (!t) return;
+    setInnerInput('');
+    setChatOpen(true);
+    window.dispatchEvent(new CustomEvent('cortex-viz-turn', { detail: t }));
+  }, [innerInput]);
+
   const [audioEnabled, setAudioEnabled] = useState(() => neuroAudio.isEnabled());
   const [chronoActive, setChronoActive] = useState(false);
   const [chronoTime, setChronoTime] = useState(0.0);
@@ -1958,6 +2004,15 @@ export default function CortexVisualizerPage() {
                 }
               },
             },
+            {
+              key: 'inner_voice',
+              active: innerVoiceOpen,
+              activeColor: '#34d399',
+              borderColor: 'rgba(52,211,153,0.5)',
+              label: innerVoiceOpen ? '◉ INNER VOICE: OPEN' : '◈ INNER VOICE',
+              title: 'Her self-expression — live inner state, let her speak, or talk directly',
+              onClick: () => { setCoreMenuOpen(false); toggleInnerVoice(); },
+            },
           ] as const).map((item) => (
             <button
               key={item.key}
@@ -2006,6 +2061,86 @@ export default function CortexVisualizerPage() {
             color: 'rgba(165,243,252,0.7)', fontSize: 10, fontWeight: 600, letterSpacing: '0.2em',
             background: 'rgba(4,8,14,0.4)',
           }}>← OPEN FULL CHAT</a>
+        </div>
+      )}
+
+      {/* Inner voice panel — her self-expression surface on the core visualizer */}
+      {innerVoiceOpen && (
+        <div
+          style={{
+            position: 'absolute', top: 64, right: narrow ? 16 : 32, zIndex: 56, width: narrow ? 'calc(100vw - 32px)' : 340,
+            padding: '14px 16px', borderRadius: 10,
+            background: 'rgba(6,10,24,0.92)',
+            backdropFilter: 'blur(16px)',
+            border: '1px solid rgba(52,211,153,0.35)',
+            boxShadow: '0 12px 40px rgba(0,0,0,0.6), 0 0 20px rgba(52,211,153,0.08)',
+            fontFamily: "'IBM Plex Mono', monospace", fontSize: 11,
+            color: '#b8d4c8', lineHeight: 1.6,
+          }}
+          className="cx-hud-in"
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <div style={{ fontSize: 9, letterSpacing: '0.3em', color: '#34d399' }}>INNER VOICE</div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button onClick={refreshInnerVoice} title="Refresh her state" style={{ background: 'none', border: '1px solid rgba(52,211,153,0.3)', color: '#34d399', borderRadius: 6, padding: '1px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>↻</button>
+              <button onClick={() => setInnerVoiceOpen(false)} title="Close" style={{ background: 'none', border: '1px solid rgba(148,233,255,0.2)', color: 'rgba(148,233,255,0.6)', borderRadius: 6, padding: '1px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>✕</button>
+            </div>
+          </div>
+
+          {innerVoice?.state ? (
+            <div style={{ fontSize: 9.5, color: 'rgba(148,233,255,0.55)', marginBottom: 8 }}>
+              phase {innerVoice.state.circadianPhase} · dreams {innerVoice.dreamState?.pending ?? 0} pending / {innerVoice.dreamState?.consumed ?? 0} consumed
+              {Array.isArray(innerVoice.state.motivations) && innerVoice.state.motivations[0]
+                ? <div style={{ marginTop: 3 }}>leading drive: {innerVoice.state.motivations[0].type} → {String(innerVoice.state.motivations[0].targetAction || '').slice(0, 60)}</div>
+                : null}
+            </div>
+          ) : <div style={{ fontSize: 9.5, color: 'rgba(148,233,255,0.35)', marginBottom: 8 }}>loading her state…</div>}
+
+          <button
+            onClick={letHerSpeak}
+            disabled={innerBusy}
+            style={{
+              width: '100%', padding: '8px 0', marginBottom: 8, cursor: innerBusy ? 'wait' : 'pointer',
+              borderRadius: 6, border: '1px solid rgba(52,211,153,0.5)',
+              background: 'rgba(52,211,153,0.12)', color: '#34d399',
+              fontSize: 10, fontWeight: 700, letterSpacing: '0.16em', fontFamily: 'inherit',
+            }}
+          >
+            {innerBusy ? 'ASKING HER…' : '◉ LET HER SPEAK'}
+          </button>
+
+          {innerSay && (
+            <div style={{ fontSize: 11, color: '#d1fae5', fontStyle: 'italic', marginBottom: 8, padding: '8px 10px', borderRadius: 6, background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.2)' }}>
+              "{innerSay}"
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: 6 }}>
+            <input
+              value={innerInput}
+              onChange={(e) => setInnerInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') sendInnerText(); }}
+              placeholder="say something to her directly…"
+              style={{
+                flex: 1, padding: '7px 10px', borderRadius: 6, fontSize: 11,
+                background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(52,211,153,0.2)',
+                color: '#d1fae5', fontFamily: 'inherit', outline: 'none',
+              }}
+            />
+            <button
+              onClick={sendInnerText}
+              style={{
+                padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
+                border: '1px solid rgba(52,211,153,0.45)', background: 'rgba(52,211,153,0.12)',
+                color: '#34d399', fontSize: 10, fontWeight: 700, fontFamily: 'inherit',
+              }}
+            >
+              SEND
+            </button>
+          </div>
+          <div style={{ marginTop: 6, fontSize: 8.5, color: 'rgba(148,233,255,0.35)' }}>
+            text opens the chat drawer and runs the full voice pipeline · she also speaks on her own via volition events
+          </div>
         </div>
       )}
 
