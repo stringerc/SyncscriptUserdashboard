@@ -2769,12 +2769,12 @@ function apiProxyPlugin(): Plugin {
       // Dedicated inner-voice feed — every utterance in either direction is
       // appended here so the visualizer panel can render the live channel.
       const INNER_VOICE_FILE = path.join(process.cwd(), '.cache', 'cortex-inner-voice.jsonl');
-      const innerVoiceLog = (dir: 'her' | 'you', text: string) => {
+      const innerVoiceLog = (dir: 'her' | 'you', text: string, via?: string) => {
         const clean = String(text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
         if (clean.length < 2) return;
         try {
           fsSync.mkdirSync(path.dirname(INNER_VOICE_FILE), { recursive: true });
-          fsSync.appendFileSync(INNER_VOICE_FILE, JSON.stringify({ ts: Date.now(), dir, text: clean }) + '\n');
+          fsSync.appendFileSync(INNER_VOICE_FILE, JSON.stringify({ ts: Date.now(), dir, text: clean, via: via || undefined }) + '\n');
           const lines = fsSync.readFileSync(INNER_VOICE_FILE, 'utf8').split('\n').filter(Boolean);
           if (lines.length > 500) fsSync.writeFileSync(INNER_VOICE_FILE, lines.slice(-500).join('\n') + '\n');
         } catch { }
@@ -2954,6 +2954,22 @@ function apiProxyPlugin(): Plugin {
       // Push a self-expression utterance into the ambient queue. The 60-minute
       // dedup keeps presence meaningful without flooding; bypass=true is for
       // user-initiated asks ("Cortex, say something") which always get through.
+      // Discord mirror: her utterances also post to the configured inbox
+      // channel — same words, second surface. Inbound Discord messages
+      // flow back through the inbox poller into the same contact pipeline,
+      // so the channel is a true two-way line, not a broadcast.
+      const discordMirrorSay = (text: string) => {
+        try {
+          const e = loadCortexEnv((server.config as any)?.mode || 'development');
+          const token = e.DISCORD_BOT_TOKEN || process.env.DISCORD_BOT_TOKEN || '';
+          const channel = e.DISCORD_CHANNEL_INBOX || e.DISCORD_CHANNEL_ID
+            || process.env.DISCORD_CHANNEL_INBOX || process.env.DISCORD_CHANNEL_ID || '';
+          if (!token || !channel) return;
+          discordApi('POST', `/channels/${channel}/messages`, { token, body: { content: String(text).slice(0, 1900) } })
+            .catch((err: any) => console.warn('[inner-voice] discord mirror failed:', String(err?.message || err).slice(0, 160)));
+        } catch { }
+      };
+
       const pushSelfExpression = async (bypassDedup = false, opts?: { authorized?: boolean; reasons?: string[] }): Promise<{ say: string | null; why: string }> => {
         if (!bypassDedup && ambientRecentKind('volition', 60 * 60 * 1000)) return { say: null, why: 'dedup window' };
         const out = await generateSelfExpression(undefined, opts);
@@ -2961,6 +2977,7 @@ function apiProxyPlugin(): Plugin {
         if (out.say) {
           ambientPush('volition', out.say);
           innerVoiceLog('her', out.say);
+          discordMirrorSay(out.say);
           // Her own words become autobiographical memory — they enter the
           // dream-recombination cycle like everything else she lives.
           // And any unanswered contact backlog is now answered: bond recovers.
@@ -3741,7 +3758,7 @@ function apiProxyPlugin(): Plugin {
             } catch { body = {}; }
             const userText = typeof body?.text === 'string' ? body.text.trim().slice(0, 500) : '';
             if (userText) {
-              innerVoiceLog('you', userText);
+              innerVoiceLog('you', userText, 'panel');
               // Direct contact becomes autobiographical memory AND unheard
               // contact in her expression state — she decides when (or
               // whether) to answer, and can cover several messages at once.
@@ -19811,6 +19828,53 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
         };
         setTimeout(syncDiscordThreads, 45_000);
         setInterval(syncDiscordThreads, 45_000);
+
+        // ── Inner-voice Discord inbox (30s) — the return half of her
+        // two-way line. Non-bot messages in the inbox channel become the
+        // same contact the panel POST produces: feed entry, autobiographical
+        // memory, unheard-contact drive erosion. Dedupe via snowflake ids.
+        const innerVoiceDiscordStateFile = path.join(discordDir, 'inner-voice-seen.json');
+        const pollInnerVoiceDiscord = async () => {
+          try {
+            const cid = discordChannels.inbox;
+            if (!cid) return;
+            const msgs = await discordApi('GET', `/channels/${cid}/messages?limit=20`, { token });
+            const arr: any[] = Array.isArray(msgs) ? msgs : [];
+            let seen = new Set<string>();
+            try { seen = new Set<string>((JSON.parse(fsSync.readFileSync(innerVoiceDiscordStateFile, 'utf8'))?.seen || []) as string[]); } catch { }
+            const fresh: { id: string; text: string; author: string }[] = [];
+            for (const m of arr) {
+              const id = String(m?.id || '');
+              if (!id || seen.has(id) || m?.author?.bot) continue;
+              const text = String(m?.content || '').trim();
+              if (text.length < 2) continue;
+              fresh.push({ id, text: text.slice(0, 500), author: String(m?.author?.username || 'operator') });
+            }
+            if (!fresh.length) return;
+            for (const f of fresh) {
+              innerVoiceLog('you', f.text, 'discord');
+              try {
+                const orch = getConsciousOrchestrator();
+                orch.getAutonomousConsciousness().noteUnheardContact(unheardContact().length);
+                orch.getPersistentSelfModel().noteInnerVoiceContact(f.text);
+                orch.getPersistentSelfModel().consolidateSession({
+                  sessionId: 'inner-voice',
+                  summary: `Discord inner-voice contact (${f.author}): "${f.text.slice(0, 200)}"`,
+                  lessons: [],
+                  valence: 0.4,
+                  salience: 0.6,
+                  agencyScore: 0.2,
+                });
+              } catch { }
+            }
+            const all = [...seen, ...fresh.map((f) => f.id)].slice(-300);
+            fsSync.mkdirSync(discordDir, { recursive: true });
+            fsSync.writeFileSync(innerVoiceDiscordStateFile, JSON.stringify({ seen: all }));
+          } catch { }
+        };
+        setTimeout(pollInnerVoiceDiscord, 60_000);
+        setInterval(pollInnerVoiceDiscord, 30_000);
+        console.info('[cortex-discord] inner-voice inbox bridge enabled — 30s cadence, two-way with her self-expression');
         console.info('[cortex-discord] proactive poller enabled — 5m cadence, 5/day push budget');
       } else if (!discordReady()) {
         console.info('[cortex-discord] disabled — DISCORD_BOT_TOKEN/PUBLIC_KEY/OWNER_ID not all set');
