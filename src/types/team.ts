@@ -174,7 +174,8 @@ export interface TeamActivity {
   userImage: string;
   type: 'member_joined' | 'member_left' | 'event_created' | 'event_completed' | 
         'milestone_completed' | 'goal_completed' | 'template_created' | 
-        'template_shared' | 'energy_milestone' | 'role_changed';
+        'template_shared' | 'energy_milestone' | 'role_changed' |
+        'task_created' | 'task_updated' | 'task_completed';
   description: string;
   metadata?: Record<string, any>; // Additional context
   createdAt: string; // ISO datetime

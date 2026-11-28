@@ -29,10 +29,10 @@ interface FilterableTask {
 /**
  * Apply comprehensive filtering to a task list
  */
-export function applyTaskFilters(
-  tasks: FilterableTask[],
+export function applyTaskFilters<T extends FilterableTask>(
+  tasks: T[],
   config: TaskFilterConfig
-): FilterableTask[] {
+): T[] {
   let filtered = [...tasks];
   
   // Text search

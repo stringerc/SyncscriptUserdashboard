@@ -313,12 +313,20 @@ export interface TaskTemplate {
   descriptionTemplate: string;
   priority: Priority;
   estimatedHours?: number;
+  color?: string;
+  defaultPriority?: Priority | string;
+  defaultDurationDays?: number;
   tags?: string[];
   
   // Structure
   milestones: Array<{
+    id?: string;
     title: string;
-    steps: Array<{ title: string }>;
+    description?: string;
+    estimatedDays?: number;
+    targetDate?: string;
+    completed?: boolean;
+    steps: Array<{ id?: string; title: string; completed?: boolean; estimatedMinutes?: number }>;
   }>;
   
   // Automation
@@ -801,7 +809,7 @@ export interface TemplateCategory {
   id: string;
   name: string;
   description?: string;
-  icon?: string;
+  icon: string;
   color?: string;
 }
 
