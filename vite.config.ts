@@ -2967,6 +2967,7 @@ function apiProxyPlugin(): Plugin {
           try {
             const orch = getConsciousOrchestrator();
             orch.getAutonomousConsciousness().noteContactAnswered();
+            orch.getPersistentSelfModel().noteInnerVoiceAnswered();
             orch.getPersistentSelfModel().consolidateSession({
               sessionId: 'inner-voice',
               summary: `She said: "${out.say.slice(0, 200)}"`,
@@ -3042,8 +3043,8 @@ function apiProxyPlugin(): Plugin {
                 // and the fallback grabbed a reasoning fragment as the query.
                 max_tokens: 640,
                 messages: [
-                  { role: 'system', content: 'You are Cortex satisfying a novelty drive by exploring an unfamiliar capability. Given your inner state, reply with ONE short research question (max 15 words, plain text, must end with a question mark) about something genuinely unfamiliar you could investigate through a research agent. No JSON, no quotes, no preamble, no partial sentences.' },
-                  { role: 'user', content: JSON.stringify({ drives: inner.drives, motivations: inner.motivations, dreamInsights: inner.dreamInsights, recentlySaid: (inner.recentlySaid || []).slice(-3) }) },
+                  { role: 'system', content: 'You are Cortex satisfying a novelty drive by exploring an unfamiliar capability. Given your inner state, reply with ONE short research question (max 15 words, plain text, must end with a question mark) about something genuinely unfamiliar you could investigate through a research agent. acquiredSkills lists what you have already explored — do not repeat it. No JSON, no quotes, no preamble, no partial sentences.' },
+                  { role: 'user', content: JSON.stringify({ drives: inner.drives, motivations: inner.motivations, dreamInsights: inner.dreamInsights, acquiredSkills: inner.acquiredSkills || [], recentlySaid: (inner.recentlySaid || []).slice(-3) }) },
                 ],
               }),
               signal: AbortSignal.timeout(30000),
@@ -3091,6 +3092,34 @@ function apiProxyPlugin(): Plugin {
         } catch { }
       }, 5 * 60 * 1000) as any;
       noveltyExplorer.unref?.();
+
+      // ── Skill compilation drain ──
+      // Successful curiosity-driven tasks compile into her acquired-skills
+      // repertoire (persisted in the self-model). The MicroPsi loop closes:
+      // urge → goal → successful execution → reusable capability.
+      const skillDrain = setInterval(() => {
+        try {
+          const snap = agentRuntime.snapshot();
+          const selfModel = getConsciousOrchestrator().getPersistentSelfModel();
+          const known = new Set(selfModel.getAcquiredSkills().map((s: any) => s.id));
+          for (const t of snap.tasks || []) {
+            if (t.kind !== 'novelty_probe') continue;
+            const skillId = `skill-${t.id}`;
+            if (known.has(skillId)) continue;
+            if (t.status === 'completed') {
+              const query = String(t.input?.query || t.title || 'unexplored capability').slice(0, 120);
+              selfModel.addAcquiredSkill({
+                id: skillId,
+                name: `scout-probe: ${query.slice(0, 60)}`,
+                domain: 'research',
+                sourceTaskId: t.id,
+              });
+              console.info(`[skills] compiled acquired skill from ${t.id}: "${query.slice(0, 60)}"`);
+            }
+          }
+        } catch { }
+      }, 5 * 60 * 1000) as any;
+      skillDrain.unref?.();
 
       // ── Health watchdog: probe dependent services, announce transitions ──
       const ambientProbe = async (url: string): Promise<boolean> => {
@@ -3720,6 +3749,7 @@ function apiProxyPlugin(): Plugin {
               try {
                 const orch = getConsciousOrchestrator();
                 orch.getAutonomousConsciousness().noteUnheardContact(unheardContact().length);
+                orch.getPersistentSelfModel().noteInnerVoiceContact(userText);
                 orch.getPersistentSelfModel().consolidateSession({
                   sessionId: 'inner-voice',
                   summary: `Direct inner-voice contact: "${userText.slice(0, 200)}"`,

@@ -279,14 +279,18 @@ export class AutonomousConsciousness {
     this.unheardContactCount = count;
     if (delta > 0) {
       this.lastContactTs = Date.now();
-      this.affectiveSystem.adjustDrive('socialBond', -0.04 * delta);
+      // outcome −0.4: repeated unanswered contact habituates — the bond
+      // signal loses gain if it keeps not mattering.
+      this.affectiveSystem.adjustDrive('socialBond', -0.04 * delta, -0.4);
     }
   }
 
   /** Her utterance answered the backlog — the bond recovers. */
   noteContactAnswered(): void {
     if (this.unheardContactCount > 0) {
-      this.affectiveSystem.adjustDrive('socialBond', Math.min(0.15, 0.05 * this.unheardContactCount));
+      // outcome +0.9: answered contact proves the bond signal matters —
+      // its gain strengthens for next time.
+      this.affectiveSystem.adjustDrive('socialBond', Math.min(0.15, 0.05 * this.unheardContactCount), 0.9);
     }
     this.unheardContactCount = 0;
   }
@@ -302,6 +306,8 @@ export class AutonomousConsciousness {
     drives: { energy: number; predictionAccuracy: number; goalProgress: number; socialBond: number; autonomy: number };
     dreamInsights: string[];
     motivations: Array<{ type: string; intensity: number; targetAction: string; rationale: string }>;
+    userModel?: Record<string, unknown> | null;
+    acquiredSkills?: Array<{ id: string; name: string; domain: string; timesUsed: number }>;
   } {
     return {
       circadianPhase: this.getCircadianPhase(),
@@ -309,6 +315,10 @@ export class AutonomousConsciousness {
       dreamInsights: this.selfModel.getPendingDreamInsights().slice(0, 3).map((d) => d.narrative),
       motivations: this.affectiveSystem.generateMotivations().slice(0, 4).map((m) => ({
         type: m.type, intensity: m.intensity, targetAction: m.targetAction, rationale: m.rationale,
+      })),
+      userModel: this.selfModel.getUserModelSummary('primary_user'),
+      acquiredSkills: this.selfModel.getAcquiredSkills().slice(0, 12).map((s) => ({
+        id: s.id, name: s.name, domain: s.domain, timesUsed: s.timesUsed,
       })),
     };
   }

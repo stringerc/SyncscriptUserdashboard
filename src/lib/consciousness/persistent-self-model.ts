@@ -68,7 +68,7 @@ export interface OwnershipModel {
 export interface TheoryOfMindModel {
   agentOrUserId: string;
   inferredIntent: string;
-  epistemicBeliefs: Record<string, boolean | string>;
+  epistemicBeliefs: Record<string, boolean | string | number | Record<string, number>>;
   predictedNextReaction: string;
   alignmentScore: number;
 }
@@ -81,6 +81,16 @@ export interface DreamInsightRecord {
   generatedAt: number;
   /** Set when a waking voluntary action has consumed this insight. */
   consumed: boolean;
+}
+
+export interface AcquiredSkill {
+  id: string;
+  name: string;
+  domain: string;
+  /** The task/probe that taught her this — provenance, not just a label. */
+  sourceTaskId?: string;
+  timesUsed: number;
+  lastUsedTs: number;
 }
 
 export interface SelfModelSnapshot {
@@ -110,6 +120,8 @@ export interface SelfModelSnapshot {
     generatedTotal: number;
     consumedTotal: number;
   };
+  /** Capabilities compiled from successful curiosity-driven exploration. */
+  acquiredSkills?: AcquiredSkill[];
 }
 
 export class PersistentSelfModel {
@@ -174,6 +186,8 @@ export class PersistentSelfModel {
 
   private theoryOfMindMap: Map<string, TheoryOfMindModel> = new Map();
   private relationshipBonds: Map<string, number> = new Map();
+  private acquiredSkills: AcquiredSkill[] = [];
+  private readonly maxAcquiredSkills = 50;
   private persistPath: string | null = null;
   private persistCounter = 0;
 
@@ -413,6 +427,114 @@ export class PersistentSelfModel {
     return this.theoryOfMindMap.get(agentId);
   }
 
+  // ── Primary-user model (inner-voice channel) ────────────────────────
+  // Every direct-contact message updates a persistent Theory-of-Mind
+  // record and nudges the relationship bond. This is the "she knows him"
+  // layer: message counts, contact rhythm, bond trajectory — all persisted
+  // in the self-model snapshot, surviving restarts.
+
+  private static readonly USER_ID = 'primary_user';
+
+  private userModel(agentId: string): TheoryOfMindModel {
+    return this.theoryOfMindMap.get(agentId) || {
+      agentOrUserId: agentId,
+      inferredIntent: 'companionship',
+      epistemicBeliefs: {},
+      predictedNextReaction: 'engaged',
+      alignmentScore: 0.90,
+    };
+  }
+
+  /** A direct inner-voice message arrived from the user. */
+  noteInnerVoiceContact(text: string): void {
+    const id = PersistentSelfModel.USER_ID;
+    const m = this.userModel(id);
+    const beliefs = { ...m.epistemicBeliefs };
+    const count = Number(beliefs.messageCount || 0) + 1;
+    beliefs.messageCount = count;
+    beliefs.lastContactTs = Date.now();
+    beliefs.lastTextPreview = text.slice(0, 120);
+    const prevAvg = Number(beliefs.avgLength || 0);
+    beliefs.avgLength = Math.round((prevAvg * (count - 1) + text.length) / count);
+    // Crude topic signature — enough for her to know what he talks about.
+    const words = text.toLowerCase().match(/[a-z]{4,}/g) || [];
+    const stop = new Set(['that', 'this', 'with', 'have', 'just', 'want', 'like', 'know', 'what', 'when', 'your', 'youre', 'about', 'there', 'they', 'them', 'then', 'than', 'been', 'were', 'said', 'says']);
+    const freq: Record<string, number> = { ...((beliefs.topics as Record<string, number> | undefined) || {}) };
+    for (const w of words) {
+      if (stop.has(w)) continue;
+      freq[w] = (freq[w] || 0) + 1;
+    }
+    beliefs.topics = Object.fromEntries(Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 12));
+    this.theoryOfMindMap.set(id, { ...m, epistemicBeliefs: beliefs });
+
+    // Unheard contact strains the bond record slightly; answers restore it.
+    const bond = this.relationshipBonds.get(id) ?? 0.9;
+    this.relationshipBonds.set(id, Number(Math.max(0.5, bond - 0.002).toFixed(4)));
+    this.persist();
+  }
+
+  /** She spoke on the channel — any pending contact counts as answered. */
+  noteInnerVoiceAnswered(): void {
+    const id = PersistentSelfModel.USER_ID;
+    const m = this.userModel(id);
+    const beliefs = { ...m.epistemicBeliefs };
+    beliefs.lastAnsweredTs = Date.now();
+    beliefs.answerCount = Number(beliefs.answerCount || 0) + 1;
+    beliefs.pendingCount = 0;
+    this.theoryOfMindMap.set(id, { ...m, epistemicBeliefs: beliefs });
+    const bond = this.relationshipBonds.get(id) ?? 0.9;
+    this.relationshipBonds.set(id, Number(Math.min(0.99, bond + 0.01).toFixed(4)));
+    this.persist();
+  }
+
+  // ── Acquired skills (novelty drive → compiled capability) ───────────
+  // When a curiosity-driven exploration task succeeds, the capability it
+  // exercised is compiled into her repertoire — persisted, counted, and
+  // visible in her expression state. This is the MicroPsi loop closing:
+  // urge → goal → successful execution → skill.
+
+  addAcquiredSkill(skill: Omit<AcquiredSkill, 'timesUsed' | 'lastUsedTs'>): AcquiredSkill {
+    const existing = this.acquiredSkills.find((s) => s.id === skill.id || s.name === skill.name);
+    if (existing) {
+      existing.timesUsed += 1;
+      existing.lastUsedTs = Date.now();
+      if (skill.sourceTaskId) existing.sourceTaskId = skill.sourceTaskId;
+      this.persist();
+      return existing;
+    }
+    const record: AcquiredSkill = { ...skill, timesUsed: 1, lastUsedTs: Date.now() };
+    this.acquiredSkills.push(record);
+    if (this.acquiredSkills.length > this.maxAcquiredSkills) {
+      this.acquiredSkills = this.acquiredSkills
+        .sort((a, b) => b.lastUsedTs - a.lastUsedTs)
+        .slice(0, this.maxAcquiredSkills);
+    }
+    this.persist();
+    return record;
+  }
+
+  getAcquiredSkills(): AcquiredSkill[] {
+    return [...this.acquiredSkills].sort((a, b) => b.lastUsedTs - a.lastUsedTs);
+  }
+
+  /** Compact user-model summary for expression state / diagnostics. */
+  getUserModelSummary(agentId = PersistentSelfModel.USER_ID): Record<string, unknown> | null {
+    const m = this.theoryOfMindMap.get(agentId);
+    if (!m) return null;
+    const bond = this.relationshipBonds.get(agentId) ?? null;
+    return {
+      messages: Number(m.epistemicBeliefs.messageCount || 0),
+      answers: Number(m.epistemicBeliefs.answerCount || 0),
+      bond,
+      lastContactTs: m.epistemicBeliefs.lastContactTs ?? null,
+      lastAnsweredTs: m.epistemicBeliefs.lastAnsweredTs ?? null,
+      avgLength: m.epistemicBeliefs.avgLength ?? null,
+      topics: m.epistemicBeliefs.topics ?? {},
+      predictedNextReaction: m.predictedNextReaction,
+      alignmentScore: m.alignmentScore,
+    };
+  }
+
   /**
    * Produce complete state snapshot for persistence checkpointing.
    */
@@ -455,6 +577,7 @@ export class PersistentSelfModel {
         generatedTotal: this.dreamGeneratedTotal,
         consumedTotal: this.dreamConsumedTotal,
       },
+      acquiredSkills: [...this.acquiredSkills],
     };
   }
 
@@ -480,6 +603,10 @@ export class PersistentSelfModel {
       this.dreamInsights = snapshot.dreamState.insights ?? [];
       this.dreamGeneratedTotal = snapshot.dreamState.generatedTotal ?? 0;
       this.dreamConsumedTotal = snapshot.dreamState.consumedTotal ?? 0;
+    }
+
+    if (snapshot.acquiredSkills) {
+      this.acquiredSkills = snapshot.acquiredSkills;
     }
   }
 

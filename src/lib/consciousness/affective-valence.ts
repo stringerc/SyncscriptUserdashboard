@@ -239,12 +239,36 @@ export class AffectiveSystem {
   }
 
   /**
+   * Per-drive adaptive gain — the "learned" part of the drives. Each drive
+   * carries a step-size multiplier that rescales on outcome: signals that
+   * proved predictive strengthen their own gain, noise fades. This replaces
+   * fixed hand-tuned deltas with outcome-weighted updates.
+   */
+  private driveGains: Record<keyof HomeostaticDrives, number> = {
+    energy: 1.0,
+    predictionAccuracy: 1.0,
+    goalProgress: 1.0,
+    socialBond: 1.0,
+    autonomy: 1.0,
+  };
+
+  /**
    * Nudge a single homeostatic drive — used by contact/episode signals that
    * arrive between cycle updates (e.g. unheard inner-voice messages eroding
    * socialBond, answered contact restoring it).
+   *
+   * `outcome` in [-1, 1] is the post-hoc verdict on whether this signal
+   * class proved meaningful: positive outcomes raise this drive's gain
+   * (the signal matters more next time), negative outcomes decay it.
    */
-  adjustDrive(drive: keyof HomeostaticDrives, delta: number): void {
-    this.drives[drive] = Number(Math.max(0.05, Math.min(1.0, this.drives[drive] + delta)).toFixed(4));
+  adjustDrive(drive: keyof HomeostaticDrives, delta: number, outcome = 0): void {
+    const gain = this.driveGains[drive] ?? 1.0;
+    this.drives[drive] = Number(Math.max(0.05, Math.min(1.0, this.drives[drive] + delta * gain)).toFixed(4));
+    if (outcome !== 0) {
+      this.driveGains[drive] = Number(Math.max(0.4, Math.min(2.5,
+        this.driveGains[drive] * (1 + 0.12 * outcome)
+      )).toFixed(4));
+    }
   }
 
   /**
@@ -256,16 +280,22 @@ export class AffectiveSystem {
     voluntary: boolean;
     energyConsumed?: number;
   }): void {
+    // Adaptive learning rate: high prediction error = high surprise = the
+    // system updates its homeostatic model faster. Calm cycles update slowly.
+    // This is the Rescorla-Wagner-style lesson: uncertainty accelerates learning.
+    const lr = Number(Math.max(0.08, Math.min(0.5, 0.08 + result.predictionError * 0.6)).toFixed(4));
+
     // Prediction error adapts accuracy drive
     const targetAcc = Math.max(0.1, 1.0 - result.predictionError);
-    this.drives.predictionAccuracy = Number((this.drives.predictionAccuracy * 0.85 + targetAcc * 0.15).toFixed(4));
+    this.drives.predictionAccuracy = Number((this.drives.predictionAccuracy * (1 - lr) + targetAcc * lr).toFixed(4));
 
-    // Goal progress updates
-    const goalShift = result.success ? 0.03 : -0.05;
+    // Goal progress updates — scaled by the same surprise-modulated rate
+    const surpriseScale = 0.5 + result.predictionError;
+    const goalShift = (result.success ? 0.03 : -0.05) * surpriseScale;
     this.drives.goalProgress = Number(Math.max(0.1, Math.min(0.99, this.drives.goalProgress + goalShift)).toFixed(4));
 
     // Autonomy updates
-    const autoShift = result.voluntary ? 0.02 : -0.01;
+    const autoShift = (result.voluntary ? 0.02 : -0.01) * surpriseScale;
     this.drives.autonomy = Number(Math.max(0.1, Math.min(0.99, this.drives.autonomy + autoShift)).toFixed(4));
 
     // Energy consumption
