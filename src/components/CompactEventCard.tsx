@@ -426,8 +426,11 @@ export function CompactEventCard({
         onClick={handleClick}
         onDoubleClick={handleDoubleClick}
         draggable={!isResizing} // CRITICAL FIX: Disable dragging while resizing
-        onDragStart={handleDragStart}
-        onDragEnd={handleDragEnd}
+        // Native HTML5 drag handlers — motion.div types claim framer's
+        // PanInfo signature, but `drag` isn't enabled so these fire as
+        // plain React drag events. Cast at the boundary.
+        onDragStart={handleDragStart as any}
+        onDragEnd={handleDragEnd as any}
         className={`
           ${focusBlockStyle} ${bufferWarningStyle} ${borderStyle}
           rounded-lg p-3 ${isResizing ? 'cursor-default' : 'cursor-move'}
@@ -484,11 +487,11 @@ export function CompactEventCard({
               
               {/* PHASE 5: Primary Event Crown Icon */}
               {isPrimaryEvent && childCount > 0 && (
-                <Crown className="w-3.5 h-3.5 text-yellow-400 shrink-0" title="Primary Event" />
+                <Crown className="w-3.5 h-3.5 text-yellow-400 shrink-0" aria-label="Primary Event" />
               )}
               {/* PHASE 5: Sub-Event Link Icon */}
               {isSubEvent && (
-                <CornerDownRight className="w-3 h-3 text-blue-400 shrink-0" title="Sub-Event" />
+                <CornerDownRight className="w-3 h-3 text-blue-400 shrink-0" aria-label="Sub-Event" />
               )}
               {isFocusBlock && '🎯 '}
               <span className="truncate">{event.title}</span>

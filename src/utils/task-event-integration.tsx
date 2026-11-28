@@ -12,6 +12,8 @@
 
 import { Task, Event } from './event-task-types';
 
+export type TaskEventFilterType = 'all' | 'standalone' | 'event-associated';
+
 export interface TaskEventAssociation {
   taskId: string;
   parentEventId?: string;

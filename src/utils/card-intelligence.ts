@@ -194,7 +194,7 @@ export function getSmartActions(
 // - Learns user preferences over time
 
 export function shouldAutoExpand(
-  item: Event | Task,
+  item: Event | Goal,
   userPattern: {
     expansionHistory: Record<string, number>; // itemId -> times expanded manually
     averageLeadTime: number; // minutes before start user typically expands
@@ -223,7 +223,7 @@ export function shouldAutoExpand(
 }
 
 export function shouldAutoCollapse(
-  item: Event | Task,
+  item: Event | Goal,
   currentTime: Date
 ): boolean {
   if (!item.completed) {
@@ -253,7 +253,7 @@ export interface ProgressMomentum {
 }
 
 export function calculateVelocity(
-  item: Event | Task | Goal,
+  item: Event | Goal,
   recentCompletions: Array<{ timestamp: Date; percentage: number }>
 ): ProgressMomentum {
   const progress = item.progress || 0;

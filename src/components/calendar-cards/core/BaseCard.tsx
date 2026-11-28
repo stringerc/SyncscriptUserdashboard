@@ -432,8 +432,10 @@ export const BaseCard = React.memo(function BaseCard({
   // Calculate if we should enable expansion (only if text is truncated)
   const shouldEnableExpansion = isTruncated && isExpanded;
   
-  // Calculate expansion transforms
-  const expansionTransform = shouldEnableExpansion ? getExpansionTransform() : {};
+  // Calculate expansion transforms — the viewport-aware positioning
+  // helper was never implemented; translateY defaults to 0 (the || 0
+  // fallback below already assumed that).
+  const expansionTransform: { translateY?: number } = {};
   
   // Dynamic styles for expansion
   const expansionStyles = shouldEnableExpansion ? {
@@ -547,12 +549,12 @@ export const BaseCard = React.memo(function BaseCard({
               
               {/* Primary Event Crown */}
               {isPrimaryEvent && childCount > 0 && (
-                <Crown className="w-3.5 h-3.5 text-yellow-400 shrink-0" title="Primary Event" />
+                <Crown className="w-3.5 h-3.5 text-yellow-400 shrink-0" aria-label="Primary Event" />
               )}
               
               {/* Sub-Event Link */}
               {isSubEvent && (
-                <CornerDownRight className="w-3 h-3 text-blue-400 shrink-0" title="Sub-Event" />
+                <CornerDownRight className="w-3 h-3 text-blue-400 shrink-0" aria-label="Sub-Event" />
               )}
               
               {/* Focus Block Emoji */}
@@ -800,7 +802,7 @@ export const BaseCard = React.memo(function BaseCard({
                         fallback={memberFallback}
                         size={20}
                         progress={member?.progress || 0}
-                        animationType={member?.animation || "pulse"}
+                        animationType={(member?.animation || "pulse") as 'glow' | 'heartbeat' | 'shake' | 'spin' | 'pulse' | 'wiggle' | 'bounce' | 'none'}
                         className="shrink-0"
                       />
                     );

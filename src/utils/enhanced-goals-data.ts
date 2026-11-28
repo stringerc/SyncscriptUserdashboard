@@ -1,3 +1,5 @@
+export type Goal = (typeof enhancedGoalsData)[number];
+
 // Enhanced goals data with Phase 1 & Phase 2 & Phase 3 features:
 // PHASE 1:
 // - Creator/Admin/Collaborator/Viewer roles (unified 4-tier system)

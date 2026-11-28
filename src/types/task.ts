@@ -428,3 +428,460 @@ export interface AutomationLog {
   
   errorMessage?: string;
 }
+// ============================================================================
+// TEAM TASK DOMAIN (Phase 1-4)
+// Shapes reconstructed from consumers: MockTaskRepository, TasksContext,
+// team components, taskFilters/taskAnalytics/taskDependencies utilities.
+// ============================================================================
+
+export type Priority = 'urgent' | 'high' | 'medium' | 'low';
+
+export type EnergyLevel = 'low' | 'medium' | 'high' | 'peak';
+
+export type TaskStatus =
+  | 'todo'
+  | 'in-progress'
+  | 'review'
+  | 'done'
+  | 'completed'
+  | 'blocked'
+  | 'cancelled';
+
+export interface TaskCollaborator {
+  userId?: string;
+  name: string;
+  image?: string;
+  fallback?: string;
+  progress?: number;
+  animationType?: string;
+}
+
+export interface TaskAssignee {
+  id?: string;
+  userId?: string;
+  name: string;
+  image?: string;
+  fallback?: string;
+}
+
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  completed: boolean;
+  completedBy?: string | null;
+  completedAt?: string | null;
+}
+
+export interface AIScheduleSuggestion {
+  day: string;
+  time: string;
+  reason: string;
+}
+
+export interface TaskMilestoneStep {
+  id?: string;
+  title: string;
+  completed?: boolean;
+  completedAt?: string;
+  energyAwarded?: boolean;
+  assignedTo?: TaskAssignee;
+}
+
+export interface TaskMilestone {
+  id?: string;
+  tempId?: string;
+  title: string;
+  description?: string;
+  completed?: boolean;
+  completedAt?: string;
+  targetDate?: string;
+  energyAwarded?: boolean;
+  progress?: number;
+  steps?: TaskMilestoneStep[];
+  assignedTo?: TaskAssignee[];
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  description?: string;
+  priority: Priority;
+  status: TaskStatus;
+  completed: boolean;
+  completedAt?: string | null;
+  energyLevel?: EnergyLevel;
+  estimatedTime?: string;
+  dueDate?: string;
+  scheduledTime?: string | null;
+  progress?: number;
+  tags?: string[];
+  resonanceScore?: number;
+  location?: string;
+  aiSuggestion?: AIScheduleSuggestion;
+  collaborators?: TaskCollaborator[];
+  subtasks?: TaskSubtask[];
+  milestones?: TaskMilestone[];
+  assignedTo?: TaskAssignee[];
+  teamId?: string;
+  team?: string;
+  energyAwarded?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+  createdBy?: string;
+}
+
+// ---------- Inputs ----------
+
+export interface CreateTaskInput {
+  title: string;
+  description?: string;
+  priority?: Priority;
+  status?: TaskStatus;
+  energyLevel?: EnergyLevel;
+  estimatedTime?: string;
+  dueDate?: string;
+  scheduledTime?: string;
+  progress?: number;
+  tags?: string[];
+  location?: string;
+  teamId?: string;
+}
+
+export type UpdateTaskInput = Partial<Omit<Task, 'id' | 'createdAt' | 'createdBy'>>;
+
+/** Simplified recurrence shape used by the team task creation modal. */
+export interface SimpleRecurringConfig {
+  enabled: boolean;
+  frequency?: 'daily' | 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'yearly';
+  days?: number[];
+  interval?: number;
+}
+
+export interface CreateTeamTaskInput {
+  teamId: string;
+  title: string;
+  description?: string;
+  priority: Priority;
+  energyLevel: EnergyLevel;
+  estimatedTime: string;
+  dueDate: string;
+  tags?: string[];
+  location?: string;
+  assignedTo?: string[];
+  milestones?: Array<Omit<TaskMilestone, 'id'>>;
+  recurringConfig?: SimpleRecurringConfig;
+}
+
+export interface DeleteTaskInput {
+  taskId: string;
+  archiveInstead?: boolean;
+  deleteReason?: string;
+  cascadeDelete?: boolean;
+}
+
+// ---------- Repository-level filters ----------
+
+export interface TaskFilters {
+  priority?: Priority | 'all';
+  energyLevel?: EnergyLevel | 'all';
+  status?: TaskStatus | 'all';
+  tag?: string | 'all';
+  scheduled?: boolean;
+  completed?: boolean;
+  searchQuery?: string;
+}
+
+// ---------- UI filter config (taskFilters.ts / TaskFilterPanel) ----------
+
+export interface TaskFilterConfig {
+  searchQuery?: string;
+  completed?: boolean | 'all';
+  priorities?: Priority[];
+  energyLevels?: EnergyLevel[];
+  tags?: string[];
+  tagMatchMode?: 'any' | 'all';
+  assignedTo?: string[];
+  unassigned?: boolean;
+  dueToday?: boolean;
+  dueThisWeek?: boolean;
+  overdue?: boolean;
+  dueDateRange?: { start?: string; end?: string };
+  hasMilestones?: boolean;
+  milestoneProgress?: { min?: number; max?: number };
+  sortBy?: 'dueDate' | 'priority' | 'createdAt' | 'progress' | 'title';
+  sortOrder?: 'asc' | 'desc';
+}
+
+// ---------- Validation / history ----------
+
+export interface TaskValidationResult {
+  valid: boolean;
+  errors: Array<{ field: string; message: string }>;
+}
+
+export interface TaskEditHistoryChange {
+  field: string;
+  oldValue: unknown;
+  newValue: unknown;
+}
+
+export interface TaskEditHistory {
+  id: string;
+  taskId: string;
+  editedBy: string;
+  editedByName: string;
+  timestamp: string;
+  changes: TaskEditHistoryChange[];
+}
+
+// ---------- Comments / activity / watchers ----------
+
+export type CommentReactionType = '👍' | '❤️' | '🎉' | '😄' | '👀' | '🚀';
+
+export interface CommentReaction {
+  emoji: CommentReactionType;
+  userId: string;
+  userName: string;
+}
+
+export interface TaskComment {
+  id: string;
+  taskId?: string;
+  parentCommentId?: string | null;
+  content: string;
+  authorId: string;
+  authorName: string;
+  authorImage?: string;
+  authorFallback?: string;
+  mentions?: string[];
+  reactions: CommentReaction[];
+  isEdited?: boolean;
+  isPinned?: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type TaskActivityType =
+  | 'created'
+  | 'updated'
+  | 'completed'
+  | 'reopened'
+  | 'assigned'
+  | 'unassigned'
+  | 'priority_changed'
+  | 'due_date_changed'
+  | 'milestone_added'
+  | 'milestone_completed'
+  | 'step_added'
+  | 'step_completed'
+  | 'comment_added'
+  | 'attachment_added'
+  | 'dependency_added'
+  | 'dependency_removed'
+  | 'watcher_added'
+  | 'watcher_removed';
+
+export interface TaskActivity {
+  id: string;
+  taskId?: string;
+  type: TaskActivityType;
+  description: string;
+  userId?: string;
+  userName?: string;
+  userImage?: string;
+  userFallback?: string;
+  metadata?: Record<string, unknown>;
+  timestamp: string;
+}
+
+export interface TaskWatcher {
+  userId: string;
+  userName: string;
+  userImage?: string;
+  userFallback?: string;
+  notifyOnComments?: boolean;
+  notifyOnStatusChange?: boolean;
+  notifyOnAssignment?: boolean;
+  watchingSince?: string;
+}
+
+// ---------- Dependencies / critical path ----------
+
+export type DependencyType =
+  | 'finish-to-start'
+  | 'start-to-start'
+  | 'finish-to-finish'
+  | 'start-to-finish';
+
+export interface TaskDependency {
+  id: string;
+  taskId?: string;
+  dependentTaskId: string;
+  dependsOnTaskId: string;
+  dependsOn?: string;
+  type: DependencyType;
+  lag?: number;
+}
+
+export type DependencyConflictType =
+  | 'circular'
+  | 'missing-dates'
+  | 'date-mismatch'
+  | 'overdue-blocker';
+
+export interface DependencyConflict {
+  id: string;
+  type: DependencyConflictType;
+  severity: 'error' | 'warning' | 'info';
+  affectedTaskIds: string[];
+  message: string;
+  suggestion?: string;
+}
+
+export interface CriticalPathNode {
+  taskId: string;
+  taskTitle: string;
+  startDate: string;
+  endDate: string;
+  duration: number;
+  slack: number;
+  isCritical: boolean;
+  predecessors: string[];
+  successors: string[];
+}
+
+export interface CriticalPathAnalysis {
+  criticalPath: CriticalPathNode[];
+  totalDuration: number;
+  projectStartDate: string;
+  projectEndDate: string;
+  criticalTasks: string[];
+  generatedAt: string;
+}
+
+export interface TaskSchedule {
+  taskId: string;
+  earliestStart: string;
+  latestStart: string;
+  earliestFinish: string;
+  latestFinish: string;
+  totalSlack: number;
+  freeSlack: number;
+  isCritical: boolean;
+}
+
+// ---------- Timeline view ----------
+
+export interface TimelineTask {
+  id: string;
+  title: string;
+  description?: string;
+  startDate: string;
+  endDate: string;
+  completed: boolean;
+  progress?: number;
+  priority?: Priority;
+  isCritical?: boolean;
+  slack?: number;
+}
+
+export interface TimelineViewConfig {
+  viewMode: 'day' | 'week' | 'month' | 'quarter';
+  showWeekends: boolean;
+  showCriticalPath: boolean;
+  showDependencies: boolean;
+  showSlack: boolean;
+  zoomLevel: number;
+  groupBy: 'none' | 'assignee' | 'priority' | string;
+}
+
+// ---------- Templates ----------
+
+export interface TemplateCategory {
+  id: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+}
+
+// ---------- Analytics ----------
+
+export interface TaskAnalyticsOverview {
+  totalTasks: number;
+  completedTasks: number;
+  completionRate: number;
+  totalMilestones: number;
+  completedMilestones: number;
+  totalSteps: number;
+  completedSteps: number;
+  totalEnergyEarned: number;
+  averageCompletionTime: number;
+  overdueCount: number;
+}
+
+export interface CompletionTrendPoint {
+  date: string;
+  tasksCompleted: number;
+  milestonesCompleted: number;
+  stepsCompleted: number;
+  energyEarned: number;
+}
+
+export interface PriorityDistribution {
+  priority: Priority;
+  count: number;
+  completed: number;
+  completionRate: number;
+  energyEarned: number;
+}
+
+export interface MemberProductivity {
+  userId: string;
+  userName: string;
+  userImage?: string;
+  userFallback?: string;
+  tasksAssigned: number;
+  tasksCompleted: number;
+  milestonesCompleted: number;
+  stepsCompleted: number;
+  energyEarned: number;
+  completionRate: number;
+  averageCompletionTime: number;
+}
+
+export interface MilestoneVelocity {
+  weekNumber: number;
+  weekLabel: string;
+  milestonesPlanned: number;
+  milestonesCompleted: number;
+  velocity: number;
+}
+
+export interface EnergyAttribution {
+  source: 'tasks' | 'milestones' | 'steps' | string;
+  label: string;
+  energy: number;
+  percentage: number;
+  count: number;
+}
+
+export interface TimeToCompletion {
+  taskId: string;
+  taskTitle: string;
+  createdAt: string;
+  completedAt: string;
+  daysToComplete: number;
+  priority: Priority;
+}
+
+export interface TaskAnalytics {
+  overview: TaskAnalyticsOverview;
+  completionTrend: CompletionTrendPoint[];
+  priorityDistribution: PriorityDistribution[];
+  memberProductivity: MemberProductivity[];
+  milestoneVelocity: MilestoneVelocity[];
+  energyAttribution: EnergyAttribution[];
+  timeToCompletion: TimeToCompletion[];
+  generatedAt: string;
+}

@@ -214,3 +214,20 @@ export function getStatusColor(status: UserStatus): string {
   };
   return statusColors[status] || statusColors.offline;
 }
+
+/**
+ * Human-readable status label.
+ * `customStatus` is shown verbatim when status is 'custom' or provided.
+ */
+export function getStatusLabel(status: UserStatus | string, customStatus?: string): string {
+  if (customStatus) return customStatus;
+  const labels: Record<string, string> = {
+    online: 'Online',
+    away: 'Away',
+    offline: 'Offline',
+    busy: 'Busy',
+    dnd: 'Do Not Disturb',
+    custom: 'Custom',
+  };
+  return labels[status] || status;
+}

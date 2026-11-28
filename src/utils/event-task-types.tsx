@@ -65,6 +65,7 @@ export interface Task {
   description?: string;
   completed: boolean;
   dueDate?: Date;
+  estimatedTime?: string;
   
   // Hierarchy
   parentEventId?: string; // If this task is associated with an event
@@ -100,9 +101,29 @@ export interface Task {
   scheduledEventId?: string; // ID of the calendar event created from this task
   scheduledTime?: Date; // When it was scheduled (for unscheduling back to original state)
   
+  // Categorization
+  category?: string;
+
   // AI
   aiGenerated?: boolean;
   aiConfidence?: number;
+}
+
+/**
+ * Goal card item — schedulable, progress-bearing objective used by
+ * card-intelligence grouping/velocity helpers.
+ */
+export interface Goal {
+  id: string;
+  title?: string;
+  description?: string;
+  category?: string;
+  progress?: number;
+  status?: string;
+  startTime: Date;
+  endTime: Date;
+  completed: boolean;
+  updatedAt: Date;
 }
 
 export interface Event {
@@ -172,7 +193,7 @@ export interface Event {
   width?: number; // Width as percentage (0-100) of available space, default: 100
   
   // Event type and RSVP
-  eventType?: 'meeting' | 'deadline' | 'social';
+  eventType?: 'meeting' | 'deadline' | 'social' | 'focus';
   rsvpEnabled?: boolean;
   rsvpCounts?: { yes: number; no: number; maybe: number };
   userRsvpStatus?: 'yes' | 'no' | 'maybe' | null;

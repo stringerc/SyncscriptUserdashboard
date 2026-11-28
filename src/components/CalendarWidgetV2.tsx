@@ -198,7 +198,7 @@ export function CalendarWidgetV2({ className = '' }: CalendarWidgetV2Props) {
   // ══════════════════════════════════════════════════════════════════════════════
   const getDayEvents = (day: number): Event[] => {
     const date = new Date(year, month, day);
-    return getEventsForDate(date);
+    return getEventsForDate(date.getFullYear(), date.getMonth(), date.getDate());
   };
 
   // ══════════════════════════════════════════════════════════════════════════════
@@ -801,7 +801,7 @@ export function CalendarWidgetV2({ className = '' }: CalendarWidgetV2Props) {
         const todayDate = getCurrentDate();
         
         // Get TODAY's events from calendar
-        const todayEvents = getEventsForDate(todayDate);
+        const todayEvents = getEventsForDate(todayDate.getFullYear(), todayDate.getMonth(), todayDate.getDate());
         
         // Organize events by time of day
         const morningEvents = todayEvents.filter(event => {
@@ -921,17 +921,17 @@ export function CalendarWidgetV2({ className = '' }: CalendarWidgetV2Props) {
                             
                             {/* Weather indicator */}
                             {(event as any).weather && (
-                              <CloudRain className="w-3 h-3 text-blue-400 flex-shrink-0" title={`${(event as any).weather.type} ${(event as any).weather.temp}`} />
+                              <CloudRain className="w-3 h-3 text-blue-400 flex-shrink-0" aria-label={`${(event as any).weather.type} ${(event as any).weather.temp}`} />
                             )}
                             
                             {/* Route indicator */}
                             {(event as any).location && (event as any).location !== 'Virtual' && (
-                              <Navigation className="w-3 h-3 text-teal-400 flex-shrink-0" title={(event as any).location} />
+                              <Navigation className="w-3 h-3 text-teal-400 flex-shrink-0" aria-label={(event as any).location} />
                             )}
                             
                             {/* Conflict warning */}
                             {hasConflict && (
-                              <AlertTriangle className="w-3 h-3 text-red-400 flex-shrink-0" title="Scheduling conflict" />
+                              <AlertTriangle className="w-3 h-3 text-red-400 flex-shrink-0" aria-label="Scheduling conflict" />
                             )}
                           </motion.div>
                         );
@@ -1007,17 +1007,17 @@ export function CalendarWidgetV2({ className = '' }: CalendarWidgetV2Props) {
                             
                             {/* Weather indicator */}
                             {(event as any).weather && (
-                              <CloudRain className="w-3 h-3 text-blue-400 flex-shrink-0" title={`${(event as any).weather.type} ${(event as any).weather.temp}`} />
+                              <CloudRain className="w-3 h-3 text-blue-400 flex-shrink-0" aria-label={`${(event as any).weather.type} ${(event as any).weather.temp}`} />
                             )}
                             
                             {/* Route indicator */}
                             {(event as any).location && (event as any).location !== 'Virtual' && (
-                              <Navigation className="w-3 h-3 text-teal-400 flex-shrink-0" title={(event as any).location} />
+                              <Navigation className="w-3 h-3 text-teal-400 flex-shrink-0" aria-label={(event as any).location} />
                             )}
                             
                             {/* Conflict warning */}
                             {hasConflict && (
-                              <AlertTriangle className="w-3 h-3 text-red-400 flex-shrink-0" title="Scheduling conflict" />
+                              <AlertTriangle className="w-3 h-3 text-red-400 flex-shrink-0" aria-label="Scheduling conflict" />
                             )}
                           </motion.div>
                         );
@@ -1093,17 +1093,17 @@ export function CalendarWidgetV2({ className = '' }: CalendarWidgetV2Props) {
                             
                             {/* Weather indicator */}
                             {(event as any).weather && (
-                              <CloudRain className="w-3 h-3 text-blue-400 flex-shrink-0" title={`${(event as any).weather.type} ${(event as any).weather.temp}`} />
+                              <CloudRain className="w-3 h-3 text-blue-400 flex-shrink-0" aria-label={`${(event as any).weather.type} ${(event as any).weather.temp}`} />
                             )}
                             
                             {/* Route indicator */}
                             {(event as any).location && (event as any).location !== 'Virtual' && (
-                              <Navigation className="w-3 h-3 text-teal-400 flex-shrink-0" title={(event as any).location} />
+                              <Navigation className="w-3 h-3 text-teal-400 flex-shrink-0" aria-label={(event as any).location} />
                             )}
                             
                             {/* Conflict warning */}
                             {hasConflict && (
-                              <AlertTriangle className="w-3 h-3 text-red-400 flex-shrink-0" title="Scheduling conflict" />
+                              <AlertTriangle className="w-3 h-3 text-red-400 flex-shrink-0" aria-label="Scheduling conflict" />
                             )}
                           </motion.div>
                         );

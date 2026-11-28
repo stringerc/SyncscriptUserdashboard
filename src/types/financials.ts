@@ -45,3 +45,43 @@ export interface FinancialSnapshot {
   runwayMonths: number;
   anomalyCount: number;
 }
+
+export type FinancialOperatingMode = 'protect_cash' | 'growth_push' | 'stability';
+
+export interface FinancialOutcomeMetrics {
+  windowSize: number;
+  overdraftRiskTrendPct: number;
+  savingsRateTrendPct: number;
+  forecastMissRatePct: number;
+  interventionSuccessRatePct: number;
+  measuredAt: string;
+}
+
+export interface FinancialScenarioInput {
+  horizonMonths: number;
+  expenseReductionPct: number;
+  incomeGrowthPct: number;
+  oneTimeCashInjection: number;
+  reservePct: number;
+}
+
+export interface FinancialScenarioResult {
+  assumptions: FinancialScenarioInput;
+  baseline: {
+    projectedRunwayMonths: number;
+    projectedNetMonthlyCashflow: number;
+    projectedReserveAmount: number;
+  };
+  scenario: {
+    projectedRunwayMonths: number;
+    projectedNetMonthlyCashflow: number;
+    projectedReserveAmount: number;
+  };
+  delta: {
+    runwayMonths: number;
+    netMonthlyCashflow: number;
+    reserveAmount: number;
+  };
+  rationale: string[];
+  generatedAt: string;
+}

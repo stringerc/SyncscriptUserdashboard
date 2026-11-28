@@ -31,7 +31,7 @@ import { cn } from '../ui/utils';
 import { useTasks } from '../../contexts/TasksContext';
 import { useTeam } from '../../contexts/TeamContext';
 import { toast } from 'sonner';
-import { Priority, EnergyLevel, TaskMilestone, CreateTeamTaskInput, RecurringTaskConfig } from '../../types/task';
+import { Priority, EnergyLevel, TaskMilestone, CreateTeamTaskInput, SimpleRecurringConfig } from '../../types/task';
 
 interface CreateTaskModalProps {
   open: boolean;
@@ -71,7 +71,7 @@ export function CreateTaskModal({ open, onClose, teamId, onTaskCreated }: Create
   
   // Recurrence
   const [recurringEnabled, setRecurringEnabled] = useState(false);
-  const [recurringConfig, setRecurringConfig] = useState<RecurringTaskConfig>({
+  const [recurringConfig, setRecurringConfig] = useState<SimpleRecurringConfig>({
     enabled: false,
     frequency: 'weekly',
     days: [],

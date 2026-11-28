@@ -747,17 +747,17 @@ export const BaseCardV2 = React.memo(function BaseCardV2({
           <div className="flex items-center gap-1 shrink-0">
             {/* Conflict Warning */}
             {hasConflict && (
-              <AlertTriangle className="w-3 h-3 text-red-400" title="Scheduling conflict" />
+              <AlertTriangle className="w-3 h-3 text-red-400" aria-label="Scheduling conflict" />
             )}
             
             {/* Primary Event Crown */}
             {isPrimaryEvent && childCount > 0 && (
-              <Crown className="w-3 h-3 text-yellow-400" title="Primary event" />
+              <Crown className="w-3 h-3 text-yellow-400" aria-label="Primary event" />
             )}
             
             {/* Private Lock */}
             {!allowTeamEdits && (
-              <Lock className="w-2.5 h-2.5 text-purple-400" title="Private" />
+              <Lock className="w-2.5 h-2.5 text-purple-400" aria-label="Private" />
             )}
           </div>
         )}
