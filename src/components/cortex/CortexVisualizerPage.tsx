@@ -548,17 +548,25 @@ export default function CortexVisualizerPage() {
     const t = text.trim();
     if (!t || innerBusy) return;
     setInnerBusy(true);
+    // Solid connection: keepalive survives page reloads/unload, and one
+    // silent retry covers vite restart windows — no user-facing indicator.
+    const post = () => fetch('/api/cortex/self-expression', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: t }), keepalive: true,
+    });
     try {
-      const r = await fetch('/api/cortex/self-expression', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: t }),
-      });
+      let r = await post().catch(() => null);
+      if (!r || !r.ok) {
+        await new Promise((res) => setTimeout(res, 1500));
+        r = await post().catch(() => null);
+      }
+      if (!r || !r.ok) { setInnerWhy('could not reach her — try again'); return; }
       const j: any = await r.json();
       if (Array.isArray(j?.feed)) setInnerVoice((prev: any) => ({ ...(prev || {}), feed: j.feed }));
       const say = typeof j?.say === 'string' ? j.say.trim() : '';
       setInnerWhy(say ? '' : String(j?.why || 'chose quiet'));
       if (say) cortexSpeak(say);
-    } catch { }
+    } catch { setInnerWhy('could not reach her — try again'); }
     finally { setInnerBusy(false); }
   }, [innerBusy]);
 
@@ -2302,7 +2310,7 @@ export default function CortexVisualizerPage() {
             </button>
           </div>
           <div style={{ marginTop: 6, fontSize: 8.5, color: 'rgba(148,233,255,0.35)' }}>
-            your words become her autobiographical memory — she dreams them later · she speaks on her own via volition events
+            send freely — she answers when she wants, sometimes to several at once · your words become her autobiographical memory
           </div>
         </div>
       )}

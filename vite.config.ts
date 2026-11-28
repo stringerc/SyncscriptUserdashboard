@@ -2788,6 +2788,20 @@ function apiProxyPlugin(): Plugin {
         } catch { return []; }
       };
 
+      // Contact the user sent that she hasn't answered yet — everything said
+      // since her last utterance. She sees this in her expression state and
+      // decides when (or whether) to respond; it is not a queue of obligations.
+      const unheardContact = (): string[] => {
+        const feed = innerVoiceFeed(200);
+        const out: string[] = [];
+        for (let i = feed.length - 1; i >= 0; i--) {
+          const it = feed[i] as any;
+          if (it?.dir === 'her') break;
+          if (it?.dir === 'you' && typeof it.text === 'string') out.unshift(it.text.slice(0, 200));
+        }
+        return out.slice(-5);
+      };
+
       // Extract a {"say": ...} object from model output. Reasoning models may
       // emit draft JSON in reasoning_content plus the final answer in content —
       // so scan each {...} candidate independently, preferring content, and
@@ -2878,7 +2892,7 @@ function apiProxyPlugin(): Plugin {
                 max_tokens: 1024,
                 messages: [
                   { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
-                  { role: 'user', content: JSON.stringify({ ...inner, ...(userSaid ? { userSaid } : {}) }) },
+                  { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), ...(userSaid ? { userSaid } : {}) }) },
                 ],
               }),
               signal: AbortSignal.timeout(30000),
@@ -2947,11 +2961,14 @@ function apiProxyPlugin(): Plugin {
           const ds = ac.getDreamState();
           const dreamDelta = lastDreamGenerated >= 0 && ds.generated > lastDreamGenerated;
           lastDreamGenerated = ds.generated;
-          // Speak when: new dreams landed, OR pending dream insights exist and
-          // we haven't expressed in 45min (dreams persist across restarts —
-          // this is the "I haven't lost her" heartbeat).
+          // Speak when: new dreams landed, pending dream insights persist
+          // (45min heartbeat), OR unheard direct contact is waiting and
+          // we've been quiet for 15min — she answers on her own schedule,
+          // possibly covering several messages in one utterance.
+          const unheard = unheardContact().length;
           const worthSpeaking = dreamDelta
-            || (ds.pending > 0 && Date.now() - lastVolitionPush > 45 * 60 * 1000);
+            || (ds.pending > 0 && Date.now() - lastVolitionPush > 45 * 60 * 1000)
+            || (unheard > 0 && Date.now() - lastVolitionPush > 15 * 60 * 1000);
           if (!worthSpeaking) return;
           const out = await pushSelfExpression(false);
           if (out.say) lastVolitionPush = Date.now();
@@ -3579,8 +3596,10 @@ function apiProxyPlugin(): Plugin {
             const userText = typeof body?.text === 'string' ? body.text.trim().slice(0, 500) : '';
             if (userText) {
               innerVoiceLog('you', userText);
-              // Direct contact becomes autobiographical memory — her dreams
-              // and self-model will recombine it like anything else she's lived.
+              // Direct contact becomes autobiographical memory AND unheard
+              // contact in her expression state — she decides when (or
+              // whether) to answer, and can cover several messages at once.
+              // No immediate generation: this is contact, not a queue.
               try {
                 getConsciousOrchestrator().getPersistentSelfModel().consolidateSession({
                   sessionId: 'inner-voice',
@@ -3591,9 +3610,7 @@ function apiProxyPlugin(): Plugin {
                   agencyScore: 0.2,
                 });
               } catch { }
-              const out = await generateSelfExpression(userText);
-              if (out.say) innerVoiceLog('her', out.say);
-              res.end(JSON.stringify({ ok: true, say: out.say, why: out.why, feed: innerVoiceFeed(40) }));
+              res.end(JSON.stringify({ ok: true, say: null, why: 'delivered — she answers when she wants', feed: innerVoiceFeed(40), unheard: unheardContact().length }));
               return;
             }
             const out = await pushSelfExpression(true);
