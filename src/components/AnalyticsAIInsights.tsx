@@ -375,16 +375,17 @@ export function AnalyticsAIInsights({
           // Group insights by category
           const grouped: { [key: string]: InsightCategory } = {};
           aiInsights.forEach((insight: AIInsight) => {
-            if (!grouped[insight.category]) {
-              grouped[insight.category] = {
-                id: insight.category,
-                name: insight.category.charAt(0).toUpperCase() + insight.category.slice(1),
+            const category = insight.category || 'general';
+            if (!grouped[category]) {
+              grouped[category] = {
+                id: category,
+                name: category.charAt(0).toUpperCase() + category.slice(1),
                 icon: Brain,
                 color: 'from-purple-500 to-indigo-500',
                 insights: [],
               };
             }
-            grouped[insight.category].insights.push(insight);
+            grouped[category].insights.push(insight);
           });
 
           setCategories(Object.values(grouped));
@@ -580,9 +581,9 @@ export function AnalyticsAIInsights({
                             {insight.trend && getTrendIcon(insight.trend)}
                             <Badge 
                               variant="outline" 
-                              className={`text-xs ${getImportanceColor(insight.importance)}`}
+                              className={`text-xs ${getImportanceColor(insight.importance || 'medium')}`}
                             >
-                              {Math.round(insight.confidence * 100)}%
+                              {Math.round((insight.confidence ?? 0) * 100)}%
                             </Badge>
                           </div>
                         </div>

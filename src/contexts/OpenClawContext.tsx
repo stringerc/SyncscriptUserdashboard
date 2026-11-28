@@ -286,7 +286,7 @@ export function OpenClawProvider({
     // Initialize WebSocket
     if (autoConnect && !isWebSocketInitialized()) {
       try {
-        const webSocket = initializeWebSocket({ url: wsUrl });
+        const webSocket = initializeWebSocket({ url: wsUrl || effectiveBaseUrl.replace('https://', 'wss://') });
         setWs(webSocket);
 
         // Connect
@@ -1354,25 +1354,26 @@ export function useOpenClaw(): OpenClawContextValue {
       isInitialized: false,
       isConnected: false,
       isProcessing: false,
-      sendMessage: async () => ({ 
-        message: { role: 'assistant', content: 'OpenClaw not available' },
+      sendMessage: async () => ({
+        message: { id: 'fallback', role: 'assistant' as const, content: 'OpenClaw not available', timestamp: Date.now() },
         conversationId: '',
-        timestamp: Date.now()
       }),
-      transcribeVoice: async () => ({ 
-        text: '', 
-        confidence: 0, 
-        language: 'en' 
+      transcribeVoice: async () => ({
+        transcription: '',
+        confidence: 0,
+        language: 'en',
       }),
-      analyzeDocument: async () => ({ 
-        extractedTasks: [], 
-        summary: '', 
-        insights: [] 
+      analyzeDocument: async () => ({
+        extractedTasks: [],
+        summary: '',
+        insights: [],
+        metadata: { processingTime: 0 },
       }),
-      analyzeImage: async () => ({ 
-        extractedTasks: [], 
-        description: '', 
-        detectedObjects: [] 
+      analyzeImage: async () => ({
+        extractedTasks: [],
+        description: '',
+        detectedObjects: [],
+        confidence: 0,
       }),
       queryMemory: async () => ({ 
         memories: [], 

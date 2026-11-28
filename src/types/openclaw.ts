@@ -318,14 +318,21 @@ export interface SuggestedAction {
  */
 export interface AIInsight {
   id: string;
-  type: 'pattern' | 'bottleneck' | 'opportunity' | 'warning' | 'achievement';
+  type: 'pattern' | 'bottleneck' | 'opportunity' | 'warning' | 'achievement'
+      | 'success' | 'insight' | 'prediction';
+  category?: string;
   title: string;
-  description: string;
+  description?: string;
+  summary?: string;
   data?: any;
+  dataPoints?: number[];
   actionable: boolean;
-  suggestedActions?: SuggestedAction[];
-  confidence: number;
-  timestamp: number;
+  action?: { label: string; type?: string; target?: string } | Record<string, any>;
+  suggestedActions?: SuggestedAction[] | any;
+  confidence?: number;
+  importance?: 'low' | 'medium' | 'high' | string;
+  trend?: 'improving' | 'declining' | 'stable' | string;
+  timestamp: number | string;
 }
 
 /**

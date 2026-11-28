@@ -215,7 +215,13 @@ export interface AIInsightsContent {
     label?: string;
   };
   visualizations?: {
-    type: 'radar' | 'comparison' | 'metrics' | 'heatmap' | 'trend' | 'hourlyTimeline' | 'energyTrend' | 'productivityGauge' | 'timeAllocation' | 'taskProgress' | 'teamComparison' | 'meetingHoursByDay' | 'productivityVsMeetings' | 'focusTimeAvailability' | 'meetingsByType' | 'calendarHeatmap' | 'teamCalendarLoad' | 'hourlyIntensity';
+    type: 'radar' | 'comparison' | 'metrics' | 'heatmap' | 'trend' | 'hourlyTimeline' | 'energyTrend' | 'productivityGauge' | 'timeAllocation' | 'taskProgress' | 'teamComparison' | 'meetingHoursByDay' | 'productivityVsMeetings' | 'focusTimeAvailability' | 'meetingsByType' | 'calendarHeatmap' | 'teamCalendarLoad' | 'hourlyIntensity'
+      | 'tasksCompletedOverTime' | 'taskStatusDistribution' | 'onTimeVsOverdue' | 'taskPriorityBreakdown'
+      | 'tasksCompletedVsPending' | 'workloadDistribution' | 'teamProductivityTrend' | 'collaborationChart'
+      | 'teamGoalProgress' | 'workloadByProject' | 'goalProgressOverTime' | 'goalHealthGauge'
+      | 'goalsByStatus' | 'goalsAchievedVsTasks' | 'goalMilestonesTimeline' | 'assistantUsageFrequency'
+      | 'averageResponseTime' | 'resolutionSuccessRate' | 'fallbackConfusionIncidents' | 'topQueryCategories'
+      | 'dailyEnergyCurve' | 'weeklyEnergyTrend' | 'energySleepCorrelation' | 'focusSessionDurations' | 'energyHeatmap';
     data: any;
     label?: string;
     hasTeam?: boolean;
@@ -368,7 +374,7 @@ export const AIInsightsSection = memo(function AIInsightsSection({ isOpen, conte
             
             <DropdownMenuCheckboxItem
               checked={autoRefresh}
-              onCheckedChange={(checked) => {
+              onCheckedChange={(checked: boolean) => {
                 setAutoRefresh(checked);
                 toast.success(checked ? 'Auto-refresh enabled' : 'Auto-refresh disabled', {
                   description: checked ? 'Insights will update every 30 seconds' : 'Insights will only refresh manually'
@@ -382,7 +388,7 @@ export const AIInsightsSection = memo(function AIInsightsSection({ isOpen, conte
             
             <DropdownMenuCheckboxItem
               checked={notifications}
-              onCheckedChange={(checked) => {
+              onCheckedChange={(checked: boolean) => {
                 setNotifications(checked);
                 toast.success(checked ? 'Notifications enabled' : 'Notifications disabled', {
                   description: checked ? 'You\'ll be notified of important insights' : 'No insight notifications'
@@ -396,7 +402,7 @@ export const AIInsightsSection = memo(function AIInsightsSection({ isOpen, conte
             
             <DropdownMenuCheckboxItem
               checked={detailedView}
-              onCheckedChange={(checked) => {
+              onCheckedChange={(checked: boolean) => {
                 setDetailedView(checked);
                 toast.info(checked ? 'Detailed view enabled' : 'Compact view enabled', {
                   description: checked ? 'Showing expanded metrics' : 'Showing condensed insights'

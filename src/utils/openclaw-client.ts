@@ -794,6 +794,181 @@ export class OpenClawClient {
   }
 
   // ==========================================================================
+  // LAYERED MEMORY & GOAL PROMOTION
+  // ==========================================================================
+
+  /**
+   * Query layered memory (thought / goal / execution tiers)
+   */
+  async queryLayeredMemory(query: MemoryQuery): Promise<MemoryResponse> {
+    const response = await this.request<MemoryResponse>('/memory/layered', {
+      method: 'POST',
+      body: query,
+    });
+
+    if (!response.success || !response.data) {
+      throw new Error(response.error || 'Layered memory query failed');
+    }
+
+    return response.data;
+  }
+
+  /**
+   * Promote a thought-memory entry into durable goal memory
+   */
+  async promoteThoughtToGoal(payload: {
+    userId: string;
+    thoughtMemoryId?: string;
+    thoughtContent?: string;
+    goalTitle?: string;
+    confirmed: boolean;
+    cooldownMinutes?: number;
+    declineReason?: string;
+  }): Promise<{ promoted: boolean; goalMemoryId?: string; cooldownUntil?: number }> {
+    const response = await this.request<{ promoted: boolean; goalMemoryId?: string; cooldownUntil?: number }>(
+      '/memory/promote-thought',
+      { method: 'POST', body: payload }
+    );
+
+    if (!response.success || !response.data) {
+      throw new Error(response.error || 'Thought promotion failed');
+    }
+
+    return response.data;
+  }
+
+  /**
+   * Store an execution artifact as memory
+   */
+  async storeExecutionArtifactMemory(payload: {
+    userId: string;
+    runId: string;
+    content: string;
+    importance?: number;
+    metadata?: Record<string, any>;
+  }): Promise<{ memoryId: string }> {
+    const response = await this.request<{ memoryId: string }>(
+      '/memory/execution-artifact',
+      { method: 'POST', body: payload }
+    );
+
+    if (!response.success || !response.data) {
+      throw new Error(response.error || 'Artifact memory store failed');
+    }
+
+    return response.data;
+  }
+
+  // ==========================================================================
+  // ENTERPRISE MISSION CONTROL
+  // ==========================================================================
+
+  private async enterpriseRequest<T>(path: string, body: Record<string, any>): Promise<T> {
+    const response = await this.request<T>(`/enterprise${path}`, {
+      method: 'POST',
+      body,
+    });
+
+    if (!response.success || response.data === undefined) {
+      throw new Error(response.error || `Enterprise request failed: ${path}`);
+    }
+
+    return response.data;
+  }
+
+  async getEnterpriseMissionControl(userId: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/mission-control', { userId, workspaceId });
+  }
+
+  async getEnterprisePolicy(userId: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/policy', { userId, workspaceId });
+  }
+
+  async updateEnterprisePolicy(userId: string, workspaceId: string | undefined, policy: any): Promise<any> {
+    return this.enterpriseRequest('/policy', { userId, workspaceId, policy });
+  }
+
+  async getEnterpriseMemory(userId: string, limit: number = 40, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/memory', { userId, limit, workspaceId });
+  }
+
+  async runEnterpriseOperation(userId: string, operation: string, payload: Record<string, unknown>, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/operation', { userId, operation, payload, workspaceId });
+  }
+
+  async getEnterpriseRuntimeStatus(userId: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/runtime/status', { userId, workspaceId });
+  }
+
+  async createEnterpriseRuntimePairingCode(userId: string, connectorName: string, capabilities: string[] = [], workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/runtime/pairing-code', { userId, connectorName, capabilities, workspaceId });
+  }
+
+  async dispatchEnterpriseRuntimeAction(userId: string, action: Record<string, unknown>, targetConnectorId?: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/runtime/action', { userId, action, targetConnectorId, workspaceId });
+  }
+
+  async getEnterpriseTelemetry(userId: string, limit: number = 60, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/telemetry', { userId, limit, workspaceId });
+  }
+
+  async getEnterpriseWorkspaces(userId: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/workspaces', { userId, workspaceId });
+  }
+
+  async createEnterpriseWorkspace(userId: string, name: string): Promise<any> {
+    return this.enterpriseRequest('/workspaces', { userId, name });
+  }
+
+  async getEnterpriseOrg(userId: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/org', { userId, workspaceId });
+  }
+
+  async getEnterpriseTasks(userId: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/tasks', { userId, workspaceId });
+  }
+
+  async getEnterpriseScheduler(userId: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/scheduler', { userId, workspaceId });
+  }
+
+  async updateEnterpriseTaskStatus(userId: string, taskId: string, status: 'do' | 'doing' | 'done', workspaceId?: string, doneRetentionHours?: number): Promise<any> {
+    return this.enterpriseRequest('/tasks/status', { userId, taskId, status, workspaceId, doneRetentionHours });
+  }
+
+  async createEnterpriseGoal(userId: string, title: string, workspaceId?: string, progress?: number): Promise<any> {
+    return this.enterpriseRequest('/goals', { userId, title, workspaceId, progress });
+  }
+
+  async createEnterpriseTask(userId: string, payload: Record<string, any>, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/tasks', { userId, ...payload, workspaceId });
+  }
+
+  async createEnterpriseSmartItem(userId: string, payload: Record<string, any>, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/smart-items', { userId, ...payload, workspaceId });
+  }
+
+  async generateEnterpriseOrg(userId: string, prompt: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/org/generate', { userId, prompt, workspaceId });
+  }
+
+  async addEnterpriseTeamMember(userId: string, payload: Record<string, any>, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/team/members', { userId, ...payload, workspaceId });
+  }
+
+  async getEnterpriseRuns(userId: string, workspaceId?: string): Promise<any> {
+    return this.enterpriseRequest('/runs', { userId, workspaceId });
+  }
+
+  async createEnterpriseRun(userId: string, payload: Record<string, any>): Promise<any> {
+    return this.enterpriseRequest('/runs', { userId, ...payload });
+  }
+
+  async controlEnterpriseRun(userId: string, payload: Record<string, any>): Promise<any> {
+    return this.enterpriseRequest('/runs/control', { userId, ...payload });
+  }
+
+  // ==========================================================================
   // HEALTH & DIAGNOSTICS
   // ==========================================================================
 

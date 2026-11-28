@@ -315,7 +315,7 @@ export const AIInsightsSection = memo(function AIInsightsSection({ isOpen, conte
             
             <DropdownMenuCheckboxItem
               checked={autoRefresh}
-              onCheckedChange={(checked) => {
+              onCheckedChange={(checked: boolean) => {
                 setAutoRefresh(checked);
                 toast.success(checked ? 'Auto-refresh enabled' : 'Auto-refresh disabled', {
                   description: checked ? 'Insights will update every 30 seconds' : 'Insights will only refresh manually'
@@ -329,7 +329,7 @@ export const AIInsightsSection = memo(function AIInsightsSection({ isOpen, conte
             
             <DropdownMenuCheckboxItem
               checked={notifications}
-              onCheckedChange={(checked) => {
+              onCheckedChange={(checked: boolean) => {
                 setNotifications(checked);
                 toast.success(checked ? 'Notifications enabled' : 'Notifications disabled', {
                   description: checked ? 'You\'ll be notified of important insights' : 'No insight notifications'
@@ -343,7 +343,7 @@ export const AIInsightsSection = memo(function AIInsightsSection({ isOpen, conte
             
             <DropdownMenuCheckboxItem
               checked={detailedView}
-              onCheckedChange={(checked) => {
+              onCheckedChange={(checked: boolean) => {
                 setDetailedView(checked);
                 toast.info(checked ? 'Detailed view enabled' : 'Compact view enabled', {
                   description: checked ? 'Showing expanded metrics' : 'Showing condensed insights'
