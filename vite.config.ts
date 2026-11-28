@@ -267,7 +267,7 @@ import {
   loadPushState, savePushState, consumePushBudget, alreadyPosted, markPosted,
   digestAlreadySent, markDigestSent,
   loadDiscordThreads, saveDiscordThreads, threadNameFor, formatTaskResult, routeAskAgent,
-  parseDevinRequest, loadDevinLinks, saveDevinLinks,
+  parseDevinRequest, devinKindFor, loadDevinLinks, saveDevinLinks,
 } from './src/lib/cortex-discord';
 
 const AGENT_LABELS_SAFE: Record<string, string> = {
@@ -20030,18 +20030,19 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
               // pipeline. Task-shaped text files a governance proposal.
               const devinReq = parseDevinRequest(f.text);
               if (devinReq) {
-                const sub = agentRuntime.submitTask('devin' as any, devinReq.kind, devinReq.instruction.slice(0, 140), {
+                const kind = devinKindFor(devinReq, dval('DISCORD_DEVIN_MODE'));
+                const sub = agentRuntime.submitTask('devin' as any, kind, devinReq.instruction.slice(0, 140), {
                   instruction: devinReq.instruction, source: 'discord-inbox', operatorApproved: false,
                 });
                 if (sub?.ok) {
                   spawnDiscordTaskThread({
-                    agentId: 'devin', kind: devinReq.kind,
+                    agentId: 'devin', kind,
                     title: devinReq.instruction.slice(0, 140),
                     taskId: String(sub.task?.id || ''), channelId: cid,
                   });
                   await discordApi('POST', `/channels/${cid}/messages`, {
                     token,
-                    body: { content: `↳ **DEVIN** (${devinReq.kind === 'devin_task' ? 'task — needs approval' : 'ask'}) queued — thread incoming.` },
+                    body: { content: `↳ **DEVIN** (${kind === 'devin_task' ? 'cloud task — needs approval' : kind === 'devin_ask' ? 'cloud ask' : 'local'}) queued — thread incoming.` },
                   }).catch(() => null);
                 } else {
                   await discordApi('POST', `/channels/${cid}/messages`, {
@@ -20102,13 +20103,15 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
                 fresh.push({ id, text: text.slice(0, 1500) });
               }
               for (const f of fresh) {
-                const req = parseDevinRequest(f.text) || { kind: 'devin_ask' as const, instruction: f.text };
-                const sub = agentRuntime.submitTask('devin' as any, req.kind, req.instruction.slice(0, 140), {
+                const parsed = parseDevinRequest(f.text);
+                const req = parsed || { instruction: f.text, task: false, cloud: false };
+                const kind = devinKindFor(req, dval('DISCORD_DEVIN_MODE'));
+                const sub = agentRuntime.submitTask('devin' as any, kind, req.instruction.slice(0, 140), {
                   instruction: req.instruction, source: 'discord-devin-channel', operatorApproved: false,
                 });
                 if (sub?.ok) {
                   spawnDiscordTaskThread({
-                    agentId: 'devin', kind: req.kind,
+                    agentId: 'devin', kind,
                     title: req.instruction.slice(0, 140),
                     taskId: String(sub.task?.id || ''), channelId: devinCid,
                   });

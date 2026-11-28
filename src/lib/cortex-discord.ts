@@ -438,15 +438,21 @@ function subcommandOpt(payload: any, name: string): string {
  *  produces an honest task failure, so the router builds them here.
  *  Distributor is intentionally unrouted: its kinds need structured payloads
  *  (pin data, reddit targets) that free text can't supply honestly. */
-/** Explicit Devin routing — every session costs real ACUs (daily cap in the
- *  bridge), so fire only on direct address: "!devin …", "@devin …",
- *  "devin: …", or "ask/message/tell/contact/have devin …". Task-shaped
- *  instructions escalate to devin_task, which files a governance proposal
- *  instead of launching silently; everything else is devin_ask (read-only
- *  Q&A, reversible lane). */
-export function parseDevinRequest(text: string): { kind: 'devin_ask' | 'devin_task'; instruction: string } | null {
+/** Explicit Devin routing — Discord contact defaults to the LOCAL deep-tier
+ *  worker (devin_local: plans, executes governed tools, verifies — no API
+ *  credits needed). Cloud sessions (devin_ask/devin_task, real ACU spend)
+ *  require either DISCORD_DEVIN_MODE=cloud or an explicit "devin-cloud: …" /
+ *  "!devin-cloud …" prefix. Task-shaped instructions on the cloud lane
+ *  escalate to devin_task → governance proposal; local lane self-vetoes
+ *  tier-2 work into the same proposal path. */
+export function parseDevinRequest(text: string): { instruction: string; task: boolean; cloud: boolean } | null {
   const t = String(text || '').trim();
   if (!t) return null;
+  const cloudM = t.match(/^(?:!|\/)?(?:devin-cloud|cloud\s+devin|devin\s+cloud)\b[\s:!.,-]*(.*)$/i);
+  if (cloudM) {
+    const instruction = String(cloudM[1] || '').trim() || t.replace(/^(?:!|\/)?(?:devin-cloud|cloud\s+devin|devin\s+cloud)\b/i, '').trim() || t;
+    return { instruction: instruction.slice(0, 2000), task: /\b(task|build|fix|implement|code|refactor|deploy|pull request|\bpr\b|write|create|patch|repo|branch)\b/i.test(instruction), cloud: true };
+  }
   const m = t.match(/^(?:!|\/)?@?devin\b[\s:!.,-]*(.*)$/i)
     || t.match(/^(?:ask|message|tell|contact|have|get|ping)\s+devin\b[\s:!.,-]*(.*)$/i);
   if (!m) return null;
@@ -460,8 +466,16 @@ export function parseDevinRequest(text: string): { kind: 'devin_ask' | 'devin_ta
   }
   if (!instruction) instruction = t;
   instruction = instruction.replace(/^(?:to|about|regarding|on)\s+/i, '').trim() || instruction;
-  const isTask = /\b(task|build|fix|implement|code|refactor|deploy|pull request|\bpr\b|write|create|patch|repo|branch)\b/i.test(instruction);
-  return { kind: isTask ? 'devin_task' : 'devin_ask', instruction: instruction.slice(0, 2000) };
+  const task = /\b(task|build|fix|implement|code|refactor|deploy|pull request|\bpr\b|write|create|patch|repo|branch)\b/i.test(instruction);
+  return { instruction: instruction.slice(0, 2000), task, cloud: false };
+}
+
+/** Resolve a parsed Devin request to the agent kind the runtime expects,
+ *  honoring DISCORD_DEVIN_MODE ('local' default | 'cloud'). */
+export function devinKindFor(req: { task: boolean; cloud: boolean }, mode?: string): string {
+  const useCloud = req.cloud || (mode || process.env.DISCORD_DEVIN_MODE || 'local') === 'cloud';
+  if (useCloud) return req.task ? 'devin_task' : 'devin_ask';
+  return 'devin_local';
 }
 
 export function routeAskAgent(text: string): { agentId: string; kind: string; input: Record<string, unknown> } {
@@ -470,7 +484,7 @@ export function routeAskAgent(text: string): { agentId: string; kind: string; in
   // Direct Devin address wins over every other route — explicit operator intent.
   const devinReq = parseDevinRequest(text);
   if (devinReq) {
-    return { agentId: 'devin', kind: devinReq.kind, input: { ...base, instruction: devinReq.instruction } };
+    return { agentId: 'devin', kind: devinKindFor(devinReq), input: { ...base, instruction: devinReq.instruction } };
   }
   // Physical lights → deterministic runner tasks (no LLM, no model lane).
   // Status queries and actuation both bypass orchestrate/deep-tier routing.

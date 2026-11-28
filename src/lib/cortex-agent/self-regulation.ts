@@ -34,6 +34,9 @@ const CHECK_INTERVAL_MS = 5 * 60_000;
 const FIRST_RUN_MS = 60_000;
 const NOTIFY_COOLDOWN_MS = 30 * 60_000;
 const HISTORY_MAX = 100;
+// Chat notifications are opt-out: CORTEX_SELF_CHECK_NOTIFY=0 silences the
+// 🫀 self-check posts entirely (vitals still persist to latest.json).
+const SELF_CHECK_NOTIFY = process.env.CORTEX_SELF_CHECK_NOTIFY !== '0';
 
 // ── Thresholds ────────────────────────────────────────────────────
 const RSS_WARN_MB = 2600;
@@ -274,7 +277,13 @@ async function runCheck(port: number) {
   }
 
   const acted = actions.filter(a => a.filesTouched > 0);
-  const shouldNotify = findings.length > 0 && Date.now() - lastNotifyAt > NOTIFY_COOLDOWN_MS;
+  // Page only on actionable findings: memory pressure, runtime bloat, or a
+  // critically wedged event loop (>5s p99 — genuinely stuck, not just busy).
+  // Ordinary lag is chronic telemetry on a loaded box — recorded in vitals,
+  // never worth a chat post. This is what stopped the 🫀 spam.
+  const lagCritical = vitals.lagP99Ms > 5000;
+  const actionable = memoryPressure || bloat || lagCritical;
+  const shouldNotify = SELF_CHECK_NOTIFY && actionable && Date.now() - lastNotifyAt > NOTIFY_COOLDOWN_MS;
 
   if (shouldNotify) {
     lastNotifyAt = Date.now();
@@ -284,7 +293,7 @@ async function runCheck(port: number) {
       ? `🫀 Self-check: ${findings.join('; ')}. I cleared ${acted.reduce((s, a) => s + a.filesTouched, 0)} stale runtime file(s) — freed ${freedStr}. Vitals now: RSS ${vitals.rssMB}MB, lag p99 ${vitals.lagP99Ms}ms.`
       : mode === 'confirm'
         ? `🫀 Self-check: ${findings.join('; ')}. I'm in confirm mode — say "go ahead" and I'll clear the runtime cache myself.`
-        : `🫀 Self-check: all nominal — RSS ${vitals.rssMB}MB, heap ${vitals.heapUsedMB}MB, lag p99 ${vitals.lagP99Ms}ms, runtime ${vitals.runtimeDirMB}MB.`;
+        : `🫀 Self-check: ${findings.join('; ')} — RSS ${vitals.rssMB}MB, heap ${vitals.heapUsedMB}MB, lag p99 ${vitals.lagP99Ms}ms, runtime ${vitals.runtimeDirMB}MB.`;
     await notifyChat(port, text);
   }
 
