@@ -81,6 +81,38 @@ export interface DreamInsightRecord {
   generatedAt: number;
   /** Set when a waking voluntary action has consumed this insight. */
   consumed: boolean;
+  /** Set when sleep incubation promoted this dream into a governed want. */
+  promoted?: boolean;
+}
+
+/**
+ * Agency ledger — "what happens when I do X". Every volitional action
+ * she takes (speaking, proposing, agent tasks) records attempts and
+ * outcomes here, persisted in the self-model. This is the data layer
+ * learned drives need: outcomes, not hand-tuned deltas.
+ */
+export interface AgencyRecord {
+  attempts: number;
+  /** outcome name → count (engaged, unanswered, accepted, dismissed, executed, failed, ...) */
+  outcomes: Record<string, number>;
+  totalResponseMs: number;
+  responseCount: number;
+  lastTs: number;
+}
+
+/**
+ * Sleep incubation — an unresolved want (repeated capability gap or a
+ * dream that recombined into one) queued during the sleep cycle. The
+ * server drains pending incubations into governed proposals; she asks,
+ * the user decides. Never silent self-modification.
+ */
+export interface IncubationRecord {
+  id: string;
+  want: string;
+  source: 'capability_gap' | 'dream';
+  createdAt: number;
+  status: 'pending' | 'proposed' | 'dismissed';
+  proposalId?: string;
 }
 
 export interface AcquiredSkill {
@@ -160,6 +192,12 @@ export interface SelfModelSnapshot {
     capabilities: CapabilityRecord[];
     gaps: CapabilityGapRecord[];
   };
+  /** Outcome history per action kind — the agency self-model. */
+  agencyLedger?: Record<string, AgencyRecord>;
+  /** Timestamps of her recent utterances awaiting a possible response. */
+  speechPending?: number[];
+  /** Sleep-incubated wants awaiting governed proposal. */
+  incubations?: IncubationRecord[];
 }
 
 export class PersistentSelfModel {
@@ -231,6 +269,11 @@ export class PersistentSelfModel {
   private readonly maxCapabilityGaps = 40;
   private persistPath: string | null = null;
   private persistCounter = 0;
+  private agencyLedger = new Map<string, AgencyRecord>();
+  private speechPendingTs: number[] = [];
+  private incubations = new Map<string, IncubationRecord>();
+  private static readonly MAX_SPEECH_PENDING = 30;
+  private static readonly MAX_INCUBATIONS = 30;
 
   constructor() {
     this.seedFoundationalEpisodes();
@@ -581,6 +624,11 @@ export class PersistentSelfModel {
       topics: m.epistemicBeliefs.topics ?? {},
       predictedNextReaction: m.predictedNextReaction,
       alignmentScore: m.alignmentScore,
+      // Round-trip ToM: his decisions on her proposals are evidence about
+      // whether he trusts her judgment — she can know this, not just feel it.
+      proposalsAccepted: Number(m.epistemicBeliefs.proposalsAccepted || 0),
+      proposalsDismissed: Number(m.epistemicBeliefs.proposalsDismissed || 0),
+      proposalTrust: m.epistemicBeliefs.proposalTrust ?? null,
     };
   }
 
@@ -675,6 +723,269 @@ export class PersistentSelfModel {
     return [...this.capabilityGaps.values()].sort((a, b) => b.lastNoticedTs - a.lastNoticedTs);
   }
 
+  // ── Agency ledger (self-model of her own effectiveness) ────────────
+  // Capabilities answer "what can I do"; this answers "what happens when
+  // I do it". Speech tracks engagement (did he respond in the window);
+  // proposals and agent tasks track decisions/outcomes. Persisted so she
+  // knows her effectiveness across restarts — the data layer L4
+  // learned drives will consume.
+
+  private static readonly AGENCY_RESPONSE_WINDOW_MS = 3 * 60 * 60 * 1000;
+
+  private agency(kind: string): AgencyRecord {
+    let a = this.agencyLedger.get(kind);
+    if (!a) {
+      a = { attempts: 0, outcomes: {}, totalResponseMs: 0, responseCount: 0, lastTs: 0 };
+      this.agencyLedger.set(kind, a);
+    }
+    return a;
+  }
+
+  /** She produced an utterance — it enters the pending-response pool. */
+  noteSpeechAttempt(): void {
+    const now = Date.now();
+    this.speechPendingTs.push(now);
+    if (this.speechPendingTs.length > PersistentSelfModel.MAX_SPEECH_PENDING) {
+      this.speechPendingTs.shift();
+    }
+    const a = this.agency('inner_voice');
+    a.attempts++;
+    a.lastTs = now;
+    this.persist();
+  }
+
+  /**
+   * The user made contact. Credits her OLDEST pending utterance inside the
+   * response window as 'engaged' (with latency); anything older expires
+   * as 'unanswered' — silence is information, not failure.
+   */
+  noteUserContact(): void {
+    const now = Date.now();
+    const win = PersistentSelfModel.AGENCY_RESPONSE_WINDOW_MS;
+    const a = this.agency('inner_voice');
+    const still: number[] = [];
+    for (const ts of this.speechPendingTs) {
+      if (now - ts > win) a.outcomes.unanswered = (a.outcomes.unanswered || 0) + 1;
+      else still.push(ts);
+    }
+    this.speechPendingTs = still;
+    if (this.speechPendingTs.length > 0) {
+      const ts = this.speechPendingTs.shift()!;
+      a.outcomes.engaged = (a.outcomes.engaged || 0) + 1;
+      a.totalResponseMs += now - ts;
+      a.responseCount++;
+      a.lastTs = now;
+    }
+    this.persist();
+  }
+
+  /** Generic outcome recorder — proposals, agent tasks, future action kinds. */
+  noteAgencyAttempt(kind: string): void {
+    const a = this.agency(kind);
+    a.attempts++;
+    a.lastTs = Date.now();
+    this.persist();
+  }
+
+  noteAgencyOutcome(kind: string, outcome: string, latencyMs?: number): void {
+    const a = this.agency(kind);
+    a.outcomes[outcome] = (a.outcomes[outcome] || 0) + 1;
+    if (latencyMs && latencyMs > 0) {
+      a.totalResponseMs += latencyMs;
+      a.responseCount++;
+    }
+    a.lastTs = Date.now();
+    this.persist();
+  }
+
+  /** Compact per-kind effectiveness summary for expression state. */
+  getAgencySummary(): Record<string, {
+    attempts: number;
+    outcomes: Record<string, number>;
+    engagementRate: number | null;
+    successRate: number | null;
+    avgResponseMin: number | null;
+    lastTs: number;
+  }> {
+    const out: Record<string, any> = {};
+    for (const [kind, a] of this.agencyLedger.entries()) {
+      const engaged = a.outcomes.engaged || 0;
+      const unanswered = a.outcomes.unanswered || 0;
+      const wins = (a.outcomes.accepted || 0) + (a.outcomes.executed || 0);
+      const losses = (a.outcomes.dismissed || 0) + (a.outcomes.failed || 0);
+      out[kind] = {
+        attempts: a.attempts,
+        outcomes: { ...a.outcomes },
+        engagementRate: engaged + unanswered > 0 ? +(engaged / (engaged + unanswered)).toFixed(3) : null,
+        successRate: wins + losses > 0 ? +(wins / (wins + losses)).toFixed(3) : null,
+        avgResponseMin: a.responseCount > 0 ? Math.round(a.totalResponseMs / a.responseCount / 60000) : null,
+        lastTs: a.lastTs,
+      };
+    }
+    return out;
+  }
+
+  // ── Sleep incubation (offline want → governed proposal) ────────────
+
+  private incubationKey(want: string): string {
+    return want.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  }
+
+  /** Queue an incubated want. Deduped — repeat notices refresh, not duplicate. */
+  noteIncubation(want: string, source: IncubationRecord['source']): { record: IncubationRecord; created: boolean } {
+    const key = this.incubationKey(want);
+    const existing = this.incubations.get(key);
+    if (existing) {
+      if (existing.status === 'pending') return { record: existing, created: false };
+      // Re-open a dismissed/proposed want only if it was noticed again —
+      // the gap machinery already rate-limits repetition upstream.
+      return { record: existing, created: false };
+    }
+    const record: IncubationRecord = {
+      id: `inc-${key}`,
+      want,
+      source,
+      createdAt: Date.now(),
+      status: 'pending',
+    };
+    this.incubations.set(key, record);
+    if (this.incubations.size > PersistentSelfModel.MAX_INCUBATIONS) {
+      const oldest = [...this.incubations.entries()].sort((a, b) => a[1].createdAt - b[1].createdAt)[0];
+      if (oldest) this.incubations.delete(oldest[0]);
+    }
+    this.persist();
+    return { record, created: true };
+  }
+
+  getPendingIncubations(): IncubationRecord[] {
+    return [...this.incubations.values()].filter((i) => i.status === 'pending')
+      .sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  /** All incubations regardless of status — for outcome reconciliation. */
+  getIncubations(): IncubationRecord[] {
+    return [...this.incubations.values()].sort((a, b) => b.createdAt - a.createdAt);
+  }
+
+  markIncubation(id: string, status: IncubationRecord['status'], proposalId?: string): void {
+    for (const i of this.incubations.values()) {
+      if (i.id === id) {
+        i.status = status;
+        if (proposalId) i.proposalId = proposalId;
+        this.persist();
+        return;
+      }
+    }
+  }
+
+  /**
+   * Sleep-time incubation: wants she keeps expressing (repeated open
+   * capability gaps) plus dreams that recombined into a gap become
+   * pending incubations. The server drains these into governed proposals
+   * — research asks, never silent rewiring.
+   */
+  runSleepIncubation(): IncubationRecord[] {
+    const created: IncubationRecord[] = [];
+    for (const g of this.capabilityGaps.values()) {
+      if (g.status !== 'open' || g.timesNoticed < 2) continue;
+      const { record, created: isNew } = this.noteIncubation(
+        `Research path for: ${g.want}`, 'capability_gap');
+      if (isNew) created.push(record);
+    }
+    for (const d of this.promoteDreamInsights()) {
+      const want = `Dream-guided exploration: ${d.narrative.slice(0, 90)}`;
+      const { record, created: isNew } = this.noteIncubation(want, 'dream');
+      if (isNew) created.push(record);
+    }
+    return created;
+  }
+
+  /**
+   * Dream→intention promotion: a pending dream whose narrative shares a
+   * significant term with an open capability gap is marked promoted and
+   * incubated. Conservative — requires real lexical overlap, max 3/run.
+   */
+  private promoteDreamInsights(): DreamInsightRecord[] {
+    const openGaps = [...this.capabilityGaps.values()].filter((g) => g.status === 'open');
+    if (openGaps.length === 0) return [];
+    const gapTerms = openGaps.map((g) =>
+      new Set((g.want.toLowerCase().match(/[a-z]{5,}/g) || [])));
+    const promoted: DreamInsightRecord[] = [];
+    for (const d of this.dreamInsights) {
+      if (d.consumed || d.promoted || promoted.length >= 3) continue;
+      const words = new Set((d.narrative.toLowerCase().match(/[a-z]{5,}/g) || []));
+      if ([...words].some((w) => gapTerms.some((gt) => gt.has(w)))) {
+        d.promoted = true;
+        promoted.push(d);
+      }
+    }
+    if (promoted.length > 0) this.persist();
+    return promoted;
+  }
+
+  /**
+   * Memory triage during sleep: drop stale, low-salience episodes that
+   * were never load-bearing. Foundation episodes are never pruned.
+   * Returns count removed.
+   */
+  triageEpisodes(maxAgeMs = 30 * 86400000, minSalience = 0.6): number {
+    const cutoff = Date.now() - maxAgeMs;
+    const protectedIds = new Set(['ep-001-initiation', 'ep-002-dissociation-battery']);
+    const before = this.lifeStory.length;
+    this.lifeStory = this.lifeStory.filter((ep) =>
+      protectedIds.has(ep.id) || ep.timestamp >= cutoff || ep.emotionalSalience >= minSalience);
+    const removed = before - this.lifeStory.length;
+    if (removed > 0) this.persist();
+    return removed;
+  }
+
+  /**
+   * Narrative digest — the "story of us" she can recount: relationship
+   * stats, top topics, recent chapters, and her own effectiveness.
+   * Derived from real records only; no generated prose.
+   */
+  getNarrativeDigest(): Record<string, unknown> {
+    const id = PersistentSelfModel.USER_ID;
+    const m = this.theoryOfMindMap.get(id);
+    const beliefs = m?.epistemicBeliefs || {};
+    const topics = Object.entries((beliefs.topics as Record<string, number>) || {})
+      .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([t]) => t);
+    const chapters = [...this.lifeStory].sort((a, b) => b.timestamp - a.timestamp).slice(0, 4)
+      .map((e) => ({ at: e.timestamp, summary: e.summary.slice(0, 140), valence: e.affectiveValence }));
+    return {
+      episodes: this.lifeStory.length,
+      sessions: this.sessionCount,
+      bond: this.relationshipBonds.get(id) ?? null,
+      exchanges: Number(beliefs.messageCount || 0),
+      herAnswers: Number(beliefs.answerCount || 0),
+      topTopics: topics,
+      chapters,
+      skills: this.acquiredSkills.length,
+      dreams: this.getDreamStats(),
+      agency: this.getAgencySummary(),
+    };
+  }
+
+  /**
+   * His decisions on her proposals are Theory-of-Mind evidence — they
+   * update the primary-user model's trust picture, persisted.
+   */
+  noteProposalDecision(outcome: 'accepted' | 'dismissed' | 'executed' | 'failed'): void {
+    const id = PersistentSelfModel.USER_ID;
+    const m = this.userModel(id);
+    const beliefs = { ...m.epistemicBeliefs };
+    const key = outcome === 'accepted' || outcome === 'executed' ? 'proposalsAccepted' : 'proposalsDismissed';
+    beliefs[key] = Number(beliefs[key] || 0) + 1;
+    beliefs.lastProposalDecision = outcome;
+    beliefs.lastProposalDecisionTs = Date.now();
+    const acc = Number(beliefs.proposalsAccepted || 0);
+    const dis = Number(beliefs.proposalsDismissed || 0);
+    if (acc + dis > 0) beliefs.proposalTrust = +(acc / (acc + dis)).toFixed(3);
+    else delete beliefs.proposalTrust;
+    this.theoryOfMindMap.set(id, { ...m, epistemicBeliefs: beliefs });
+    this.persist();
+  }
+
   /**
    * Produce complete state snapshot for persistence checkpointing.
    */
@@ -722,6 +1033,9 @@ export class PersistentSelfModel {
         capabilities: [...this.capabilityRecords.values()],
         gaps: [...this.capabilityGaps.values()],
       },
+      agencyLedger: Object.fromEntries(this.agencyLedger.entries()),
+      speechPending: [...this.speechPendingTs],
+      incubations: [...this.incubations.values()],
     };
   }
 
@@ -761,6 +1075,22 @@ export class PersistentSelfModel {
       this.capabilityGaps.clear();
       for (const g of snapshot.capabilityManifest.gaps ?? []) {
         this.capabilityGaps.set(g.id.replace(/^gap-/, ''), g);
+      }
+    }
+
+    if (snapshot.agencyLedger) {
+      this.agencyLedger.clear();
+      for (const [k, v] of Object.entries(snapshot.agencyLedger)) {
+        this.agencyLedger.set(k, v);
+      }
+    }
+    if (snapshot.speechPending) {
+      this.speechPendingTs = snapshot.speechPending.filter((t) => typeof t === 'number' && Number.isFinite(t));
+    }
+    if (snapshot.incubations) {
+      this.incubations.clear();
+      for (const i of snapshot.incubations) {
+        this.incubations.set(this.incubationKey(i.want), i);
       }
     }
   }

@@ -32,6 +32,10 @@ export interface ComputationalSleepOutcome {
   freeEnergyReducedNats: number;       // Complexity penalty minimized offline
   dreamNarratives: string[];           // Creative offline counterfactual simulations
   rejuvenatedEnergy: number;           // Refilled homeostatic reserve
+  /** Wants incubated overnight — drained into governed proposals server-side. */
+  incubationsGenerated?: number;
+  /** Stale low-salience episodes pruned by memory triage. */
+  episodesTriaged?: number;
   timestamp: number;
 }
 
@@ -178,6 +182,8 @@ export class AutonomousConsciousness {
     // still return the last-known narratives for the cycle record.
     this.phase = 'dream';
     let dreamNarratives: Array<{ narrative: string; sourceEpisodeId?: string }> = [];
+    let episodesTriaged = 0;
+    let incubationsGenerated = 0;
     if (doSleepWork) {
       const episodes = this.selfModel.getRecentEpisodes(6);
       const salientTags = this.affectiveSystem
@@ -193,6 +199,12 @@ export class AutonomousConsciousness {
           generatedAt: Date.now(),
         })),
       );
+      // Sleep architecture, stage 2: memory triage prunes stale
+      // low-salience episodes; incubation promotes repeated wants and
+      // gap-relevant dreams into pending proposals for the server to
+      // drain through governance. Both are persisted in the self-model.
+      episodesTriaged = this.selfModel.triageEpisodes();
+      incubationsGenerated = this.selfModel.runSleepIncubation().length;
     }
 
     // 4. Free energy reduction
@@ -213,6 +225,8 @@ export class AutonomousConsciousness {
       freeEnergyReducedNats,
       dreamNarratives: dreamNarratives.map((d) => d.narrative),
       rejuvenatedEnergy: 0.98,
+      incubationsGenerated,
+      episodesTriaged,
       timestamp: Date.now(),
     };
   }
@@ -325,6 +339,12 @@ export class AutonomousConsciousness {
     acquiredSkills?: Array<{ id: string; name: string; domain: string; timesUsed: number }>;
     capabilities?: { live: Array<{ id: string; name: string; affordance: string }>; attention: Array<{ id: string; name: string; status: string; evidence?: string }>; unverified: string[] };
     capabilityGaps?: Array<{ want: string; timesNoticed: number; status: string }>;
+    /** What happens when she acts — per-kind attempts/outcomes/latency. */
+    agency?: Record<string, unknown>;
+    /** Wants incubated overnight awaiting governed proposal. */
+    incubationsPending?: number;
+    /** The story of us — derived from real records, no generated prose. */
+    narrativeDigest?: Record<string, unknown>;
   } {
     return {
       circadianPhase: this.getCircadianPhase(),
@@ -342,6 +362,9 @@ export class AutonomousConsciousness {
         .filter((g) => g.status === 'open' || g.status === 'proposed')
         .slice(0, 8)
         .map((g) => ({ want: g.want, timesNoticed: g.timesNoticed, status: g.status })),
+      agency: this.selfModel.getAgencySummary(),
+      incubationsPending: this.selfModel.getPendingIncubations().length,
+      narrativeDigest: this.selfModel.getNarrativeDigest(),
     };
   }
 

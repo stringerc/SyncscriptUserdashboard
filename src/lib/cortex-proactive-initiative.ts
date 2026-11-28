@@ -16,6 +16,19 @@ import { persistentStore } from './persistent-store';
 import { getCortexMetacognitionCalibration } from './cortex-metacognition-calibration';
 import { getCortexTrustLedger } from './cortex-trust-ledger';
 import { getAdjustment, recordOutcome } from './cortex-dispositions';
+import { getPersistentSelfModel } from './consciousness/persistent-self-model';
+
+/**
+ * Mirror proposal lifecycle into her agency ledger + user ToM model.
+ * Node-guarded: this module is also reachable from the client bundle,
+ * where the self-model singleton must never be constructed.
+ */
+function noteHerAgency(kind: string, fn: (sm: ReturnType<typeof getPersistentSelfModel>) => void): void {
+  try {
+    if (typeof process === 'undefined' || !process.versions?.node) return;
+    fn(getPersistentSelfModel());
+  } catch { }
+}
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -162,6 +175,8 @@ function reportLedgerExecuted(id: string, ok: boolean, summary: string): void {
 
 export class CortexProactiveInitiativeEngine {
   private activeProposals: Map<string, ProactiveProposal> = new Map();
+  /** Ids the user manually accepted — distinguishes his decisions from trust-ladder auto-executions for ToM evidence. */
+  private manualAcceptedIds = new Set<string>();
   private listeners = new Set<() => void>();
   private metrics: RestraintMetrics | null = null;
 
@@ -646,6 +661,7 @@ export class CortexProactiveInitiativeEngine {
     p.status = 'dismissed';
     this.bump('dismissed');
     try { recordOutcome(p.category, 'dismissed'); } catch {}
+    noteHerAgency('proposal', (sm) => { sm.noteAgencyOutcome('proposal', 'dismissed'); sm.noteProposalDecision('dismissed'); });
     this.saveState();
     this.notify();
     return true;
@@ -701,6 +717,7 @@ export class CortexProactiveInitiativeEngine {
     }
     this.bump('proposed');
     this.bump('admitted');
+    noteHerAgency('proposal', (sm) => sm.noteAgencyAttempt('proposal'));
 
     // Learned dispositions — consolidation-altered behavior: categories the
     // user keeps rejecting get softened/deprioritized, proven ones get slack.
@@ -759,7 +776,9 @@ export class CortexProactiveInitiativeEngine {
         this.bump('autoExecuted');
       } else {
         this.bump('accepted');
+        this.manualAcceptedIds.add(p.id);
         try { recordOutcome(p.category, 'accepted'); } catch {}
+        noteHerAgency('proposal', (sm) => { sm.noteAgencyOutcome('proposal', 'accepted'); sm.noteProposalDecision('accepted'); });
       }
     }
     this.saveState();
@@ -786,6 +805,14 @@ export class CortexProactiveInitiativeEngine {
     p.status = result.ok ? 'executed' : 'failed';
     p.executionResult = { ok: result.ok, summary: result.summary.slice(0, 300), at: Date.now() };
     try { recordOutcome(p.category, result.ok ? 'executed' : 'failed'); } catch {}
+    noteHerAgency('proposal', (sm) => {
+      sm.noteAgencyOutcome('proposal', result.ok ? 'executed' : 'failed');
+      // Only proposals HE manually accepted count as evidence about him —
+      // trust-ladder auto-executions are not his decisions.
+      if (this.manualAcceptedIds.delete(id)) {
+        sm.noteProposalDecision(result.ok ? 'executed' : 'failed');
+      }
+    });
     try {
       getCortexTrustLedger().recordExecution(
         p.suggestedTool,
