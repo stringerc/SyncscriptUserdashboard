@@ -287,6 +287,14 @@ export class PersistentSelfModel {
   }
 
   /**
+   * Most recent autobiographical episodes (newest first) — used by the
+   * sleep/dream cycle to recombine real experience, not scripted content.
+   */
+  getRecentEpisodes(n: number): AutobiographicalEpisode[] {
+    return [...this.lifeStory].sort((a, b) => b.timestamp - a.timestamp).slice(0, n);
+  }
+
+  /**
    * Retrieve autobiographical memories matching a semantic or contextual cue.
    */
   retrieveAutobiographical(cue: string): AutobiographicalEpisode[] {

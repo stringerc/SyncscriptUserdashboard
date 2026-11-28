@@ -162,8 +162,29 @@ export class ConsciousnessKernel {
       });
     }
 
-    // Baseline cognitive maintenance bid if queue has no bids
-    if (currentInputs.length === 0) {
+    // Endogenous bids: her own volitional intentions compete for conscious
+    // access alongside exogenous sensory contents. In GNW terms, endogenous
+    // processors (volition, memory, metacognition) ignite the workspace too —
+    // without this, only external input could ever become conscious.
+    const earlyIntentions = this.volition.generateIntentions(this.state);
+    let endogenousBids = 0;
+    for (const intention of earlyIntentions.slice(0, 2)) {
+      this.bus.send({
+        id: `bid-intention-${intention.id}`,
+        timestamp: Date.now(),
+        source: 'volition',
+        target: 'broadcast',
+        type: 'coalition-bid',
+        payload: { intention: { id: intention.id, value: intention.value, urgency: intention.urgency, source: intention.source } },
+        priority: Math.min(0.9, 0.4 + intention.urgency * 0.5),
+        phiContribution: 0.9,
+        precision: 1.0,
+      });
+      endogenousBids++;
+    }
+
+    // Baseline cognitive maintenance bid if nothing bid this cycle
+    if (currentInputs.length === 0 && endogenousBids === 0) {
       this.bus.send({
         id: `bid-cognitive-default-${cycleNum}`,
         timestamp: Date.now(),
@@ -187,10 +208,17 @@ export class ConsciousnessKernel {
     // === PHASE 3: BROADCAST (Global Workspace) ===
     const p3Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let workspaceContent: WorkspaceContent | null = null;
-    let computedPhi = 0.85;
+    // Integration proxy: measured bid-field integration (bus) blended with
+    // temporal continuity (retention overlap with the previous ignition).
+    // NOT IIT Φ — see ConsciousnessBus.computeIntegrationIndex.
+    const busIntegration = this.bus.lastIntegrationIndex;
+    let computedPhi = busIntegration !== null ? busIntegration : 0.2;
 
     if (broadcastWinner) {
-      computedPhi = Number(Math.max(0.5, broadcastWinner.phiContribution + (broadcastWinner.priority * 0.3)).toFixed(3));
+      const continuity = this.state.retentionBuffer.slice(0, 5)
+        .some((r) => typeof r.content === 'string' && r.content.includes(String(broadcastWinner.source)))
+        ? 1 : 0;
+      computedPhi = Number((0.8 * computedPhi + 0.2 * continuity).toFixed(4));
       workspaceContent = {
         id: `ws-${broadcastWinner.id}`,
         cycle: cycleNum,
@@ -247,7 +275,9 @@ export class ConsciousnessKernel {
 
     // === PHASE 4: ACTION (Active Inference & Volition Veto) ===
     const p4Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-    const candidateIntentions = this.volition.generateIntentions(this.state);
+    // Intentions were generated in Phase 1 from pre-cycle state — they
+    // competed for workspace access, and the winner(s) now drive action.
+    const candidateIntentions = earlyIntentions;
     const primaryIntention: Intention = candidateIntentions[0];
 
     // Conscious veto evaluation ("Free Won't")

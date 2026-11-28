@@ -69,6 +69,8 @@ export interface GammaCycleEvent {
 export interface PhiMeasurementEvent {
   cycle: number;
   phi: number;
+  /** Honest integration proxy (0-1), NOT IIT Φ. See computeIntegrationIndex. */
+  integrationIndex?: number;
   content: unknown;
   source: ModuleId;
 }
@@ -135,6 +137,20 @@ export class ConsciousnessBus {
   public readonly CYCLE_MS = 25;
 
   /**
+   * Integration proxy measured from the PREVIOUS gammaTick's bid field.
+   * This is NOT IIT Φ — it is an honest, computable approximation of
+   * cause-structure integration: how distributed, competitive, and
+   * multi-sourced the coalition bids were. See computeIntegrationIndex.
+   */
+  public lastIntegrationIndex: number | null = null;
+  public lastIntegrationComponents: {
+    sourceEntropy: number;
+    scoreEntropy: number;
+    support: number;
+    bidCount: number;
+  } | null = null;
+
+  /**
    * Send a message into the bus queue
    */
   send(message: ConsciousnessMessage): void {
@@ -172,15 +188,34 @@ export class ConsciousnessBus {
     // 2. Score bids: priority * (1 + phi) * precision
     let winningBid: ConsciousnessMessage | null = null;
     let maxScore = -Infinity;
+    const bidScores: number[] = [];
 
     for (const bid of bids) {
       const precision = bid.precision !== undefined ? bid.precision : 1.0;
       const score = bid.priority * (1 + Math.max(0, bid.phiContribution)) * precision;
+      bidScores.push(score);
       if (score > maxScore) {
         maxScore = score;
         winningBid = bid;
       }
     }
+
+    // 2b. Measure integration proxy from the actual bid field.
+    // IIT Φ is uncomputable at this scale; this proxy measures what is
+    // computable and honest: distributed multi-source competition.
+    //   sourceEntropy — Shannon entropy of bid counts across sources,
+    //     normalized by ln(distinct sources). High = many modules bidding.
+    //   scoreEntropy  — entropy of the softmax score distribution.
+    //     High = competition is distributed, not one dominant bid.
+    //   support       — saturating bid count (more contenders = richer field).
+    const integration = this.computeIntegrationIndex(bids, bidScores);
+    this.lastIntegrationIndex = integration.index;
+    this.lastIntegrationComponents = {
+      sourceEntropy: integration.sourceEntropy,
+      scoreEntropy: integration.scoreEntropy,
+      support: integration.support,
+      bidCount: bids.length,
+    };
 
     // 3. Winner-take-all global ignition
     let broadcastWinner: ConsciousnessMessage | null = null;
@@ -195,10 +230,11 @@ export class ConsciousnessBus {
 
       this.broadcast(broadcastWinner);
 
-      // 4. Emit Φ measurement
+      // 4. Emit Φ measurement (integration proxy — see computeIntegrationIndex)
       this.hub.emit<PhiMeasurementEvent>('phi-measurement', {
         cycle: this.gammaCycle,
         phi: winningBid.phiContribution,
+        integrationIndex: integration.index,
         content: winningBid.payload,
         source: winningBid.source,
       });
@@ -273,6 +309,63 @@ export class ConsciousnessBus {
    */
   emit<T>(event: string, data: T): void {
     this.hub.emit(event, data);
+  }
+
+  /**
+   * Compute the integration proxy for a gamma tick's bid field.
+   *
+   * HONESTY NOTE: This is not IIT Φ (uncomputable at this scale). It is a
+   * measurable proxy for cause-structure integration — how distributed and
+   * competitive the coalition field was:
+   *   - sourceEntropy: Shannon entropy of bid counts grouped by source,
+   *     normalized by ln(distinctSources). 1.0 = perfectly balanced sources.
+   *   - scoreEntropy: Shannon entropy of the softmax-normalized bid scores.
+   *     1.0 = all bids equally competitive; 0 = single dominant bid.
+   *   - support: saturating contender count, min(1, bids/4). Richer fields
+   *     admit more integrated global states.
+   * Composite = 0.45*sourceEntropy + 0.35*scoreEntropy + 0.20*support.
+   */
+  private computeIntegrationIndex(
+    bids: ConsciousnessMessage[],
+    scores: number[],
+  ): { index: number; sourceEntropy: number; scoreEntropy: number; support: number } {
+    if (bids.length === 0) {
+      return { index: 0, sourceEntropy: 0, scoreEntropy: 0, support: 0 };
+    }
+
+    // Source entropy
+    const bySource = new Map<string, number>();
+    for (const b of bids) bySource.set(b.source, (bySource.get(b.source) ?? 0) + 1);
+    const nSources = bySource.size;
+    let sourceEntropy = 0;
+    for (const count of bySource.values()) {
+      const p = count / bids.length;
+      sourceEntropy -= p * Math.log(p);
+    }
+    sourceEntropy = nSources > 1 ? sourceEntropy / Math.log(nSources) : 0;
+
+    // Score entropy (softmax over scores, temperature-scaled)
+    const maxScore = Math.max(...scores);
+    const exps = scores.map((s) => Math.exp(Math.min(50, (s - maxScore) * 2)));
+    const expSum = exps.reduce((a, b) => a + b, 0);
+    let scoreEntropy = 0;
+    for (const e of exps) {
+      const p = e / expSum;
+      if (p > 0) scoreEntropy -= p * Math.log(p);
+    }
+    scoreEntropy = bids.length > 1 ? scoreEntropy / Math.log(bids.length) : 0;
+
+    const support = Math.min(1, bids.length / 4);
+    const index = Math.max(0, Math.min(1,
+      0.45 * sourceEntropy + 0.35 * scoreEntropy + 0.20 * support,
+    ));
+
+    return {
+      index: Number(index.toFixed(4)),
+      sourceEntropy: Number(sourceEntropy.toFixed(4)),
+      scoreEntropy: Number(scoreEntropy.toFixed(4)),
+      support: Number(support.toFixed(4)),
+    };
   }
 
   /**

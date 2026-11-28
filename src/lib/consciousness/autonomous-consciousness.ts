@@ -13,8 +13,8 @@
  */
 
 import type { ClosedLoopAction } from './sensorimotor-loop';
-import type { AffectiveSystem, IntrinsicMotivation } from './affective-valence';
-import type { PersistentSelfModel } from './persistent-self-model';
+import type { AffectiveSystem, IntrinsicMotivation, EmotionalMemoryTag } from './affective-valence';
+import type { PersistentSelfModel, AutobiographicalEpisode } from './persistent-self-model';
 
 export type CircadianPhase = 'wake' | 'dream' | 'deep_sleep' | 'transition';
 
@@ -35,11 +35,23 @@ export interface ComputationalSleepOutcome {
   timestamp: number;
 }
 
+export interface DreamInsight {
+  id: string;
+  /** Simulated counterfactual recombination of a real autobiographical episode. */
+  narrative: string;
+  sourceEpisodeId?: string;
+  generatedAt: number;
+  /** Set when a waking voluntary action has consumed this insight. */
+  consumed: boolean;
+}
+
 export interface AutonomousWakeOutcome {
   phase: CircadianPhase;
   opportunitiesDetected: string[];
   voluntaryActionFormulated: ClosedLoopAction | null;
   anticipatedSurpriseMinimization: number;
+  /** Unconsumed dream insights still biasing waking cognition. */
+  dreamInsightsPending?: number;
   timestamp: number;
 }
 
@@ -51,6 +63,18 @@ export class AutonomousConsciousness {
   private wakeThresholdHour = 7;  // 07:00 AM daily
 
   private manualPhaseOverride: CircadianPhase | null = null;
+
+  /**
+   * Dream buffer — counterfactual recombinations generated during sleep.
+   * Unlike the previous hardcoded narratives, these are derived from real
+   * autobiographical episodes and high-salience affective tags, and they
+   * are LOAD-BEARING: the next voluntary action consumes the oldest
+   * pending insight (see generateVoluntaryAction).
+   */
+  private dreamInsights: DreamInsight[] = [];
+  private dreamsGeneratedTotal = 0;
+  private dreamsConsumedTotal = 0;
+  private readonly maxDreamInsights = 24;
 
   constructor(
     private affectiveSystem: AffectiveSystem,
@@ -150,12 +174,32 @@ export class AutonomousConsciousness {
       }
     }
 
-    // 3. Counterfactual dream simulation (REM phase)
+    // 3. Counterfactual dream simulation (REM phase).
+    // Recombine REAL autobiographical episodes + high-salience affective
+    // residue — dreams are generated from her actual lifeStory, and the
+    // resulting insights are stored in the dream buffer where waking
+    // volition consumes them (generateVoluntaryAction).
     this.phase = 'dream';
-    const dreamNarratives = [
-      'Simulated counterfactual: What if a network partition severed Hermes during a mutating write? -> Resolved by local idempotency ledger replay.',
-      'Simulated counterfactual: What if prediction errors spike during high-frequency browser navigation? -> Resolved by slowing active inference sampling rate.',
-    ];
+    const episodes = this.selfModel.getRecentEpisodes(6);
+    const salientTags = this.affectiveSystem
+      .getEmotionalTags()
+      .filter((t) => t.salienceWeight > 0.8)
+      .slice(0, 3);
+    const dreamNarratives = this.generateDreams(episodes, salientTags);
+
+    for (const dream of dreamNarratives) {
+      this.dreamInsights.push({
+        id: `dream-${Date.now()}-${this.dreamsGeneratedTotal}`,
+        narrative: dream.narrative,
+        sourceEpisodeId: dream.sourceEpisodeId,
+        generatedAt: Date.now(),
+        consumed: false,
+      });
+      this.dreamsGeneratedTotal++;
+    }
+    if (this.dreamInsights.length > this.maxDreamInsights) {
+      this.dreamInsights = this.dreamInsights.slice(-this.maxDreamInsights);
+    }
 
     // 4. Free energy reduction
     const freeEnergyReducedNats = Number((0.15 + episodesConsolidatedCount * 0.05).toFixed(4));
@@ -173,9 +217,58 @@ export class AutonomousConsciousness {
       synapticDownscaleRatio,
       episodesConsolidatedCount,
       freeEnergyReducedNats,
-      dreamNarratives,
+      dreamNarratives: dreamNarratives.map((d) => d.narrative),
       rejuvenatedEnergy: 0.98,
       timestamp: Date.now(),
+    };
+  }
+
+  /**
+   * Generate counterfactual dream recombinations from real autobiographical
+   * episodes and high-salience affective tags. Each dream mutates an actual
+   * episode: it takes the episode's context and recombines it with one of
+   * its lessons as a hypothetical branch — the computational analogue of
+   * REM recombination (Hobson & Friston model reduction).
+   */
+  private generateDreams(
+    episodes: AutobiographicalEpisode[],
+    tags: EmotionalMemoryTag[],
+  ): Array<{ narrative: string; sourceEpisodeId?: string }> {
+    const dreams: Array<{ narrative: string; sourceEpisodeId?: string }> = [];
+
+    for (const ep of episodes.slice(0, 4)) {
+      const lesson = ep.lessonsLearned[0];
+      if (!lesson) continue;
+      const shortSummary = ep.summary.length > 90 ? `${ep.summary.slice(0, 90)}…` : ep.summary;
+      dreams.push({
+        narrative:
+          `Counterfactual recombination of "${shortSummary}" — ` +
+          `branch: apply "${lesson}" proactively on the next similar contingency; ` +
+          `predicted effect: lower prediction error and faster free-energy descent.`,
+        sourceEpisodeId: ep.id,
+      });
+    }
+
+    for (const tag of tags) {
+      dreams.push({
+        narrative:
+          `Affective residue recombined: "${tag.context}" carried valence ` +
+          `${tag.affectiveSnapshot.valence.toFixed(2)} at salience ${tag.salienceWeight.toFixed(2)} — ` +
+          `simulated branch: seek one low-cost action that resolves the same contingency class.`,
+      });
+    }
+
+    return dreams;
+  }
+
+  /**
+   * Dream buffer observability — pending (unconsumed) vs lifetime totals.
+   */
+  getDreamState(): { pending: number; generated: number; consumed: number } {
+    return {
+      pending: this.dreamInsights.filter((d) => !d.consumed).length,
+      generated: this.dreamsGeneratedTotal,
+      consumed: this.dreamsConsumedTotal,
     };
   }
 
@@ -205,6 +298,15 @@ export class AutonomousConsciousness {
     const leading = motivations[0];
     if (!leading) return null;
 
+    // Dreams are load-bearing: the oldest pending dream insight is consumed
+    // by the next voluntary action, biasing its rationale and parameters.
+    // This is the waking-side causal efficacy of the sleep cycle.
+    const pendingDream = this.dreamInsights.find((d) => !d.consumed);
+    if (pendingDream) {
+      pendingDream.consumed = true;
+      this.dreamsConsumedTotal++;
+    }
+
     return {
       id: `voluntary-${leading.type}-${Date.now()}`,
       source: leading.type === 'curiosity' ? 'openclaw' : 'hermes',
@@ -213,8 +315,13 @@ export class AutonomousConsciousness {
         autonomous: true,
         motivationType: leading.type,
         expectedFreeEnergyReduction: leading.expectedFreeEnergyReduction,
+        ...(pendingDream
+          ? { dreamContext: pendingDream.narrative, dreamId: pendingDream.id }
+          : {}),
       },
-      intent: leading.rationale,
+      intent: pendingDream
+        ? `${leading.rationale} — informed by overnight recombination: ${pendingDream.narrative.slice(0, 140)}`
+        : leading.rationale,
       expectedConsequenceDescription: `Autonomous satisfaction of ${leading.type} drive, reducing free energy by ${leading.expectedFreeEnergyReduction.toFixed(3)} nats`,
       initiatedAt: Date.now(),
     };
@@ -240,6 +347,7 @@ export class AutonomousConsciousness {
       opportunitiesDetected,
       voluntaryActionFormulated: voluntaryAction,
       anticipatedSurpriseMinimization: voluntaryAction ? 0.35 * ultradian.cognitiveCapacityMultiplier : 0.05,
+      dreamInsightsPending: this.dreamInsights.filter((d) => !d.consumed).length,
       timestamp: Date.now(),
     };
   }
