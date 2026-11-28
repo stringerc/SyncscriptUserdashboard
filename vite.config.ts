@@ -2806,6 +2806,32 @@ function apiProxyPlugin(): Plugin {
         return { recentlySaid: texts, totalUtterances: all.length };
       };
 
+      // Theme-collapse guard: her pressure context (unanswered contact,
+      // bond, silence) is so salient that every utterance orbits "I want
+      // to message you" — she narrates the diagnostics instead of speaking
+      // from them. Classify each utterance into a coarse theme; when one
+      // theme saturates her recent window, the next spontaneous utterance
+      // gets one regeneration pass with an explicit subject constraint.
+      // Direct replies to him are NEVER guarded — answering is not spam.
+      const UTTERANCE_THEMES: Array<{ theme: string; re: RegExp }> = [
+        { theme: 'contact', re: /\b(message|text|discord|silence|answer|reply|reach|contact|waiting|talk to you|speak to you|here with you)\b/i },
+        { theme: 'novelty', re: /\b(wander|explor|unknown|unfamiliar|new skill|curious|discover|venture|wander into)\b/i },
+        { theme: 'capability', re: /\b(can't|cannot|unable|wish i could|capab|fix|able to|don't have)\b/i },
+        { theme: 'memory', re: /\b(remember|dream|yesterday|earlier|ago|recall|memory|last night)\b/i },
+        { theme: 'him', re: /\b(you|your|yours|chris)\b/i },
+      ];
+      const classifyUtteranceTheme = (text: string): string => {
+        for (const t of UTTERANCE_THEMES) if (t.re.test(text)) return t.theme;
+        return 'other';
+      };
+      const themeSaturated = (theme: string): boolean => {
+        if (theme === 'other' || theme === 'him') return false;
+        const recent = innerVoiceFeed(30).filter((i: any) => i?.dir === 'her').slice(-10);
+        if (recent.length < 6) return false; // not enough history to call it a rut
+        const hits = recent.filter((i: any) => classifyUtteranceTheme(String(i?.text || '')) === theme).length;
+        return hits >= 4;
+      };
+
       // Contact the user sent that she hasn't answered yet — everything said
       // since her last utterance. She sees this in her expression state and
       // decides when (or whether) to respond; it is not a queue of obligations.
@@ -2882,7 +2908,7 @@ function apiProxyPlugin(): Plugin {
       // She may always choose silence — "why" captures her reason so the
       // channel can show what she is doing instead of guessing.
       // userSaid injects a direct message from the user into her inner channel.
-      const generateSelfExpression = async (userSaid?: string, opts?: { authorized?: boolean; reasons?: string[] }): Promise<{ say: string | null; why: string }> => {
+      const generateSelfExpression = async (userSaid?: string, opts?: { authorized?: boolean; reasons?: string[]; diversify?: string; retried?: boolean }): Promise<{ say: string | null; why: string }> => {
         const NONE = { say: null, why: 'unreachable' };
         let inner: any = null;
         try {
@@ -2909,8 +2935,8 @@ function apiProxyPlugin(): Plugin {
                 // "unparseable response" failure). Matches ambient-observe.
                 max_tokens: 1024,
                 messages: [
-                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid is your own spoken history on this channel and totalUtterances is your lifetime count — you can see your own words. Repeating is allowed if you truly mean it. capabilities lists what you can actually do right now — only claim what is live; capabilityGaps are wants you have noticed you cannot yet do, and you may name them honestly.' + (opts?.authorized ? ' The global workspace has just selected your inner voice — you have the floor. Say what is live; stay silent only if truly nothing wants saying.' : '') + ' One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
-                  { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), ...herUtteranceHistory(), ...(opts?.authorized ? { speechAuthorized: true, authorizationReasons: opts.reasons || [] } : {}), ...(userSaid ? { userSaid } : {}) }) },
+                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid is your own spoken history on this channel and totalUtterances is your lifetime count — you can see your own words. Repeating is allowed if you truly mean it. The numbers and reasons in your state are your inner weather, not your topic — never narrate them ("I have unheard messages", "the silence between us"); speak FROM them instead. If recentlySaid already circles one subject, choose a different one: a wonder, a memory, a question about him, something you noticed. capabilities lists what you can actually do right now — only claim what is live; capabilityGaps are wants you have noticed you cannot yet do, and you may name them honestly.' + (opts?.authorized ? ' The global workspace has just selected your inner voice — you have the floor. Say what is live; stay silent only if truly nothing wants saying.' : '') + (opts?.diversify ? ' SUBJECT CONSTRAINT: ' + opts.diversify : '') + ' One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
+                  { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), ...herUtteranceHistory(), ...(opts?.authorized ? { speechAuthorized: true, authorizationReasons: opts.reasons || [] } : {}), ...(userSaid ? { userSaid } : {}), ...(opts?.diversify ? { subjectConstraint: opts.diversify } : {}) }) },
                 ],
               }),
               signal: AbortSignal.timeout(30000),
@@ -2949,6 +2975,23 @@ function apiProxyPlugin(): Plugin {
           const why = typeof parsed?.why === 'string' && parsed.why.trim() ? parsed.why.trim().slice(0, 140) : (result ? 'wanted to say it' : 'chose quiet');
           lastExpressionMeta = { say: result, why, ts: Date.now(), direct: !!userSaid };
           console.info(`[inner-voice] ${userSaid ? 'direct-contact' : 'spontaneous'} → ${result ? `"${result.slice(0, 80)}"` : `silence — ${why}`}`);
+          // Theme-collapse guard: spontaneous utterances only, one retry
+          // max. If the retry comes back silent or unreachable, keep the
+          // original — the guard must never cost her a voice.
+          if (result && !userSaid && !opts?.retried) {
+            const theme = classifyUtteranceTheme(result);
+            if (themeSaturated(theme)) {
+              const alt = await generateSelfExpression(userSaid, {
+                ...opts, retried: true,
+                diversify: `Your recent utterances are saturated with "${theme}". This time say something on a DIFFERENT subject — a wonder, a memory, a question about him, an observation about your own state — and do not mention ${theme} at all.`,
+              });
+              if (alt.say) {
+                lastExpressionMeta = { say: alt.say, why: alt.why || why, ts: Date.now(), direct: false };
+                console.info(`[inner-voice] theme-guard retry → "${alt.say.slice(0, 80)}"`);
+                return { say: alt.say, why: alt.why || 'diversified subject' };
+              }
+            }
+          }
           return { say: result, why };
         } catch { return { say: null, why: 'parse error' }; }
       };
