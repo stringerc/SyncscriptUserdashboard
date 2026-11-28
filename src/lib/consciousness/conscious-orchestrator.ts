@@ -382,8 +382,14 @@ export class ConsciousOrchestrator {
   }
 
   /** Diagnostics: current speech impulse without consuming anything. */
-  getSpeechImpulse(): { score: number; reasons: string[] } {
+  getSpeechImpulse(): { score: number; reasons: string[]; gain: number } {
     return this.innerVoice.getImpulse();
+  }
+
+  /** Feed the outcome of a granted floor back into the urge dynamics —
+   *  the volition accumulator learns whether speaking produces words. */
+  noteSpeechOutcome(spoke: boolean): void {
+    this.innerVoice.noteSpeechOutcome(spoke);
   }
 
   private async perceiveOpenClawEnvironment(): Promise<SensoryState> {

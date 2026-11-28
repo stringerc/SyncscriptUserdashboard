@@ -3004,6 +3004,7 @@ function apiProxyPlugin(): Plugin {
           if (!auth) return;
           lastGenAttempt = Date.now();
           const out = await pushSelfExpression(false, { authorized: true, reasons: auth.reasons });
+          try { orch.noteSpeechOutcome(!!out.say); } catch { }
           console.info(`[inner-voice] workspace authorized speech (impulse ${auth.impulseScore.toFixed(2)}: ${auth.reasons.join('; ')}) → ${out.say ? 'spoke' : `quiet — ${out.why}`}`);
         } catch { }
       }, 60_000) as any;
