@@ -548,16 +548,17 @@ export default function CortexVisualizerPage() {
     const t = text.trim();
     if (!t || innerBusy) return;
     setInnerBusy(true);
-    // Solid connection: keepalive survives page reloads/unload, and one
-    // silent retry covers vite restart windows — no user-facing indicator.
+    // Solid connection: keepalive survives page reloads/unload, and silent
+    // retries cover vite config-restart windows (~3-5s re-bundle) — the
+    // page itself no longer reloads on restart (server.hmr disabled).
     const post = () => fetch('/api/cortex/self-expression', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: t }), keepalive: true,
     });
     try {
       let r = await post().catch(() => null);
-      if (!r || !r.ok) {
-        await new Promise((res) => setTimeout(res, 1500));
+      for (let attempt = 0; attempt < 3 && (!r || !r.ok); attempt++) {
+        await new Promise((res) => setTimeout(res, 1200 * (attempt + 1)));
         r = await post().catch(() => null);
       }
       if (!r || !r.ok) { setInnerWhy('could not reach her — try again'); return; }

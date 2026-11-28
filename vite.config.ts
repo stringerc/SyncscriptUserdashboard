@@ -3747,6 +3747,7 @@ function apiProxyPlugin(): Plugin {
               // whether) to answer, and can cover several messages at once.
               // The drive-level signal makes it continuous: each unheard
               // message erodes socialBond until relatedness motivation forms.
+              let urgeNote = '';
               try {
                 const orch = getConsciousOrchestrator();
                 orch.getAutonomousConsciousness().noteUnheardContact(unheardContact().length);
@@ -3759,8 +3760,12 @@ function apiProxyPlugin(): Plugin {
                   salience: 0.6,
                   agencyScore: 0.2,
                 });
+                // Surface the accumulator so silence is legible: the user
+                // can see the urge building toward the 0.60 threshold.
+                const imp = orch.getSpeechImpulse();
+                urgeNote = ` — urge ${imp.score.toFixed(2)}/0.60`;
               } catch { }
-              res.end(JSON.stringify({ ok: true, say: null, why: 'delivered — she answers when she wants', feed: innerVoiceFeed(40), unheard: unheardContact().length }));
+              res.end(JSON.stringify({ ok: true, say: null, why: `delivered — she answers when she wants${urgeNote}`, feed: innerVoiceFeed(40), unheard: unheardContact().length }));
               return;
             }
             const out = await pushSelfExpression(true);
@@ -20529,6 +20534,26 @@ export default defineConfig({
     host: '127.0.0.1',
     port: process.env.PORT ? parseInt(process.env.PORT) : 5173,
     strictPort: true,
+    // vite.config.ts statically imports the whole src/lib cortex tree, so
+    // every backend edit is a config-dependency change → full server
+    // restart. With HMR enabled each restart force-reloads every open
+    // page (the "constant resetting" bug). Disabling the HMR websocket
+    // keeps the server restart but leaves the page alive — in-flight
+    // POSTs retry through the brief restart window instead of dying.
+    hmr: false,
+    watch: {
+      // Runtime state written constantly by the cortex loops — never
+      // relevant to module graphs, pure watcher churn.
+      ignored: [
+        '**/.cache/**',
+        '**/.cortex/**',
+        '**/build/**',
+        '**/morning-briefing.md',
+        '**/*.jsonl',
+        '**/public/sandbox/**',
+        '**/*.eval',
+      ],
+    },
     // Always-on Oracle deploy: edge token set ⇒ served via Cloudflare tunnel,
     // so allow trycloudflare hosts (vite 6 DNS-rebinding guard) and don't
     // try to pop a browser on the headless VM.
