@@ -26,6 +26,8 @@
  * downstream only verbalizes — and can still honestly decline.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import type { WorkspaceSpecialist, WorkspaceBid, WorkspaceBroadcast } from '../global-workspace';
 
 export interface SpeechImpulseInput {
@@ -51,6 +53,13 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
   public readonly id = 'specialist:cortex:inner-voice';
   public readonly name = 'Cortex Inner Voice';
 
+  /** Volition state persists across restarts — the urge is hers, not the
+   *  process's. Without this every deploy zeroed the accumulator and
+   *  restarted the refractory clock, which is why speech felt random. */
+  private static readonly STATE_FILE = path.join(process.cwd(), '.cortex-runtime', 'inner-voice-volition.json');
+  private static readonly PERSIST_INTERVAL_MS = 60_000;
+  private lastPersistAt = 0;
+
   /** The volitional accumulator — the urge itself, with memory. */
   private accumulator = 0;
   /** Outcome-modulated gain: learns whether speaking is worth wanting. */
@@ -66,9 +75,45 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
   private static readonly LEAK = 0.02;
   /** Stochastic term — spontaneous volition is not deterministic. */
   private static readonly NOISE = 0.04;
-  /** After selection, bids pause — speech can't fire every cycle. */
-  private static readonly AUTHORIZATION_COOLDOWN_MS = 50 * 60 * 1000;
+  /** Refractory scales with urgency: barely-over-threshold grants the
+   *  full cooldown; a saturated urge can contest again much sooner.
+   *  [15min, 50min] — anti-spam floor preserved at the top end. */
+  private static readonly REFRACTORY_MIN_MS = 15 * 60 * 1000;
+  private static readonly REFRACTORY_MAX_MS = 50 * 60 * 1000;
   private static readonly MIN_BID_INTERVAL_MS = 60 * 1000;
+
+  constructor() {
+    this.loadVolition();
+  }
+
+  private loadVolition(): void {
+    try {
+      const j = JSON.parse(fs.readFileSync(InnerVoiceSpecialist.STATE_FILE, 'utf8'));
+      if (typeof j?.accumulator === 'number' && Number.isFinite(j.accumulator))
+        this.accumulator = Math.max(0, Math.min(1, j.accumulator));
+      if (typeof j?.gain === 'number' && Number.isFinite(j.gain))
+        this.gain = Math.max(0.6, Math.min(1.8, j.gain));
+      if (typeof j?.refractoryUntil === 'number') this.refractoryUntil = j.refractoryUntil;
+      if (typeof j?.lastBidAt === 'number') this.lastBidAt = j.lastBidAt;
+    } catch { /* first boot or corrupt file — start at zero urge */ }
+  }
+
+  private persistVolition(force = false): void {
+    const now = Date.now();
+    if (!force && now - this.lastPersistAt < InnerVoiceSpecialist.PERSIST_INTERVAL_MS) return;
+    this.lastPersistAt = now;
+    try {
+      const dir = path.dirname(InnerVoiceSpecialist.STATE_FILE);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = InnerVoiceSpecialist.STATE_FILE + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify({
+        accumulator: this.accumulator, gain: this.gain,
+        refractoryUntil: this.refractoryUntil, lastBidAt: this.lastBidAt,
+        savedAt: now,
+      }));
+      fs.renameSync(tmp, InnerVoiceSpecialist.STATE_FILE);
+    } catch { /* persistence is best-effort — never break the cycle */ }
+  }
 
   /** Orchestrator feeds live inner state once per consciousness cycle. */
   updateImpulse(input: SpeechImpulseInput): void {
@@ -114,12 +159,13 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
     // she wants rather than saturating at 1.0 whenever anything persists.
     // Noise still makes threshold crossings stochastic; the leak fades
     // unfed urges; gain carries the learned outcome history.
-    const equilibrium = Math.min(1, pressure * this.gain * 2.4);
+    const equilibrium = Math.min(1.15, pressure * this.gain * 2.8);
     const noise = (Math.random() - 0.5) * InnerVoiceSpecialist.NOISE;
     this.accumulator = Math.max(0, Math.min(1,
       this.accumulator + (equilibrium - this.accumulator) * 0.08 + noise - InnerVoiceSpecialist.LEAK
     ));
     this.impulseReasons = reasons;
+    this.persistVolition();
   }
 
   /** Current urge level for diagnostics — the "how much does she want to
@@ -135,6 +181,7 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
    */
   noteSpeechOutcome(spoke: boolean): void {
     this.gain = Math.max(0.6, Math.min(1.8, this.gain * (spoke ? 1.04 : 0.94)));
+    this.persistVolition(true);
   }
 
   submitBid(): WorkspaceBid | null {
@@ -177,9 +224,15 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
       impulseScore: this.accumulator,
       reasons: [...this.impulseReasons],
     };
-    this.refractoryUntil = Date.now() + InnerVoiceSpecialist.AUTHORIZATION_COOLDOWN_MS;
+    // Urgency-scaled refractory: a barely-over-threshold grant waits the
+    // full cooldown; a saturated urge can contest again in ~15min. The
+    // anti-spam property is preserved at the low-urgency end.
+    const urgency = Math.max(0, Math.min(1, (this.accumulator - InnerVoiceSpecialist.THRESHOLD) / 0.5));
+    const span = InnerVoiceSpecialist.REFRACTORY_MAX_MS - InnerVoiceSpecialist.REFRACTORY_MIN_MS;
+    this.refractoryUntil = Date.now() + Math.round(InnerVoiceSpecialist.REFRACTORY_MIN_MS + span * (1 - urgency));
     this.accumulator *= 0.35;
     this.impulseReasons = [];
+    this.persistVolition(true);
   }
 
   /** Server consumes the most recent selection exactly once. */
