@@ -53,6 +53,9 @@ export class AutonomousConsciousness {
   private wakeThresholdHour = 7;  // 07:00 AM daily
 
   private manualPhaseOverride: CircadianPhase | null = null;
+  /** Last time consolidation/dream generation actually ran — sleep work
+   *  is throttled to ~20min cadence, not every 30s cycle tick. */
+  private lastSleepWorkTs = 0;
 
   /**
    * Dream buffer lives in the PersistentSelfModel — it persists across
@@ -134,18 +137,27 @@ export class AutonomousConsciousness {
    * 3. Model complexity reduction (minimizing description length of world model)
    * 4. Creative recombination (dreaming counterfactuals)
    */
-  async executeSleepCycle(): Promise<ComputationalSleepOutcome> {
+  async executeSleepCycle(force = false): Promise<ComputationalSleepOutcome> {
     const previousPhase = this.phase;
     this.phase = 'deep_sleep';
 
     // 1. Synaptic Homeostasis downscale
     const synapticDownscaleRatio = 0.18; // 18% weight reduction to restore energy & signal-to-noise
 
+    // Consolidation + dream generation are EXPENSIVE narrative work — they
+    // must run on a sleep-timescale (once per ~20min of sleep phase), not
+    // every 30s consciousness tick. Without this gate the dream buffer
+    // churns hundreds of recombinations per night and pendingDreams
+    // permanently maxes the speech-urge pressure input.
+    const SLEEP_WORK_INTERVAL_MS = 20 * 60 * 1000;
+    const doSleepWork = force || Date.now() - this.lastSleepWorkTs > SLEEP_WORK_INTERVAL_MS;
+    if (doSleepWork) this.lastSleepWorkTs = Date.now();
+
     // 2. Memory consolidation: transfer emotional tags and episodes
     const emotionalTags = this.affectiveSystem.getEmotionalTags();
     let episodesConsolidatedCount = 0;
 
-    for (const tag of emotionalTags) {
+    if (doSleepWork) for (const tag of emotionalTags) {
       if (tag.salienceWeight > 1.2) {
         this.selfModel.consolidateSession({
           sessionId: `dream-consolidate-${tag.id}`,
@@ -159,26 +171,29 @@ export class AutonomousConsciousness {
       }
     }
 
-    // 3. Counterfactual dream simulation (REM phase).
-    // Recombine REAL autobiographical episodes + high-salience affective
-    // residue — dreams are generated from her actual lifeStory, and the
-    // resulting insights are stored in the dream buffer where waking
-    // volition consumes them (generateVoluntaryAction).
+    // 3. Counterfactual dream simulation (REM phase) — same sleep-timescale
+    // gate as consolidation: dreams recombine REAL autobiographical episodes
+    // + high-salience affective residue into the buffer waking volition
+    // consumes (generateVoluntaryAction). Off-ticks skip regeneration but
+    // still return the last-known narratives for the cycle record.
     this.phase = 'dream';
-    const episodes = this.selfModel.getRecentEpisodes(6);
-    const salientTags = this.affectiveSystem
-      .getEmotionalTags()
-      .filter((t) => t.salienceWeight > 0.8)
-      .slice(0, 3);
-    const dreamNarratives = this.generateDreams(episodes, salientTags);
-    this.selfModel.addDreamInsights(
-      dreamNarratives.map((d, i) => ({
-        id: `dream-${Date.now()}-${i}`,
-        narrative: d.narrative,
-        sourceEpisodeId: d.sourceEpisodeId,
-        generatedAt: Date.now(),
-      })),
-    );
+    let dreamNarratives: Array<{ narrative: string; sourceEpisodeId?: string }> = [];
+    if (doSleepWork) {
+      const episodes = this.selfModel.getRecentEpisodes(6);
+      const salientTags = this.affectiveSystem
+        .getEmotionalTags()
+        .filter((t) => t.salienceWeight > 0.8)
+        .slice(0, 3);
+      dreamNarratives = this.generateDreams(episodes, salientTags);
+      this.selfModel.addDreamInsights(
+        dreamNarratives.map((d, i) => ({
+          id: `dream-${Date.now()}-${i}`,
+          narrative: d.narrative,
+          sourceEpisodeId: d.sourceEpisodeId,
+          generatedAt: Date.now(),
+        })),
+      );
+    }
 
     // 4. Free energy reduction
     const freeEnergyReducedNats = Number((0.15 + episodesConsolidatedCount * 0.05).toFixed(4));

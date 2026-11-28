@@ -108,12 +108,16 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
       if (s > 0.03) reasons.push('long silence');
     }
 
-    // The accumulator: pressure builds the urge, noise makes the crossing
-    // stochastic, leak lets it fade. gain carries the learned outcome
-    // history of what speaking has produced.
+    // The accumulator integrates toward an equilibrium set by current
+    // pressure — NOT a linear ramp. Sustained pressure asymptotes near
+    // (but not past) its equilibrium, so the urge reflects *how much*
+    // she wants rather than saturating at 1.0 whenever anything persists.
+    // Noise still makes threshold crossings stochastic; the leak fades
+    // unfed urges; gain carries the learned outcome history.
+    const equilibrium = Math.min(1, pressure * this.gain * 2.4);
     const noise = (Math.random() - 0.5) * InnerVoiceSpecialist.NOISE;
     this.accumulator = Math.max(0, Math.min(1,
-      this.accumulator + pressure * this.gain + noise - InnerVoiceSpecialist.LEAK
+      this.accumulator + (equilibrium - this.accumulator) * 0.08 + noise - InnerVoiceSpecialist.LEAK
     ));
     this.impulseReasons = reasons;
   }

@@ -405,6 +405,14 @@ export class PersistentSelfModel {
     return this.dreamInsights.filter((d) => !d.consumed);
   }
 
+  /** Most recent dream narratives regardless of consumption state —
+   *  "what is she dreaming about" for diagnostics and the inner-voice UI. */
+  getRecentDreams(n = 6): DreamInsightRecord[] {
+    return [...this.dreamInsights]
+      .sort((a, b) => b.generatedAt - a.generatedAt)
+      .slice(0, n);
+  }
+
   getDreamStats(): { pending: number; generated: number; consumed: number } {
     return {
       pending: this.dreamInsights.filter((d) => !d.consumed).length,

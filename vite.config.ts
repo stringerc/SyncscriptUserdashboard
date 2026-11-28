@@ -3861,10 +3861,19 @@ function apiProxyPlugin(): Plugin {
             res.end(JSON.stringify({
               ok: true,
               state: ac.getExpressionState(),
-              dreamState: ac.getDreamState(),
               activity: orch.getLastActivity(),
               lastExpression: lastExpressionMeta,
               speechImpulse: orch.getSpeechImpulse(),
+              dreamState: {
+                ...(ac.getDreamState() || {}),
+                // What she's actually dreaming about — recent recombinations
+                // with consumption state, so silence vs. consumed is legible.
+                recentDreams: orch.getPersistentSelfModel().getRecentDreams(6).map((d: any) => ({
+                  narrative: d.narrative,
+                  consumed: !!d.consumed,
+                  ageMin: Math.max(0, Math.round((Date.now() - (d.generatedAt || 0)) / 60000)),
+                })),
+              },
               feed: innerVoiceFeed(40),
             }));
             return;
