@@ -162,7 +162,7 @@ export class ParticleField {
   private program: ShaderProgram;
   private buffers: Map<string, WebGLBuffer> = new Map();
   private config: Required<ParticleFieldConfig>;
-  private particleData: Float32Array;
+  private particleData!: Float32Array;
   private animationId: number = 0;
   private startTime: number = 0;
   private mousePos: [number, number] = [0, 0];
@@ -364,11 +364,11 @@ export class ParticleField {
     gl.useProgram(this.program.program);
     
     // Set uniforms
-    gl.uniform1f(this.program.uniforms.get('u_time'), time);
-    gl.uniform2f(this.program.uniforms.get('u_resolution'), this.canvas.width, this.canvas.height);
-    gl.uniform1f(this.program.uniforms.get('u_mouseInfluence'), this.config.mouseInfluence);
-    gl.uniform2f(this.program.uniforms.get('u_mousePos'), this.mousePos[0], this.mousePos[1]);
-    gl.uniform1f(this.program.uniforms.get('u_scrollProgress'), this.scrollProgress);
+    gl.uniform1f(this.program.uniforms.get('u_time') ?? null, time);
+    gl.uniform2f(this.program.uniforms.get('u_resolution') ?? null, this.canvas.width, this.canvas.height);
+    gl.uniform1f(this.program.uniforms.get('u_mouseInfluence') ?? null, this.config.mouseInfluence);
+    gl.uniform2f(this.program.uniforms.get('u_mousePos') ?? null, this.mousePos[0], this.mousePos[1]);
+    gl.uniform1f(this.program.uniforms.get('u_scrollProgress') ?? null, this.scrollProgress);
     
     // Bind attributes
     const attrs = this.program.attributes;
@@ -636,13 +636,13 @@ export class NoiseBackground {
     const c2 = this.hexToRgb(this.config.color2);
     const c3 = this.hexToRgb(this.config.color3);
     
-    gl.uniform1f(this.program.uniforms.get('u_time'), time);
-    gl.uniform2f(this.program.uniforms.get('u_resolution'), this.canvas.width, this.canvas.height);
-    gl.uniform2f(this.program.uniforms.get('u_mousePos'), this.mousePos[0], this.mousePos[1]);
-    gl.uniform1f(this.program.uniforms.get('u_intensity'), this.config.intensity);
-    gl.uniform3f(this.program.uniforms.get('u_color1'), c1[0], c1[1], c1[2]);
-    gl.uniform3f(this.program.uniforms.get('u_color2'), c2[0], c2[1], c2[2]);
-    gl.uniform3f(this.program.uniforms.get('u_color3'), c3[0], c3[1], c3[2]);
+    gl.uniform1f(this.program.uniforms.get('u_time') ?? null, time);
+    gl.uniform2f(this.program.uniforms.get('u_resolution') ?? null, this.canvas.width, this.canvas.height);
+    gl.uniform2f(this.program.uniforms.get('u_mousePos') ?? null, this.mousePos[0], this.mousePos[1]);
+    gl.uniform1f(this.program.uniforms.get('u_intensity') ?? null, this.config.intensity);
+    gl.uniform3f(this.program.uniforms.get('u_color1') ?? null, c1[0], c1[1], c1[2]);
+    gl.uniform3f(this.program.uniforms.get('u_color2') ?? null, c2[0], c2[1], c2[2]);
+    gl.uniform3f(this.program.uniforms.get('u_color3') ?? null, c3[0], c3[1], c3[2]);
     
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffers.get('position')!);
     gl.enableVertexAttribArray(this.program.attributes.get('a_position')!);

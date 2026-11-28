@@ -191,7 +191,7 @@ export function useScrollAnimation(
   const { start = 'top bottom', end = 'bottom top', scrub = 1 } = options;
   const { scrollY } = useScroll({ 
     target: elementRef, 
-    offset: [start, end] 
+    offset: [start, end] as any 
   });
   
   return scrollY;
@@ -296,7 +296,7 @@ export function RevealOnScroll({
       const timer = setTimeout(() => {
         controls.start({
           ...variantConfig.visible,
-          transition: { ...variantConfig.visible.transition, delay },
+          transition: { ...variantConfig.visible.transition, delay } as any,
         });
       }, delay * 1000);
       return () => clearTimeout(timer);
@@ -315,11 +315,11 @@ export function RevealOnScroll({
       variants={{
         hidden: variantConfig.hidden,
         visible: variantConfig.visible,
-      }}
+      } as any}
     >
       {React.Children.map(children, (child, index) => 
         React.isValidElement(child) && stagger > 0 ? (
-          React.cloneElement(child as React.ReactElement, {
+          React.cloneElement(child as any, {
             initial: variantConfig.hidden,
             animate: {
               ...variantConfig.visible,
@@ -495,7 +495,7 @@ export function useScrollTransform<T>(
         const localProgress = (progress - inputRange[i]) / (inputRange[i + 1] - inputRange[i]);
         // Linear interpolation for numbers, return first for others
         if (typeof outputRange[i] === 'number' && typeof outputRange[i + 1] === 'number') {
-          return outputRange[i] + (outputRange[i + 1] - outputRange[i]) * localProgress as unknown as T;
+          return (outputRange[i] as number) + ((outputRange[i + 1] as number) - (outputRange[i] as number)) * localProgress as unknown as T;
         }
         return localProgress < 0.5 ? outputRange[i] : outputRange[i + 1];
       }
@@ -558,13 +558,13 @@ export function HorizontalScroll({
         ...style,
       }}
     >
-      <style jsx>{`
+      <style {...({ jsx: true } as any)}>{`
         &::-webkit-scrollbar { display: none; }
       `}</style>
       {React.Children.map(children, (child) =>
-        React.isValidElement(child) ? React.cloneElement(child as React.ReactElement, {
+        React.isValidElement(child) ? React.cloneElement(child as any, {
           style: { 
-            ...(child.props.style as any), 
+            ...((child as any).props.style as any), 
             flexShrink: 0, 
             scrollSnapAlign: 'start',
             minWidth: '300px',
@@ -731,9 +731,9 @@ export function ScrollSnapSections({
       }}
     >
       {React.Children.map(children, (child, index) =>
-        React.isValidElement(child) ? React.cloneElement(child as React.ReactElement, {
+        React.isValidElement(child) ? React.cloneElement(child as any, {
           style: {
-            ...(child.props.style as any),
+            ...((child as any).props.style as any),
             height: '100vh',
             scrollSnapAlign: 'start',
             scrollSnapStop: 'always',

@@ -17,6 +17,6 @@ export function commandSuccess<TData>(commandId: string, data?: TData): Contract
   return { ok: true, commandId, errors: [], warnings: [], data };
 }
 
-export function commandFailure(commandId: string, errors: string[]): ContractCommandResult {
+export function commandFailure<TData = Record<string, unknown>>(commandId: string, errors: string[]): ContractCommandResult<TData> {
   return { ok: false, commandId, errors, warnings: [] };
 }
