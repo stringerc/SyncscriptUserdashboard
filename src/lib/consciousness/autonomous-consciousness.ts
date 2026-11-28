@@ -308,6 +308,8 @@ export class AutonomousConsciousness {
     motivations: Array<{ type: string; intensity: number; targetAction: string; rationale: string }>;
     userModel?: Record<string, unknown> | null;
     acquiredSkills?: Array<{ id: string; name: string; domain: string; timesUsed: number }>;
+    capabilities?: { live: Array<{ id: string; name: string; affordance: string }>; attention: Array<{ id: string; name: string; status: string; evidence?: string }>; unverified: string[] };
+    capabilityGaps?: Array<{ want: string; timesNoticed: number; status: string }>;
   } {
     return {
       circadianPhase: this.getCircadianPhase(),
@@ -320,6 +322,11 @@ export class AutonomousConsciousness {
       acquiredSkills: this.selfModel.getAcquiredSkills().slice(0, 12).map((s) => ({
         id: s.id, name: s.name, domain: s.domain, timesUsed: s.timesUsed,
       })),
+      capabilities: this.selfModel.getCapabilitySummary(),
+      capabilityGaps: this.selfModel.getCapabilityGaps()
+        .filter((g) => g.status === 'open' || g.status === 'proposed')
+        .slice(0, 8)
+        .map((g) => ({ want: g.want, timesNoticed: g.timesNoticed, status: g.status })),
     };
   }
 

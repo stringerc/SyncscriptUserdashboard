@@ -93,6 +93,39 @@ export interface AcquiredSkill {
   lastUsedTs: number;
 }
 
+/**
+ * Capability manifest record — one entry per catalog capability, updated
+ * only by real probes. Persisted so she knows her own abilities across
+ * restarts, including their history (probe counts, failures).
+ */
+export interface CapabilityRecord {
+  id: string;
+  name: string;
+  kind: string;
+  affordance: string;
+  status: 'live' | 'degraded' | 'down' | 'unconfigured' | 'unknown';
+  evidence?: string;
+  lastProbeTs: number;
+  firstSeenTs: number;
+  probeCount: number;
+  failCount: number;
+}
+
+/**
+ * A want she has expressed that she lacks the means for — noticed from
+ * her own utterances. Open gaps may be promoted into governed proposals;
+ * resolved/dismissed are kept for autobiographical continuity.
+ */
+export interface CapabilityGapRecord {
+  id: string;
+  want: string;
+  firstNoticedTs: number;
+  lastNoticedTs: number;
+  timesNoticed: number;
+  status: 'open' | 'proposed' | 'resolved' | 'dismissed';
+  proposalId?: string;
+}
+
 export interface SelfModelSnapshot {
   narrativeIdentity: {
     coreValues: ValueDefinition[];
@@ -122,6 +155,11 @@ export interface SelfModelSnapshot {
   };
   /** Capabilities compiled from successful curiosity-driven exploration. */
   acquiredSkills?: AcquiredSkill[];
+  /** Self-knowledge of what she can actually do — probe-verified only. */
+  capabilityManifest?: {
+    capabilities: CapabilityRecord[];
+    gaps: CapabilityGapRecord[];
+  };
 }
 
 export class PersistentSelfModel {
@@ -188,6 +226,9 @@ export class PersistentSelfModel {
   private relationshipBonds: Map<string, number> = new Map();
   private acquiredSkills: AcquiredSkill[] = [];
   private readonly maxAcquiredSkills = 50;
+  private capabilityRecords = new Map<string, CapabilityRecord>();
+  private capabilityGaps = new Map<string, CapabilityGapRecord>();
+  private readonly maxCapabilityGaps = 40;
   private persistPath: string | null = null;
   private persistCounter = 0;
 
@@ -535,6 +576,97 @@ export class PersistentSelfModel {
     };
   }
 
+  // ── Capability manifest (self-knowledge of what she can do) ────────
+  // Records arrive only from real probes (server-side health checks);
+  // the catalog supplies name/kind/affordance so an unprobed capability
+  // still exists as 'unknown' rather than being invisible to her.
+
+  updateCapabilityManifest(entries: Array<Omit<CapabilityRecord, 'firstSeenTs' | 'probeCount' | 'failCount'> & { firstSeenTs?: number; probeCount?: number; failCount?: number }>): void {
+    const now = Date.now();
+    for (const e of entries) {
+      const existing = this.capabilityRecords.get(e.id);
+      const failing = e.status === 'down' || e.status === 'degraded';
+      this.capabilityRecords.set(e.id, {
+        id: e.id,
+        name: e.name,
+        kind: e.kind,
+        affordance: e.affordance,
+        status: e.status,
+        evidence: e.evidence,
+        lastProbeTs: now,
+        firstSeenTs: existing?.firstSeenTs ?? e.firstSeenTs ?? now,
+        probeCount: (existing?.probeCount ?? e.probeCount ?? 0) + 1,
+        failCount: (existing?.failCount ?? e.failCount ?? 0) + (failing ? 1 : 0),
+      });
+    }
+    this.persist();
+  }
+
+  /** Compact manifest for expression state: live first, then attention. */
+  getCapabilitySummary(): {
+    live: Array<{ id: string; name: string; affordance: string }>;
+    attention: Array<{ id: string; name: string; status: string; evidence?: string }>;
+    unverified: string[];
+  } {
+    const live: Array<{ id: string; name: string; affordance: string }> = [];
+    const attention: Array<{ id: string; name: string; status: string; evidence?: string }> = [];
+    const unverified: string[] = [];
+    for (const r of this.capabilityRecords.values()) {
+      if (r.status === 'live') live.push({ id: r.id, name: r.name, affordance: r.affordance });
+      else if (r.status === 'unknown' || r.status === 'unconfigured') unverified.push(r.name);
+      else attention.push({ id: r.id, name: r.name, status: r.status, evidence: r.evidence });
+    }
+    live.sort((a, b) => a.name.localeCompare(b.name));
+    return { live, attention, unverified };
+  }
+
+  // ── Capability gaps (noticed wants she cannot yet fulfill) ─────────
+
+  /** Record an expressed want she lacks the means for. Deduped by want. */
+  noteCapabilityGap(want: string): CapabilityGapRecord {
+    const key = want.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+    const existing = this.capabilityGaps.get(key);
+    const now = Date.now();
+    if (existing) {
+      existing.timesNoticed += 1;
+      existing.lastNoticedTs = now;
+      this.persist();
+      return existing;
+    }
+    const record: CapabilityGapRecord = {
+      id: `gap-${key}`,
+      want,
+      firstNoticedTs: now,
+      lastNoticedTs: now,
+      timesNoticed: 1,
+      status: 'open',
+    };
+    this.capabilityGaps.set(key, record);
+    if (this.capabilityGaps.size > this.maxCapabilityGaps) {
+      const oldest = [...this.capabilityGaps.entries()]
+        .sort((a, b) => a[1].lastNoticedTs - b[1].lastNoticedTs)[0];
+      if (oldest) this.capabilityGaps.delete(oldest[0]);
+    }
+    this.persist();
+    return record;
+  }
+
+  markGapProposed(key: string, proposalId: string): void {
+    const k = key.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+    const g = this.capabilityGaps.get(k);
+    if (g) { g.status = 'proposed'; g.proposalId = proposalId; this.persist(); }
+  }
+
+  resolveCapabilityGap(key: string): void {
+    const k = key.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+    const g = this.capabilityGaps.get(k);
+    if (g) { g.status = 'resolved'; this.persist(); }
+  }
+
+  getCapabilityGaps(): CapabilityGapRecord[] {
+    return [...this.capabilityGaps.values()].sort((a, b) => b.lastNoticedTs - a.lastNoticedTs);
+  }
+
   /**
    * Produce complete state snapshot for persistence checkpointing.
    */
@@ -578,6 +710,10 @@ export class PersistentSelfModel {
         consumedTotal: this.dreamConsumedTotal,
       },
       acquiredSkills: [...this.acquiredSkills],
+      capabilityManifest: {
+        capabilities: [...this.capabilityRecords.values()],
+        gaps: [...this.capabilityGaps.values()],
+      },
     };
   }
 
@@ -607,6 +743,17 @@ export class PersistentSelfModel {
 
     if (snapshot.acquiredSkills) {
       this.acquiredSkills = snapshot.acquiredSkills;
+    }
+
+    if (snapshot.capabilityManifest) {
+      this.capabilityRecords.clear();
+      for (const c of snapshot.capabilityManifest.capabilities ?? []) {
+        this.capabilityRecords.set(c.id, c);
+      }
+      this.capabilityGaps.clear();
+      for (const g of snapshot.capabilityManifest.gaps ?? []) {
+        this.capabilityGaps.set(g.id.replace(/^gap-/, ''), g);
+      }
     }
   }
 

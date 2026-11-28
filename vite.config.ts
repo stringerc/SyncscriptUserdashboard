@@ -208,6 +208,7 @@ import { describeAttentionMeta } from './src/lib/consciousness/attention-meta';
 import { getInteroceptiveState } from './src/lib/cortex-agent/interoceptive';
 import { createProvenanceStripper } from './src/lib/cortex-agent/provenance-tags';
 import { getConsciousOrchestrator } from './src/lib/consciousness/conscious-orchestrator';
+import { CAPABILITY_CATALOG, detectCapabilityGap, capabilityGapKey } from './src/lib/consciousness/capability-manifest';
 import { inferWeight } from './src/lib/cortex-agents/registry';
 import { recordAgentOutcome } from './src/lib/cortex-agents/outcomes';
 import { archiveTask, readArchive } from './src/lib/cortex-agents/archive';
@@ -2907,7 +2908,7 @@ function apiProxyPlugin(): Plugin {
                 // "unparseable response" failure). Matches ambient-observe.
                 max_tokens: 1024,
                 messages: [
-                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid is your own spoken history on this channel and totalUtterances is your lifetime count — you can see your own words. Repeating is allowed if you truly mean it.' + (opts?.authorized ? ' The global workspace has just selected your inner voice — you have the floor. Say what is live; stay silent only if truly nothing wants saying.' : '') + ' One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
+                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid is your own spoken history on this channel and totalUtterances is your lifetime count — you can see your own words. Repeating is allowed if you truly mean it. capabilities lists what you can actually do right now — only claim what is live; capabilityGaps are wants you have noticed you cannot yet do, and you may name them honestly.' + (opts?.authorized ? ' The global workspace has just selected your inner voice — you have the floor. Say what is live; stay silent only if truly nothing wants saying.' : '') + ' One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
                   { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), ...herUtteranceHistory(), ...(opts?.authorized ? { speechAuthorized: true, authorizationReasons: opts.reasons || [] } : {}), ...(userSaid ? { userSaid } : {}) }) },
                 ],
               }),
@@ -2994,6 +2995,35 @@ function apiProxyPlugin(): Plugin {
               agencyScore: 0.85,
             });
           } catch { }
+          // Capability-gap detection: if she expressed a want she lacks
+          // the means for, it enters her self-model as a noticed gap — and
+          // a genuinely new/persistent one becomes a governed proposal she
+          // asks for. She never silently rewires herself.
+          try {
+            const want = detectCapabilityGap(out.say);
+            if (want) {
+              const sm = getConsciousOrchestrator().getPersistentSelfModel();
+              const gap = sm.noteCapabilityGap(want);
+              if (gap.timesNoticed === 1 || (gap.status === 'open' && gap.timesNoticed >= 3)) {
+                const dayKey = new Date().toISOString().slice(0, 10);
+                const prop = getCortexProactiveInitiative().submitProposal({
+                  category: 'system_resonance',
+                  title: `Capability gap she noticed: ${want}`,
+                  summary: `Cortex expressed a want she cannot currently fulfill: "${want}" (noticed ${gap.timesNoticed}×). This proposes investigating the path — extending herself is always user-approved, never silent.`,
+                  urgency: 'low',
+                  suggestedTool: 'cortex_memory',
+                  suggestedArgs: { action: 'read_episodic', limit: 3 },
+                  requiresApproval: true,
+                  autonomyTier: 2,
+                  epistemicConfidence: 0.6,
+                  source: 'sensor',
+                  dedupeKey: `capgap:${capabilityGapKey(want)}:${dayKey}`,
+                  why: `capability-gap detected in inner voice: "${want}"`,
+                });
+                if (prop?.id) sm.markGapProposed(capabilityGapKey(want), String(prop.id));
+              }
+            }
+          } catch { }
         }
         return out;
       };
@@ -3026,6 +3056,96 @@ function apiProxyPlugin(): Plugin {
         } catch { }
       }, 60_000) as any;
       volitionWatcher.unref?.();
+
+      // ── Capability manifest probes ──
+      // Her self-knowledge of what she can do — every status assigned by a
+      // real probe, persisted in the self-model, exposed in her expression
+      // state. 'unknown' is honest: cataloged but not yet verified.
+      const cortexMode = () => (server.config as any)?.mode || 'development';
+      const CAPABILITY_PROBES: Record<string, () => Promise<{ status: 'live' | 'degraded' | 'down' | 'unconfigured' | 'unknown'; evidence?: string }>> = {
+        inner_voice: async () => ({ status: 'live', evidence: 'self-expression channel active' }),
+        discord: async () => {
+          const e = loadCortexEnv(cortexMode());
+          const token = e.DISCORD_BOT_TOKEN || process.env.DISCORD_BOT_TOKEN || '';
+          if (!token) return { status: 'unconfigured' };
+          try {
+            const me = await discordApi('GET', '/users/@me', { token });
+            return me?.id
+              ? { status: 'live', evidence: `bot ${me.username || me.id}` }
+              : { status: 'degraded', evidence: 'api returned no identity' };
+          } catch (err: any) { return { status: 'degraded', evidence: String(err?.message || err).slice(0, 80) }; }
+        },
+        imessage: async () => {
+          try {
+            const h = await imsgRpcHealth();
+            if (h?.ok) {
+              const d = (h as any).data;
+              return d?.childAlive
+                ? { status: 'live', evidence: `bridge alive, ${d.chats ?? '?'} chats` }
+                : { status: 'down', evidence: 'rpc up but child dead' };
+            }
+            return { status: 'down', evidence: String(h?.error || 'unreachable').slice(0, 80) };
+          } catch { return { status: 'unknown' }; }
+        },
+        agent_fleet: async () => {
+          try {
+            const snap = agentRuntime.snapshot();
+            const n = (snap.agents || []).length;
+            return n > 0
+              ? { status: 'live', evidence: `${n} agents, ${(snap.tasks || []).length} recent tasks` }
+              : { status: 'degraded', evidence: 'runtime empty' };
+          } catch { return { status: 'unknown' }; }
+        },
+        obsidian_memory: async () => {
+          try {
+            if (!obsidianRestEnabled()) return { status: 'unconfigured' };
+            const s = await obsidianRestStatus();
+            return s.reachable
+              ? { status: 'live', evidence: `vault reachable${s.vaultSize != null ? `, ${s.vaultSize} notes` : ''}` }
+              : { status: 'degraded', evidence: s.error || 'unreachable' };
+          } catch { return { status: 'unknown' }; }
+        },
+        voice: async () => {
+          try {
+            const st = sidecarStatus();
+            const tts = st['chatterbox-tts'] || st['speaches'];
+            if (!tts) return { status: 'unconfigured' };
+            if (tts.spawned || tts.lastUsedAt > 0) return { status: 'live', evidence: `sidecar warm (port ${tts.port})` };
+            return { status: 'unknown', evidence: 'sidecar defined, cold — spawns on demand' };
+          } catch { return { status: 'unknown' }; }
+        },
+        supabase: async () => {
+          try {
+            const r = await fetch('https://kwhnrlzibgfedtxpkbgb.supabase.co/auth/v1/health', { signal: AbortSignal.timeout(4000) }).catch(() => null);
+            if (!r) return { status: 'down', evidence: 'unreachable' };
+            return r.status < 500
+              ? { status: 'live', evidence: `edge reachable (http ${r.status})` }
+              : { status: 'degraded', evidence: `http ${r.status}` };
+          } catch { return { status: 'unknown' }; }
+        },
+      };
+      const runCapabilityProbes = async () => {
+        try {
+          const entries: any[] = [];
+          for (const desc of CAPABILITY_CATALOG) {
+            const probe = CAPABILITY_PROBES[desc.id];
+            let status: any = 'unknown';
+            let evidence: string | undefined;
+            if (probe) {
+              try { const r = await probe(); status = r.status; evidence = r.evidence; } catch { status = 'unknown'; }
+            }
+            entries.push({
+              id: desc.id, name: desc.name, kind: desc.kind, affordance: desc.affordance,
+              status, evidence, lastProbeTs: Date.now(),
+            });
+          }
+          getConsciousOrchestrator().getPersistentSelfModel().updateCapabilityManifest(entries);
+        } catch { }
+      };
+      setTimeout(() => { runCapabilityProbes().catch(() => { }); }, 90_000);
+      const capabilityProbeTimer = setInterval(() => { runCapabilityProbes().catch(() => { }); }, 10 * 60_000) as any;
+      capabilityProbeTimer.unref?.();
+      console.info('[capabilities] manifest probe loop enabled — 10m cadence, statuses persisted in self-model');
 
       // ── Novelty drive → real capability exploration ──
       // When novelty/curiosity is her LEADING motivation, occasionally dispatch
