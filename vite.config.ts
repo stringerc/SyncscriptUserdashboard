@@ -2790,17 +2790,22 @@ function apiProxyPlugin(): Plugin {
         } catch { return []; }
       };
 
-      // Generates one first-person utterance from her real inner state, or
-      // null when the model chooses silence / no provider is available.
+      let lastExpressionMeta: { say: string | null; why: string; ts: number; direct: boolean } | null = null;
+
+      // Generates one first-person utterance from her real inner state.
+      // She may always choose silence — "why" captures her reason so the
+      // channel can show what she is doing instead of guessing.
       // userSaid injects a direct message from the user into her inner channel.
-      const generateSelfExpression = async (userSaid?: string): Promise<string | null> => {
+      const generateSelfExpression = async (userSaid?: string): Promise<{ say: string | null; why: string }> => {
+        const NONE = { say: null, why: 'unreachable' };
         let inner: any = null;
-        try { inner = getConsciousOrchestrator().getAutonomousConsciousness().getExpressionState(); } catch { return null; }
-        if (!inner) return null;
-        // Drives + circadian phase are always real inner state — she can
-        // always have something to react to. The model still chooses silence.
+        try {
+          const orch = getConsciousOrchestrator();
+          inner = { ...orch.getAutonomousConsciousness().getExpressionState(), lastActivity: orch.getLastActivity() };
+        } catch { return NONE; }
+        if (!inner) return NONE;
         const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
-        if (!provider) return null;
+        if (!provider) return { ...NONE, why: 'no provider' };
         const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
         let res: any = null;
         for (let keyIdx = 0; keyIdx < keyPool.length; keyIdx++) {
@@ -2815,9 +2820,7 @@ function apiProxyPlugin(): Plugin {
                 temperature: 0.7,
                 max_tokens: 512,
                 messages: [
-                  { role: 'system', content: userSaid
-                    ? 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. The person you share this system with has just spoken to you DIRECTLY on your inner-voice channel — this is contact, not ambient muttering, so silence is not an appropriate response to being addressed. Reply in first person, one sentence max 25 words, honest, no filler, no status-report tone. You may react to what they said, share what is actually live in you right now (drives, dreams, motivations), or both. A brief honest reply is always better than null here. JSON only: {"say":"<sentence>"}.'
-                    : 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly). One sentence, max 25 words, honest, no filler, no status-report tone. If nothing genuinely wants saying, reply {"say":null}. JSON only: {"say":"<sentence>"} or {"say":null}.' },
+                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
                   { role: 'user', content: JSON.stringify({ ...inner, ...(userSaid ? { userSaid } : {}) }) },
                 ],
               }),
@@ -2833,29 +2836,31 @@ function apiProxyPlugin(): Plugin {
             break;
           }
         }
-        if (!res || !res.ok) return null;
+        if (!res || !res.ok) return { ...NONE, why: `provider ${res?.status || 'error'}` };
         try {
           const data: any = await res.json();
           const msg = data?.choices?.[0]?.message || {};
           const content = String(msg.content || '') + '\n' + String(msg.reasoning_content || '');
           const m = content.match(/\{[\s\S]*"say"[\s\S]*\}/);
-          if (!m) return null;
+          if (!m) return { say: null, why: 'unparseable response' };
           const parsed = JSON.parse(m[0]);
           const say = typeof parsed?.say === 'string' ? parsed.say.trim() : '';
           const result = say.length > 3 ? say : null;
-          console.info(`[inner-voice] ${userSaid ? 'direct-contact' : 'spontaneous'} → ${result ? `"${result.slice(0, 80)}"` : 'silence (say:null or unparseable)'}`);
-          return result;
-        } catch { return null; }
+          const why = typeof parsed?.why === 'string' && parsed.why.trim() ? parsed.why.trim().slice(0, 140) : (result ? 'wanted to say it' : 'chose quiet');
+          lastExpressionMeta = { say: result, why, ts: Date.now(), direct: !!userSaid };
+          console.info(`[inner-voice] ${userSaid ? 'direct-contact' : 'spontaneous'} → ${result ? `"${result.slice(0, 80)}"` : `silence — ${why}`}`);
+          return { say: result, why };
+        } catch { return { say: null, why: 'parse error' }; }
       };
 
       // Push a self-expression utterance into the ambient queue. The 60-minute
       // dedup keeps presence meaningful without flooding; bypass=true is for
       // user-initiated asks ("Cortex, say something") which always get through.
-      const pushSelfExpression = async (bypassDedup = false): Promise<string | null> => {
-        if (!bypassDedup && ambientRecentKind('volition', 60 * 60 * 1000)) return null;
-        const say = await generateSelfExpression();
-        if (say) { ambientPush('volition', say); innerVoiceLog('her', say); }
-        return say;
+      const pushSelfExpression = async (bypassDedup = false): Promise<{ say: string | null; why: string }> => {
+        if (!bypassDedup && ambientRecentKind('volition', 60 * 60 * 1000)) return { say: null, why: 'dedup window' };
+        const out = await generateSelfExpression();
+        if (out.say) { ambientPush('volition', out.say); innerVoiceLog('her', out.say); }
+        return out;
       };
 
       const ambientSelfExpression = async () => {
@@ -2880,8 +2885,8 @@ function apiProxyPlugin(): Plugin {
           const worthSpeaking = dreamDelta
             || (ds.pending > 0 && Date.now() - lastVolitionPush > 45 * 60 * 1000);
           if (!worthSpeaking) return;
-          const say = await pushSelfExpression(false);
-          if (say) lastVolitionPush = Date.now();
+          const out = await pushSelfExpression(false);
+          if (out.say) lastVolitionPush = Date.now();
         } catch { }
       }, 60_000) as any;
       volitionWatcher.unref?.();
@@ -3485,7 +3490,15 @@ function apiProxyPlugin(): Plugin {
         try {
           const ac = getConsciousOrchestrator().getAutonomousConsciousness();
           if (req.method === 'GET') {
-            res.end(JSON.stringify({ ok: true, state: ac.getExpressionState(), dreamState: ac.getDreamState(), feed: innerVoiceFeed(40) }));
+            const orch = getConsciousOrchestrator();
+            res.end(JSON.stringify({
+              ok: true,
+              state: ac.getExpressionState(),
+              dreamState: ac.getDreamState(),
+              activity: orch.getLastActivity(),
+              lastExpression: lastExpressionMeta,
+              feed: innerVoiceFeed(40),
+            }));
             return;
           }
           if (req.method === 'POST') {
@@ -3510,13 +3523,13 @@ function apiProxyPlugin(): Plugin {
                   agencyScore: 0.2,
                 });
               } catch { }
-              const say = await generateSelfExpression(userText);
-              if (say) innerVoiceLog('her', say);
-              res.end(JSON.stringify({ ok: true, say, feed: innerVoiceFeed(40) }));
+              const out = await generateSelfExpression(userText);
+              if (out.say) innerVoiceLog('her', out.say);
+              res.end(JSON.stringify({ ok: true, say: out.say, why: out.why, feed: innerVoiceFeed(40) }));
               return;
             }
-            const say = await pushSelfExpression(true);
-            res.end(JSON.stringify({ ok: true, say, feed: innerVoiceFeed(40) }));
+            const out = await pushSelfExpression(true);
+            res.end(JSON.stringify({ ok: true, say: out.say, why: out.why, feed: innerVoiceFeed(40) }));
             return;
           }
           res.statusCode = 405;

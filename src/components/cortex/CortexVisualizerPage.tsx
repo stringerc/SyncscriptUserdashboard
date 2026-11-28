@@ -496,6 +496,7 @@ export default function CortexVisualizerPage() {
   const [innerVoice, setInnerVoice] = useState<any>(null);
   const [innerInput, setInnerInput] = useState('');
   const [innerBusy, setInnerBusy] = useState(false);
+  const [innerWhy, setInnerWhy] = useState('');
   const [innerRecording, setInnerRecording] = useState(false);
   const innerPcmRef = useRef<PcmCapture | null>(null);
   const innerFeedSeenRef = useRef<number>(0);
@@ -555,6 +556,7 @@ export default function CortexVisualizerPage() {
       const j: any = await r.json();
       if (Array.isArray(j?.feed)) setInnerVoice((prev: any) => ({ ...(prev || {}), feed: j.feed }));
       const say = typeof j?.say === 'string' ? j.say.trim() : '';
+      setInnerWhy(say ? '' : String(j?.why || 'chose quiet'));
       if (say) cortexSpeak(say);
     } catch { }
     finally { setInnerBusy(false); }
@@ -2224,8 +2226,18 @@ export default function CortexVisualizerPage() {
               {Array.isArray(innerVoice.state.motivations) && innerVoice.state.motivations[0]
                 ? <div style={{ marginTop: 3 }}>leading drive: {innerVoice.state.motivations[0].type} → {String(innerVoice.state.motivations[0].targetAction || '').slice(0, 60)}</div>
                 : null}
+              {innerVoice?.activity?.intent
+                ? <div style={{ marginTop: 3, color: 'rgba(52,211,153,0.6)' }}>doing: {String(innerVoice.activity.intent).slice(0, 70)}</div>
+                : null}
             </div>
           ) : <div style={{ fontSize: 9.5, color: 'rgba(148,233,255,0.35)', marginBottom: 8 }}>loading her state…</div>}
+
+          {/* Her stated reason for silence — or what she said instead */}
+          {innerWhy && (
+            <div style={{ fontSize: 9.5, color: 'rgba(148,233,255,0.5)', fontStyle: 'italic', marginBottom: 8 }}>
+              she stayed quiet — {innerWhy}
+            </div>
+          )}
 
           {/* Live inner-voice feed — her spontaneous utterances + your messages */}
           <div style={{ maxHeight: 180, overflowY: 'auto', marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>

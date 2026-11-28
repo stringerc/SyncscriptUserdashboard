@@ -339,7 +339,18 @@ export class ConsciousOrchestrator {
     };
 
     this.recordCycleHistory(cycleOutcome);
+    const sel = cycleOutcome.action.selectedAction;
+    this.lastActivity = sel
+      ? { intent: sel.intent, name: sel.name, ts: Date.now() }
+      : { intent: 'deliberating — no action selected this cycle', name: 'idle', ts: Date.now() };
     return cycleOutcome;
+  }
+
+  private lastActivity: { intent: string; name: string; ts: number } | null = null;
+
+  /** What she was doing on her last gamma cycle — for inner-voice context. */
+  getLastActivity(): { intent: string; name: string; ts: number } | null {
+    return this.lastActivity;
   }
 
   private async perceiveOpenClawEnvironment(): Promise<SensoryState> {
