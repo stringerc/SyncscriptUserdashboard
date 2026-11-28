@@ -1188,11 +1188,11 @@ interface Task {
   title: string;
   priority: string;
   energyLevel?: string;
-  estimatedTime: string;
+  estimatedTime?: string;
   progress?: number;
-  tags: string[];
-  dueDate: string;
-  aiSuggestion?: string;
+  tags?: string[];
+  dueDate?: string;
+  aiSuggestion?: string | { day: string; time: string; reason: string };
   completed: boolean;
 }
 

@@ -12,6 +12,8 @@ export interface UserProfile {
   dailyStreak: number;
   // Energy readiness override (0-100) - if null, calculate from circadian rhythm
   energyReadinessOverride: number | null;
+  // Optional free-text status shown when status is 'custom' (or overrides label)
+  customStatus?: string;
 }
 
 interface UserProfileContextType {

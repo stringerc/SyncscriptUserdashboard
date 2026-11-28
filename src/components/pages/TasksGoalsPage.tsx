@@ -1722,20 +1722,35 @@ export function ProjectsPage() {
       );
 }
 
+interface TaskSubtaskItem {
+  id: string;
+  title: string;
+  completed: boolean;
+  completedBy?: string | null;
+  completedAt?: string | null;
+  assignedTo?: { name: string, image?: string, fallback?: string } | { name: string, image?: string, fallback?: string }[];
+  steps?: { id?: string, title: string, completed?: boolean, assignedTo?: any, resources?: any[] }[];
+  resources?: any[];
+}
+
 interface Task {
   id: string;
   title: string;
   description?: string;
   priority: string;
-  energyLevel: string;
-  estimatedTime: string;
-  progress: number;
-  tags: string[];
-  dueDate: string;
+  energyLevel?: string;
+  estimatedTime?: string;
+  progress?: number;
+  tags?: string[];
+  dueDate?: string;
+  team?: string;
+  archived?: boolean;
+  archivedAt?: string;
   aiSuggestion?: string | { day: string; time: string; reason: string };
   completed: boolean;
-  collaborators?: { name: string, image: string, fallback: string, progress: number, animationType: 'glow' | 'pulse' | 'heartbeat' | 'bounce' | 'wiggle' | 'shake' }[];
-  subtasks?: { id: string, title: string, completed: boolean, completedBy: string | null, completedAt: string | null, assignedTo?: { name: string, image: string, fallback: string } }[];
+  collaborators?: { name: string, image?: string, fallback?: string, progress?: number, animationType?: string }[];
+  subtasks?: TaskSubtaskItem[];
+  milestones?: any[];
   activity?: { user: string, action: string, detail: string, time: string }[];
 }
 

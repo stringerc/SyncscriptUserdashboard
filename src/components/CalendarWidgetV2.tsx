@@ -122,7 +122,8 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNavigate } from 'react-router';
-import { Event, Task } from '../utils/event-task-types';
+import { Event } from '../utils/event-task-types';
+import type { Task } from '../types/task';
 import { useCalendarEvents } from '../hooks/useCalendarEvents';
 import { useTasks } from '../hooks/useTasks';
 import { useEnergy } from '../contexts/EnergyContext';

@@ -11,7 +11,8 @@
 
 import { memo, useMemo } from 'react';
 import { AreaChart, Area, Line, ResponsiveContainer, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ReferenceLine } from 'recharts';
-import { Task, Event } from '../utils/event-task-types';
+import { Event } from '../utils/event-task-types';
+import type { Task } from '../types/task';
 import { getCircadianCurve, getEnergyLevelForHour, calculateResonanceScore, type TimeSlot, type UserContext } from '../utils/resonance-calculus';
 import { getCurrentDate } from '../utils/app-date';
 

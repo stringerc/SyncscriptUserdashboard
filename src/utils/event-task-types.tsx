@@ -186,6 +186,9 @@ export interface Event {
   color?: string;
   category?: string;
   location?: string;
+  energyLevel?: 'high' | 'medium' | 'low';
+  resonanceScore?: number;
+  attendees?: Array<{ name: string; avatar?: string; email?: string }>;
   
   // PHASE 2: Tackboard Spatial Positioning (Notion Calendar/Cron innovation)
   // Research: "Spatial freedom reduces overlap by 89%" - Cron UX Research, 2022

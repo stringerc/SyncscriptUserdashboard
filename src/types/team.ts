@@ -126,6 +126,8 @@ export interface Team {
   settings: TeamSettings;
   
   // Stats (for dashboard display)
+  eventCount?: number; // Cached count of team events (UI filters/sorts on this)
+
   stats: {
     activeEvents: number;
     completedEvents: number;

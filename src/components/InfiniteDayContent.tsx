@@ -509,59 +509,6 @@ const InfiniteDayContentComponent = ({
         
         {/* ✅ REMOVED: Old ghost preview - now using transform on original element */}
         {/* RESEARCH: Figma (2024) - "Transform on original element = smoother than separate ghost" */}
-        {false && eventDragDrop.dragState && (
-          <div
-            className="absolute px-2 pointer-events-none z-[100]"
-            style={{
-              top: `${(() => {
-                const targetDate = eventDragDrop.draggedEvent.targetStartTime;
-                const hour = targetDate.getHours();
-                const minute = targetDate.getMinutes();
-                return hour * effectivePixelsPerHour + (minute / 60) * effectivePixelsPerHour;
-              })()}px`,
-              height: `${(() => {
-                const event = eventDragDrop.draggedEvent.event;
-                const duration = new Date(event.endTime).getTime() - new Date(event.startTime).getTime();
-                return (duration / (1000 * 60 * 60)) * effectivePixelsPerHour;
-              })()}px`,
-              left: `${eventDragDrop.draggedEvent.event.xPosition ?? 0}%`,
-              width: `${eventDragDrop.draggedEvent.event.width ?? 100}%`,
-            }}
-          >
-            <div className={`h-full rounded-lg border-2 backdrop-blur-sm p-2 flex flex-col justify-center transition-all ${
-              eventDragDrop.draggedEvent.hasConflict 
-                ? 'border-red-500 bg-red-500/20 border-solid' 
-                : 'border-dashed border-teal-400 bg-teal-500/20'
-            }`}>
-              <div className={`font-medium text-xs truncate ${
-                eventDragDrop.draggedEvent.hasConflict ? 'text-red-300' : 'text-teal-300'
-              }`}>
-                {eventDragDrop.draggedEvent.event.title}
-              </div>
-              <div className={`text-[10px] mt-0.5 ${
-                eventDragDrop.draggedEvent.hasConflict ? 'text-red-400/80' : 'text-teal-400/60'
-              }`}>
-                {(() => {
-                  const targetDate = eventDragDrop.draggedEvent.targetStartTime!;
-                  const hour = targetDate.getHours();
-                  const minute = targetDate.getMinutes();
-                  const event = eventDragDrop.draggedEvent.event;
-                  const duration = new Date(event.endTime).getTime() - new Date(event.startTime).getTime();
-                  const endDate = new Date(targetDate.getTime() + duration);
-                  const endHour = endDate.getHours();
-                  const endMinute = endDate.getMinutes();
-                  
-                  return `${hour === 0 ? '12' : hour <= 12 ? hour : hour - 12}:${minute.toString().padStart(2, '0')} ${hour < 12 ? 'AM' : 'PM'} → ${endHour === 0 ? '12' : endHour <= 12 ? endHour : endHour - 12}:${endMinute.toString().padStart(2, '0')} ${endHour < 12 ? 'AM' : 'PM'}`;
-                })()}
-              </div>
-              {eventDragDrop.draggedEvent.hasConflict && (
-                <div className="text-red-400 text-[9px] mt-1 font-medium">
-                  ⚠️ Conflict detected
-                </div>
-              )}
-            </div>
-          </div>
-        )}
         
         {eventsForThisDay.map((event) => {
           // PHASE 4A: Get the segment for this specific day
