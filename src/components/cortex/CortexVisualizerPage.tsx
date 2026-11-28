@@ -27,6 +27,7 @@ import { getCortexProactiveInitiative } from '../../lib/cortex-proactive-initiat
 import { startBecomingLoop } from '../../lib/cortex-becoming-loop';
 import { agentsClient } from '../../lib/cortex-agents-client';
 import { cortexSpeak } from '../../lib/cortex-speech';
+import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
 import { getGlobeEmbedUrl, configureGlobeBase, GLOBE_MODE_EVENT, setGlobeAvailable } from '../../lib/cortex-globe';
 import { neuroAudio } from '../../lib/cortex-neuro-audio';
 import { cortexWebcamParallax, type HandPinchState } from '../../lib/cortex-webcam-parallax';
@@ -1396,6 +1397,21 @@ export default function CortexVisualizerPage() {
   const fmtElapsed = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   const [gevOrigin, setGevOrigin] = useState('http://127.0.0.1:5180');
   const voiceBusy = payload.state === 'thinking' || payload.state === 'working' || queueDepth > 0;
+  const voiceBusyRef = useRef(voiceBusy);
+  voiceBusyRef.current = voiceBusy;
+
+  // Proactive voice on the visualizer itself — without this, ambient/volition
+  // notices only spoke when /cortex or /cortex/chat was open. Leader election
+  // in the service keeps exactly one surface originating speech; announce()
+  // still works here because the shared cooldown dedupes across tabs.
+  useEffect(() => {
+    cortexProactiveVoice.start({
+      speak: (text) => cortexSpeak(text),
+      isBusy: () => voiceBusyRef.current,
+    });
+    return () => cortexProactiveVoice.stop();
+  }, []);
+
   const navCollapsed = faceMode === 'core' && !mapMode && !navExpanded;
 
   return (
