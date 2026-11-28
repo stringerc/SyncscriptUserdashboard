@@ -35,16 +35,6 @@ export interface ComputationalSleepOutcome {
   timestamp: number;
 }
 
-export interface DreamInsight {
-  id: string;
-  /** Simulated counterfactual recombination of a real autobiographical episode. */
-  narrative: string;
-  sourceEpisodeId?: string;
-  generatedAt: number;
-  /** Set when a waking voluntary action has consumed this insight. */
-  consumed: boolean;
-}
-
 export interface AutonomousWakeOutcome {
   phase: CircadianPhase;
   opportunitiesDetected: string[];
@@ -65,16 +55,11 @@ export class AutonomousConsciousness {
   private manualPhaseOverride: CircadianPhase | null = null;
 
   /**
-   * Dream buffer — counterfactual recombinations generated during sleep.
-   * Unlike the previous hardcoded narratives, these are derived from real
-   * autobiographical episodes and high-salience affective tags, and they
-   * are LOAD-BEARING: the next voluntary action consumes the oldest
-   * pending insight (see generateVoluntaryAction).
+   * Dream buffer lives in the PersistentSelfModel — it persists across
+   * restarts via the self-model snapshot, so sleep→wake continuity
+   * survives process lifecycles. Written by executeSleepCycle, consumed
+   * by generateVoluntaryAction.
    */
-  private dreamInsights: DreamInsight[] = [];
-  private dreamsGeneratedTotal = 0;
-  private dreamsConsumedTotal = 0;
-  private readonly maxDreamInsights = 24;
 
   constructor(
     private affectiveSystem: AffectiveSystem,
@@ -186,20 +171,14 @@ export class AutonomousConsciousness {
       .filter((t) => t.salienceWeight > 0.8)
       .slice(0, 3);
     const dreamNarratives = this.generateDreams(episodes, salientTags);
-
-    for (const dream of dreamNarratives) {
-      this.dreamInsights.push({
-        id: `dream-${Date.now()}-${this.dreamsGeneratedTotal}`,
-        narrative: dream.narrative,
-        sourceEpisodeId: dream.sourceEpisodeId,
+    this.selfModel.addDreamInsights(
+      dreamNarratives.map((d, i) => ({
+        id: `dream-${Date.now()}-${i}`,
+        narrative: d.narrative,
+        sourceEpisodeId: d.sourceEpisodeId,
         generatedAt: Date.now(),
-        consumed: false,
-      });
-      this.dreamsGeneratedTotal++;
-    }
-    if (this.dreamInsights.length > this.maxDreamInsights) {
-      this.dreamInsights = this.dreamInsights.slice(-this.maxDreamInsights);
-    }
+      })),
+    );
 
     // 4. Free energy reduction
     const freeEnergyReducedNats = Number((0.15 + episodesConsolidatedCount * 0.05).toFixed(4));
@@ -263,13 +242,10 @@ export class AutonomousConsciousness {
 
   /**
    * Dream buffer observability — pending (unconsumed) vs lifetime totals.
+   * Backed by the persisted self-model dream state.
    */
   getDreamState(): { pending: number; generated: number; consumed: number } {
-    return {
-      pending: this.dreamInsights.filter((d) => !d.consumed).length,
-      generated: this.dreamsGeneratedTotal,
-      consumed: this.dreamsConsumedTotal,
-    };
+    return this.selfModel.getDreamStats();
   }
 
   /**
@@ -300,12 +276,9 @@ export class AutonomousConsciousness {
 
     // Dreams are load-bearing: the oldest pending dream insight is consumed
     // by the next voluntary action, biasing its rationale and parameters.
-    // This is the waking-side causal efficacy of the sleep cycle.
-    const pendingDream = this.dreamInsights.find((d) => !d.consumed);
-    if (pendingDream) {
-      pendingDream.consumed = true;
-      this.dreamsConsumedTotal++;
-    }
+    // This is the waking-side causal efficacy of the sleep cycle. The buffer
+    // is persisted in the self-model, so dreams survive restarts.
+    const pendingDream = this.selfModel.consumeNextDreamInsight();
 
     return {
       id: `voluntary-${leading.type}-${Date.now()}`,
@@ -347,7 +320,7 @@ export class AutonomousConsciousness {
       opportunitiesDetected,
       voluntaryActionFormulated: voluntaryAction,
       anticipatedSurpriseMinimization: voluntaryAction ? 0.35 * ultradian.cognitiveCapacityMultiplier : 0.05,
-      dreamInsightsPending: this.dreamInsights.filter((d) => !d.consumed).length,
+      dreamInsightsPending: this.selfModel.getPendingDreamInsights().length,
       timestamp: Date.now(),
     };
   }

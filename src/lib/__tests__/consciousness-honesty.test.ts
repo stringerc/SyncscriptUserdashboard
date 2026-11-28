@@ -16,6 +16,7 @@ import { ConsciousnessBus } from '../consciousness/consciousness-bus';
 import { AffectiveSystem } from '../consciousness/affective-valence';
 import { PersistentSelfModel } from '../consciousness/persistent-self-model';
 import { AutonomousConsciousness } from '../consciousness/autonomous-consciousness';
+import { resetIntegratedInformation } from '../integrated-information';
 
 describe('Integration index (honest proxy, not IIT Φ)', () => {
   it('single-source bid field measures low integration', () => {
@@ -98,4 +99,44 @@ describe('Dreams are real and load-bearing', () => {
     // At most one insight consumed per voluntary action.
     expect(after.consumed).toBeLessThanOrEqual(before.pending);
   });
+
+  it('dream insights survive a self-model snapshot round-trip (restart continuity)', () => {
+    const sm = new PersistentSelfModel();
+    sm.addDreamInsights([{
+      id: 'dream-persist-1',
+      narrative: 'Counterfactual recombination of a real episode',
+      generatedAt: Date.now(),
+    }]);
+
+    const snapshot = sm.getSnapshot();
+    const restored = new PersistentSelfModel();
+    restored.restoreFromSnapshot(snapshot);
+
+    const pending = restored.getPendingDreamInsights();
+    expect(pending).toHaveLength(1);
+    expect(pending[0].narrative).toContain('Counterfactual recombination');
+    expect(pending[0].consumed).toBe(false);
+    expect(restored.getDreamStats().generated).toBe(1);
+  });
+});
+
+describe('Real IIT Φ measurement (MIP-based, integrated-information.ts)', () => {
+  it('kernel feeds module-activity samples and computes Φ after warmup', async () => {
+    resetIntegratedInformation();
+    const kernel = new ConsciousnessKernel();
+
+    // Warm up: 55 cycles crosses the 50-cycle IIT compute interval.
+    for (let i = 0; i < 55; i++) {
+      await kernel.step({ probe: i, tick: i });
+    }
+
+    const result = kernel.getIitResult();
+    expect(result).not.toBeNull();
+    expect(result!.moduleCount).toBeGreaterThanOrEqual(2);
+    expect(result!.sampleCount).toBeGreaterThanOrEqual(10);
+    expect(result!.phi).toBeGreaterThanOrEqual(0);
+    // PhiResult carries the honest MIP diagnostics.
+    expect(result!.minimumInformationPartition).toHaveProperty('partitionA');
+    expect(result!.confidenceInterval[0]).toBeLessThanOrEqual(result!.confidenceInterval[1]);
+  }, 30000);
 });

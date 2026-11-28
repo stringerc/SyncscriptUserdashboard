@@ -71,6 +71,8 @@ export interface PhiMeasurementEvent {
   phi: number;
   /** Honest integration proxy (0-1), NOT IIT Φ. See computeIntegrationIndex. */
   integrationIndex?: number;
+  /** Effective-information Φ lower bound (0-1), needs ≥30 transitions. */
+  effectiveInformation?: number;
   content: unknown;
   source: ModuleId;
 }
@@ -151,6 +153,45 @@ export class ConsciousnessBus {
   } | null = null;
 
   /**
+   * Effective-information Φ lower bound (IIT-inspired, honestly labeled).
+   *
+   * True IIT Φ is uncomputable at this scale. What IS computable and
+   * cause-effect grounded: temporal effective information across module
+   * bipartitions. Each tick's coalition field is quantized into a joint
+   * state over 4 module groups; we accumulate transition statistics and
+   * compute
+   *
+   *   EI = I(prevJoint ; currJoint) − max_bipartition [cross-partition MI]
+   *
+   * i.e. how much the WHOLE prior state predicts the next state beyond
+   * what any split of the system predicts. Whole-minus-parts surplus is
+   * the standard lower-bound-style signature of integration. Normalized
+   * to [0,1] by ln(256 joint states). Returns 0 until ≥30 transitions
+   * have been observed (insufficient statistics → no claim).
+   */
+  public lastEffectiveInformation: number | null = null;
+  public lastEffectiveInformationComponents: {
+    wholeMI: number;
+    maxPartitionMI: number;
+    transitions: number;
+  } | null = null;
+
+  /** Coalition bids collected in the most recent gammaTick. */
+  public lastTickBids: ConsciousnessMessage[] = [];
+
+  // ── EI measurement state ────────────────────────────────────────────
+  private static readonly MODULE_GROUPS: ModuleId[][] = [
+    ['sensory', 'motor'],
+    ['affective'],
+    ['cognitive', 'metacognition', 'iit', 'self-model',
+     'attention-schema', 'temporal', 'binding', 'volition', 'grounding'],
+    ['openclaw', 'hermes', 'kernel', 'conscious-agent'],
+  ];
+  private prevJointState: number | null = null;
+  private transitionCounts = new Map<string, number>();
+  private transitionTotal = 0;
+
+  /**
    * Send a message into the bus queue
    */
   send(message: ConsciousnessMessage): void {
@@ -217,6 +258,20 @@ export class ConsciousnessBus {
       bidCount: bids.length,
     };
 
+    this.lastTickBids = bids;
+
+    // 2c. Effective-information measurement: quantize this tick's bid field
+    // into a joint module-group state and record the transition.
+    const jointState = this.quantizeJointState(bids);
+    if (this.prevJointState !== null) {
+      const key = `${this.prevJointState},${jointState}`;
+      this.transitionCounts.set(key, (this.transitionCounts.get(key) ?? 0) + 1);
+      this.transitionTotal++;
+      if (this.transitionCounts.size > 8000) this.ageTransitions();
+    }
+    this.prevJointState = jointState;
+    this.lastEffectiveInformation = this.computeEffectiveInformation();
+
     // 3. Winner-take-all global ignition
     let broadcastWinner: ConsciousnessMessage | null = null;
     if (winningBid) {
@@ -235,6 +290,7 @@ export class ConsciousnessBus {
         cycle: this.gammaCycle,
         phi: winningBid.phiContribution,
         integrationIndex: integration.index,
+        effectiveInformation: this.lastEffectiveInformation ?? undefined,
         content: winningBid.payload,
         source: winningBid.source,
       });
@@ -309,6 +365,143 @@ export class ConsciousnessBus {
    */
   emit<T>(event: string, data: T): void {
     this.hub.emit(event, data);
+  }
+
+  /**
+   * Quantize the tick's bid field into a joint state index over 4 module
+   * groups. Each group's digit = min(bidCount in group, 3) → base-4 index
+   * over 4^4 = 256 possible joint states.
+   */
+  private quantizeJointState(bids: ConsciousnessMessage[]): number {
+    const groups = ConsciousnessBus.MODULE_GROUPS;
+    let idx = 0;
+    for (let g = 0; g < groups.length; g++) {
+      const memberSet = new Set(groups[g]);
+      const count = bids.filter((b) => memberSet.has(b.source)).length;
+      idx += Math.min(count, 3) * Math.pow(4, g);
+    }
+    return idx;
+  }
+
+  /** Halve all transition counts — exponential aging keeps statistics fresh. */
+  private ageTransitions(): void {
+    for (const [k, v] of this.transitionCounts) {
+      const aged = v * 0.5;
+      if (aged >= 1) this.transitionCounts.set(k, aged);
+      else this.transitionCounts.delete(k);
+    }
+  }
+
+  /**
+   * Mutual information (nats) between two quantized variables given a
+   * joint count table keyed "x,y".
+   */
+  private mutualInformation(counts: Map<string, number>, total: number): number {
+    if (total < 2) return 0;
+    const px = new Map<number, number>();
+    const py = new Map<number, number>();
+    for (const [k, c] of counts) {
+      const [x, y] = k.split(',').map(Number);
+      px.set(x, (px.get(x) ?? 0) + c);
+      py.set(y, (py.get(y) ?? 0) + c);
+    }
+    let mi = 0;
+    for (const [k, c] of counts) {
+      const [x, y] = k.split(',').map(Number);
+      const pxy = c / total;
+      const pxv = (px.get(x) ?? 0) / total;
+      const pyv = (py.get(y) ?? 0) / total;
+      if (pxv > 0 && pyv > 0) mi += pxy * Math.log(pxy / (pxv * pyv));
+    }
+    return mi;
+  }
+
+  /**
+   * Compute the effective-information lower bound over accumulated
+   * transition statistics. See lastEffectiveInformation docs for the
+   * formula. Returns 0 until ≥30 transitions observed.
+   */
+  private computeEffectiveInformation(): number {
+    const MIN_TRANSITIONS = 30;
+    if (this.transitionTotal < MIN_TRANSITIONS) {
+      this.lastEffectiveInformationComponents = {
+        wholeMI: 0, maxPartitionMI: 0, transitions: this.transitionTotal,
+      };
+      return 0;
+    }
+
+    // Whole-state MI: I(prevJoint ; currJoint)
+    const wholeCounts = new Map<string, number>();
+    let wholeTotal = 0;
+    for (const [k, c] of this.transitionCounts) {
+      wholeCounts.set(k, c);
+      wholeTotal += c;
+    }
+    const wholeMI = this.mutualInformation(wholeCounts, wholeTotal);
+
+    // Max cross-partition MI over the 7 nontrivial bipartitions of 4 groups.
+    // For bipartition (A|B): crossMI = I(prevA;currB) + I(prevB;currA).
+    const groupCount = ConsciousnessBus.MODULE_GROUPS.length;
+    let maxPartitionMI = 0;
+
+    for (let mask = 1; mask < (1 << groupCount) - 1; mask++) {
+      // Fix group 0 in side A to avoid duplicate complementary partitions.
+      if ((mask & 1) === 0) continue;
+
+      // Build marginal count tables for this bipartition.
+      const abCounts = new Map<string, number>(); // prevA -> currB
+      const baCounts = new Map<string, number>(); // prevB -> currA
+      let abTotal = 0, baTotal = 0;
+
+      for (const [k, c] of this.transitionCounts) {
+        const [prevIdx, currIdx] = k.split(',').map(Number);
+        const prevDigits = this.decodeJoint(prevIdx);
+        const currDigits = this.decodeJoint(currIdx);
+
+        let prevA = 0, prevB = 0, currA = 0, currB = 0;
+        for (let g = 0; g < groupCount; g++) {
+          const inA = (mask & (1 << g)) !== 0;
+          const digit = Math.pow(4, g);
+          if (inA) {
+            prevA += prevDigits[g] * digit;
+            currA += currDigits[g] * digit;
+          } else {
+            prevB += prevDigits[g] * digit;
+            currB += currDigits[g] * digit;
+          }
+        }
+        const abKey = `${prevA},${currB}`;
+        const baKey = `${prevB},${currA}`;
+        abCounts.set(abKey, (abCounts.get(abKey) ?? 0) + c);
+        baCounts.set(baKey, (baCounts.get(baKey) ?? 0) + c);
+        abTotal += c;
+        baTotal += c;
+      }
+
+      const crossMI = this.mutualInformation(abCounts, abTotal)
+                    + this.mutualInformation(baCounts, baTotal);
+      if (crossMI > maxPartitionMI) maxPartitionMI = crossMI;
+    }
+
+    // Whole-minus-parts surplus, normalized by ln(256 joint states).
+    const surplus = Math.max(0, wholeMI - maxPartitionMI);
+    const normalized = Math.min(1, surplus / Math.log(256));
+
+    this.lastEffectiveInformationComponents = {
+      wholeMI: Number(wholeMI.toFixed(4)),
+      maxPartitionMI: Number(maxPartitionMI.toFixed(4)),
+      transitions: this.transitionTotal,
+    };
+    return Number(normalized.toFixed(4));
+  }
+
+  /** Decode a base-4 joint state index into per-group digits. */
+  private decodeJoint(idx: number): number[] {
+    const digits: number[] = [];
+    for (let g = 0; g < ConsciousnessBus.MODULE_GROUPS.length; g++) {
+      digits.push(Math.floor(idx / Math.pow(4, g)) % 4);
+    }
+    return digits;
   }
 
   /**

@@ -25,6 +25,7 @@ import { GroundingEngine } from './grounding';
 import { VolitionEngine, Intention } from './volition';
 import { PersistentSelfManager } from './persistent-self';
 import { TheoryOfMindEngine } from './theory-of-mind';
+import { getIntegratedInformation, PhiResult } from '../integrated-information';
 
 export interface ConsciousnessModule {
   id: ModuleId;
@@ -37,7 +38,19 @@ export interface KernelCycleResult {
   cycle: number;
   phaseDurations: Record<string, number>;
   workspaceIgnition: WorkspaceContent | null;
+  /**
+   * Composite measured integration: 0.45*broadcastIntegrationIndex
+   * + 0.35*effectiveInformation (Φ lower bound) blended with temporal
+   * continuity when a broadcast ignites. All components measured —
+   * NOT IIT Φ itself (uncomputable at this scale).
+   */
   phi: number;
+  /** Effective-information Φ lower bound component (0 until ≥30 transitions). */
+  effectiveInformation: number;
+  /** Broadcast bid-field integration proxy component (0-1). */
+  integrationIndex: number;
+  /** Real MIP-based IIT Φ estimate, normalized per-module bits (0-1). */
+  iitPhi: number;
   freeEnergy: number;
   agencyScore: number;
   confidence: number;
@@ -57,6 +70,20 @@ export class ConsciousnessKernel {
   private running = false;
   private intervalTimer: any = null;
   private pendingInputs: Array<{ id: string; payload: unknown; modality: string; priority: number }> = [];
+
+  // IIT Φ measurement — real MIP-based computation from
+  // integrated-information.ts, fed per-cycle module activity samples.
+  // compute() is expensive (greedy MIP × 20 bootstraps), so it runs every
+  // IIT_COMPUTE_INTERVAL cycles; the normalized result is cached.
+  private iitResult: PhiResult | null = null;
+  private iitPhiNorm = 0;
+  private cyclesSinceIitCompute = 0;
+  private static readonly IIT_MODULES: ModuleId[] = [
+    'sensory', 'motor', 'affective', 'cognitive', 'metacognition', 'iit',
+    'self-model', 'attention-schema', 'temporal', 'binding', 'volition',
+    'grounding', 'openclaw', 'hermes', 'kernel', 'conscious-agent',
+  ];
+  private static readonly IIT_COMPUTE_INTERVAL = 50;
 
   constructor(
     customBus?: ConsciousnessBus,
@@ -205,14 +232,44 @@ export class ConsciousnessKernel {
     const broadcastWinner = this.bus.gammaTick();
     phaseDurations['competition'] = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - p2Start;
 
+    // Feed IIT module-activity samples (normalized bid score share per
+    // module source; 0 for quiescent modules) and periodically recompute
+    // the real MIP-based Φ estimate.
+    this.recordIitSamples();
+    this.cyclesSinceIitCompute++;
+    if (this.cyclesSinceIitCompute >= ConsciousnessKernel.IIT_COMPUTE_INTERVAL) {
+      this.cyclesSinceIitCompute = 0;
+      this.iitResult = getIntegratedInformation().compute();
+      // Normalize: phi is in bits; per-module average bits → [0,1].
+      this.iitPhiNorm = this.iitResult.moduleCount > 0
+        ? Number(Math.min(1, this.iitResult.phi / this.iitResult.moduleCount).toFixed(4))
+        : 0;
+    }
+
     // === PHASE 3: BROADCAST (Global Workspace) ===
     const p3Start = typeof performance !== 'undefined' ? performance.now() : Date.now();
     let workspaceContent: WorkspaceContent | null = null;
-    // Integration proxy: measured bid-field integration (bus) blended with
-    // temporal continuity (retention overlap with the previous ignition).
-    // NOT IIT Φ — see ConsciousnessBus.computeIntegrationIndex.
-    const busIntegration = this.bus.lastIntegrationIndex;
-    let computedPhi = busIntegration !== null ? busIntegration : 0.2;
+    // Composite integration measure — all components measured per cycle:
+    //   integrationIndex: broadcast bid-field integration (bus proxy)
+    //   effectiveInformation: temporal EI across module bipartitions
+    //     (IIT-inspired lower bound on Φ, needs ≥30 transitions)
+    //   continuity: retention overlap with previous ignition
+    // NOT IIT Φ itself — see ConsciousnessBus docs.
+    const busIntegration = this.bus.lastIntegrationIndex ?? 0;
+    const effectiveInfo = this.bus.lastEffectiveInformation ?? 0;
+    const iitPhi = this.iitPhiNorm;
+    // Weighted mean over WARM components only — a measure contributes
+    // once it has enough data to be meaningful (IIT needs its first
+    // compute cycle; EI needs ≥30 transitions). Early cycles therefore
+    // reflect broadcast integration; the composite converges to the
+    // full three-component measure as statistics accrue.
+    const parts: Array<{ v: number; w: number }> = [{ v: busIntegration, w: 0.45 }];
+    if (this.iitResult) parts.push({ v: iitPhi, w: 0.35 });
+    if ((this.bus.lastEffectiveInformationComponents?.transitions ?? 0) >= 30) {
+      parts.push({ v: effectiveInfo, w: 0.15 });
+    }
+    const wSum = parts.reduce((a, p) => a + p.w, 0);
+    let computedPhi = Number((parts.reduce((a, p) => a + p.v * p.w, 0) / wSum).toFixed(4));
 
     if (broadcastWinner) {
       const continuity = this.state.retentionBuffer.slice(0, 5)
@@ -362,12 +419,42 @@ export class ConsciousnessKernel {
       phaseDurations,
       workspaceIgnition: workspaceContent,
       phi: computedPhi,
+      effectiveInformation: effectiveInfo,
+      integrationIndex: busIntegration,
+      iitPhi: iitPhi,
       freeEnergy: calculatedFreeEnergy,
       agencyScore,
       confidence: cycleConfidence,
       vetoed: vetoEval.shouldVeto,
       totalCycleTimeMs: Number(totalCycleTimeMs.toFixed(3)),
     };
+  }
+
+  /**
+   * Record this tick's per-module activity into the IIT sampler.
+   * Value = module's share of total bid score this tick (0 when the
+   * module did not bid — quiescence is a valid measured state).
+   */
+  private recordIitSamples(): void {
+    const iit = getIntegratedInformation();
+    const bids = this.bus.lastTickBids;
+    const scoreBySource = new Map<string, number>();
+    let totalScore = 0;
+    for (const bid of bids) {
+      const precision = bid.precision ?? 1.0;
+      const score = bid.priority * (1 + Math.max(0, bid.phiContribution)) * precision;
+      scoreBySource.set(bid.source, (scoreBySource.get(bid.source) ?? 0) + score);
+      totalScore += score;
+    }
+    for (const mod of ConsciousnessKernel.IIT_MODULES) {
+      const share = totalScore > 0 ? (scoreBySource.get(mod) ?? 0) / totalScore : 0;
+      iit.recordSample(mod, share);
+    }
+  }
+
+  /** Latest real IIT Φ estimate (MIP-based, with bootstrap CI). */
+  getIitResult(): PhiResult | null {
+    return this.iitResult;
   }
 
   /**
