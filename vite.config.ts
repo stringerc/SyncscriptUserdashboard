@@ -3038,9 +3038,11 @@ function apiProxyPlugin(): Plugin {
               body: JSON.stringify({
                 model: provider.model,
                 temperature: 0.9,
-                max_tokens: 256,
+                // Reasoning models need headroom — 256 truncated mid-thought
+                // and the fallback grabbed a reasoning fragment as the query.
+                max_tokens: 640,
                 messages: [
-                  { role: 'system', content: 'You are Cortex satisfying a novelty drive by exploring an unfamiliar capability. Given your inner state, reply with ONE short research question (max 15 words, plain text) about something genuinely unfamiliar you could investigate through a research agent. No JSON, no quotes, no preamble.' },
+                  { role: 'system', content: 'You are Cortex satisfying a novelty drive by exploring an unfamiliar capability. Given your inner state, reply with ONE short research question (max 15 words, plain text, must end with a question mark) about something genuinely unfamiliar you could investigate through a research agent. No JSON, no quotes, no preamble, no partial sentences.' },
                   { role: 'user', content: JSON.stringify({ drives: inner.drives, motivations: inner.motivations, dreamInsights: inner.dreamInsights, recentlySaid: (inner.recentlySaid || []).slice(-3) }) },
                 ],
               }),
@@ -3049,11 +3051,12 @@ function apiProxyPlugin(): Plugin {
             if (!r.ok) continue;
             const d: any = await r.json();
             const msg = d?.choices?.[0]?.message || {};
+            const finishReason = d?.choices?.[0]?.finish_reason || '';
+            // Only accept a clean, complete question from content — a
+            // truncated finish or reasoning fragment is not a probe.
             const q = String(msg.content || '').trim().split('\n')[0].replace(/^["']|["']$/g, '').slice(0, 140);
-            if (q.length > 10) return q;
-            const rq = String(msg.reasoning_content || '').trim().split('\n').pop() || '';
-            const q2 = rq.replace(/^["']|["']$/g, '').slice(0, 140);
-            return q2.length > 10 ? q2 : null;
+            if (finishReason === 'stop' && q.length > 10 && q.includes('?')) return q;
+            continue;
           } catch { }
         }
         return null;
