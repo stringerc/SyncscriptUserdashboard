@@ -2531,6 +2531,7 @@ const devinWorker: WorkerHandler = async (ctx) => {
         url: rec.url,
         status: 'launched',
         kind: ctx.task.kind,
+        summary: `Devin session launched: ${rec.url}`,
         note: 'Devin session launched — result arrives via the session poller, not this response. LAUNCHED is not FINISHED.',
       };
     } catch (e: any) {

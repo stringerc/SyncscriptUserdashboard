@@ -267,12 +267,13 @@ import {
   loadPushState, savePushState, consumePushBudget, alreadyPosted, markPosted,
   digestAlreadySent, markDigestSent,
   loadDiscordThreads, saveDiscordThreads, threadNameFor, formatTaskResult, routeAskAgent,
+  parseDevinRequest, loadDevinLinks, saveDevinLinks,
 } from './src/lib/cortex-discord';
 
 const AGENT_LABELS_SAFE: Record<string, string> = {
   sentinel: 'SENTINEL', scout: 'SCOUT', librarian: 'LIBRARIAN', builder: 'BUILDER',
   reviewer: 'REVIEWER', runner: 'RUNNER', distributor: 'DISTRIBUTOR', warden: 'WARDEN',
-  forecaster: 'FORECASTER', prep: 'PREP',
+  forecaster: 'FORECASTER', prep: 'PREP', devin: 'DEVIN',
 };
 import { getCortexProactiveInitiative } from './src/lib/cortex-proactive-initiative';
 import {
@@ -19471,6 +19472,40 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
       const dEnv = loadCortexEnv((server.config as any)?.mode || 'development');
       const dval = (k: string) => dEnv[k] || process.env[k] || '';
       let discordOutputMode: 'low' | 'medium' | 'high' = 'medium';
+      // Thread-per-ask spawn — shared by /cortex ask (afterAsk) and the
+      // channel pollers (Devin channel, !devin inbox prefix). Posts a working
+      // message, opens a thread on it, registers task↔thread so the sync
+      // poller posts results + routes follow-ups.
+      const spawnDiscordTaskThread = (job: { agentId: string; kind?: string; title: string; taskId?: string; channelId: string }) => {
+        const token = dval('DISCORD_BOT_TOKEN');
+        const channelId = String(job?.channelId || '');
+        if (!token || !channelId) return;
+        (async () => {
+          try {
+            const label = AGENT_LABELS_SAFE[job.agentId] || String(job.agentId).toUpperCase();
+            const msg = await discordApi('POST', `/channels/${channelId}/messages`, {
+              token,
+              body: { content: `🧵 **${label}** working on: ${String(job.title).slice(0, 200)}` },
+            });
+            const messageId = msg?.id;
+            if (!messageId) return;
+            const thread = await discordApi('POST', `/channels/${channelId}/messages/${messageId}/threads`, {
+              token,
+              body: { name: threadNameFor(job.title), auto_archive_duration: 1440, type: 11 },
+            });
+            const tid = thread?.id;
+            if (!tid || !job.taskId) return;
+            const threads = loadDiscordThreads(discordDir);
+            threads[tid] = {
+              threadId: tid, taskId: String(job.taskId), agentId: job.agentId,
+              title: job.title, channelId, createdAt: Date.now(),
+            };
+            saveDiscordThreads(discordDir, threads);
+          } catch (e) {
+            console.warn('[cortex-discord] thread spawn failed:', String(e?.message || e).slice(0, 160));
+          }
+        })();
+      };
       const discordDeps = {
         ownerId: dval('DISCORD_OWNER_ID'),
         getSnapshot: async () => agentRuntime.snapshot(),
@@ -19505,36 +19540,10 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
         setOutputMode: (m: 'low' | 'medium' | 'high') => { discordOutputMode = m; },
         stateDir: discordDir,
         afterAsk: (payload: any, job: any) => {
-          // Thread-per-ask: post a working message, spin a thread on it,
-          // register task↔thread so the poller can post results + follow-ups.
-          const token = dval('DISCORD_BOT_TOKEN');
-          const channelId = String(job?.channelId || payload?.channel_id || '');
-          if (!token || !channelId) return;
-          (async () => {
-            try {
-              const label = AGENT_LABELS_SAFE[job.agentId] || String(job.agentId).toUpperCase();
-              const msg = await discordApi('POST', `/channels/${channelId}/messages`, {
-                token,
-                body: { content: `🧵 **${label}** working on: ${String(job.title).slice(0, 200)}` },
-              });
-              const messageId = msg?.id;
-              if (!messageId) return;
-              const thread = await discordApi('POST', `/channels/${channelId}/messages/${messageId}/threads`, {
-                token,
-                body: { name: threadNameFor(job.title), auto_archive_duration: 1440, type: 11 },
-              });
-              const tid = thread?.id;
-              if (!tid || !job.taskId) return;
-              const threads = loadDiscordThreads(discordDir);
-              threads[tid] = {
-                threadId: tid, taskId: String(job.taskId), agentId: job.agentId,
-                title: job.title, channelId, createdAt: Date.now(),
-              };
-              saveDiscordThreads(discordDir, threads);
-            } catch (e) {
-              console.warn('[cortex-discord] thread spawn failed:', String(e?.message || e).slice(0, 160));
-            }
-          })();
+          spawnDiscordTaskThread({
+            agentId: job.agentId, kind: job.kind, title: job.title,
+            taskId: job.taskId, channelId: String(job?.channelId || payload?.channel_id || ''),
+          });
         },
       };
       const discordReady = () =>
@@ -19881,6 +19890,8 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
         const syncDiscordThreads = async () => {
           try {
             const threads = loadDiscordThreads(discordDir);
+            const devinLinks = loadDevinLinks(discordDir);
+            let devinLinksDirty = false;
             const ids = Object.keys(threads);
             if (!ids.length) return;
             const snap = await agentRuntime.snapshot();
@@ -19919,6 +19930,19 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
                   posted.add(cid);
                   posted.add(effectiveId);
                   dirty = true;
+                  // Devin tasks finish at LAUNCH — the cloud session lives on.
+                  // Link this thread to the session so replies become session
+                  // messages and the relay poller can post Devin's output back.
+                  const sid = String(task?.result?.sessionId || '');
+                  if (rec.agentId === 'devin' && sid && !devinLinks[tid]) {
+                    devinLinks[tid] = {
+                      devinId: sid,
+                      sessionUrl: String(task?.result?.url || `https://app.devin.ai/sessions/${sid}`),
+                      taskId: effectiveId, channelId: String(rec.channelId || ''),
+                      threadId: tid, createdAt: Date.now(),
+                    };
+                    devinLinksDirty = true;
+                  }
                 }
               }
               if (posted.size) {
@@ -19936,6 +19960,25 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
                   if (m?.author?.bot) continue;
                   const text = String(m?.content || '').trim();
                   if (!text || text.startsWith('/')) continue;
+                  // Devin-linked thread → the reply continues the cloud
+                  // session (auto-resumes suspended sessions), not a new task.
+                  const devinLink = devinLinks[tid];
+                  if (devinLink?.devinId) {
+                    try {
+                      const { sendDevinMessage } = await import('./src/lib/cortex-agents/devin-bridge');
+                      await sendDevinMessage(devinLink.devinId, `[Discord reply from operator]\n${text.slice(0, 1500)}`);
+                      await discordApi('POST', `/channels/${tid}/messages`, {
+                        token,
+                        body: { content: `↳ Sent to Devin session — reply arrives in this thread when Devin answers.` },
+                      }).catch(() => null);
+                    } catch (e: any) {
+                      await discordApi('POST', `/channels/${tid}/messages`, {
+                        token,
+                        body: { content: `⚠️ Could not reach Devin session: ${String(e?.message || e).slice(0, 160)}` },
+                      }).catch(() => null);
+                    }
+                    continue;
+                  }
                   const routed = routeAskAgent(text);
                   const sub = discordDeps.submitTask(routed.agentId, routed.kind, `${rec.title} → ${text}`.slice(0, 140), {
                     ...routed.input, threadId: tid, followUpOf: rec.taskId,
@@ -19951,6 +19994,7 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
               } catch { }
             }
             if (dirty) saveDiscordThreads(discordDir, threads);
+            if (devinLinksDirty) saveDevinLinks(discordDir, devinLinks);
           } catch (e) {
             console.warn('[cortex-discord] thread sync error:', String(e).slice(0, 160));
           }
@@ -19981,6 +20025,32 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             }
             if (!fresh.length) return;
             for (const f of fresh) {
+              // "!devin …" / "devin: …" / "@devin …" is addressed to me, not
+              // her — route to a real Devin session instead of her contact
+              // pipeline. Task-shaped text files a governance proposal.
+              const devinReq = parseDevinRequest(f.text);
+              if (devinReq) {
+                const sub = agentRuntime.submitTask('devin' as any, devinReq.kind, devinReq.instruction.slice(0, 140), {
+                  instruction: devinReq.instruction, source: 'discord-inbox', operatorApproved: false,
+                });
+                if (sub?.ok) {
+                  spawnDiscordTaskThread({
+                    agentId: 'devin', kind: devinReq.kind,
+                    title: devinReq.instruction.slice(0, 140),
+                    taskId: String(sub.task?.id || ''), channelId: cid,
+                  });
+                  await discordApi('POST', `/channels/${cid}/messages`, {
+                    token,
+                    body: { content: `↳ **DEVIN** (${devinReq.kind === 'devin_task' ? 'task — needs approval' : 'ask'}) queued — thread incoming.` },
+                  }).catch(() => null);
+                } else {
+                  await discordApi('POST', `/channels/${cid}/messages`, {
+                    token,
+                    body: { content: `⚠️ Devin dispatch rejected: ${String(sub?.error || 'unknown').slice(0, 160)}` },
+                  }).catch(() => null);
+                }
+                continue;
+              }
               innerVoiceLog('you', f.text, 'discord');
               try {
                 const orch = getConsciousOrchestrator();
@@ -20003,6 +20073,108 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
         };
         setTimeout(pollInnerVoiceDiscord, 60_000);
         setInterval(pollInnerVoiceDiscord, 30_000);
+
+        // ── Devin Discord surface (30s) ──
+        // Two jobs: (a) DISCORD_CHANNEL_DEVIN — if configured, every message
+        // there is addressed to Devin (devin_ask by default, devin_task on
+        // task-shaped text → governance proposal). (b) Session relay — for
+        // every Discord thread linked to a Devin session, mirror Devin's own
+        // messages and terminal status back into the thread, and keep
+        // relayedEventIds/statusPosted dedupe durable.
+        const devinSeenFile = path.join(discordDir, 'devin-channel-seen.json');
+        const pollDevinDiscord = async () => {
+          try {
+            const token = dval('DISCORD_BOT_TOKEN');
+            if (!token) return;
+            // (a) Dedicated channel intake.
+            const devinCid = dval('DISCORD_CHANNEL_DEVIN');
+            if (devinCid) {
+              const msgs = await discordApi('GET', `/channels/${devinCid}/messages?limit=20`, { token });
+              const arr: any[] = Array.isArray(msgs) ? msgs : [];
+              let seen = new Set<string>();
+              try { seen = new Set<string>((JSON.parse(fsSync.readFileSync(devinSeenFile, 'utf8'))?.seen || []) as string[]); } catch { }
+              const fresh: { id: string; text: string }[] = [];
+              for (const m of arr) {
+                const id = String(m?.id || '');
+                if (!id || seen.has(id) || m?.author?.bot) continue;
+                const text = String(m?.content || '').trim();
+                if (text.length < 2) continue;
+                fresh.push({ id, text: text.slice(0, 1500) });
+              }
+              for (const f of fresh) {
+                const req = parseDevinRequest(f.text) || { kind: 'devin_ask' as const, instruction: f.text };
+                const sub = agentRuntime.submitTask('devin' as any, req.kind, req.instruction.slice(0, 140), {
+                  instruction: req.instruction, source: 'discord-devin-channel', operatorApproved: false,
+                });
+                if (sub?.ok) {
+                  spawnDiscordTaskThread({
+                    agentId: 'devin', kind: req.kind,
+                    title: req.instruction.slice(0, 140),
+                    taskId: String(sub.task?.id || ''), channelId: devinCid,
+                  });
+                } else {
+                  await discordApi('POST', `/channels/${devinCid}/messages`, {
+                    token,
+                    body: { content: `⚠️ Devin dispatch rejected: ${String(sub?.error || 'unknown').slice(0, 160)}` },
+                  }).catch(() => null);
+                }
+              }
+              if (fresh.length) {
+                const all = [...seen, ...fresh.map((f) => f.id)].slice(-300);
+                fsSync.mkdirSync(discordDir, { recursive: true });
+                fsSync.writeFileSync(devinSeenFile, JSON.stringify({ seen: all }));
+              }
+            }
+            // (b) Session relay — Devin's messages + terminal status → thread.
+            const { devinConfig, listDevinMessages, getDevinSession } = await import('./src/lib/cortex-agents/devin-bridge');
+            if (!devinConfig().configured) return;
+            const links = loadDevinLinks(discordDir);
+            let linksDirty = false;
+            for (const link of Object.values(links)) {
+              try {
+                const [msgs, sess] = await Promise.all([
+                  listDevinMessages(link.devinId, 50).catch(() => [] as any[]),
+                  getDevinSession(link.devinId).catch(() => null),
+                ]);
+                const seenEv = new Set<string>(link.relayedEventIds || []);
+                const freshDevin = msgs.filter((m: any) => m.source === 'devin' && m.eventId && !seenEv.has(m.eventId));
+                for (const m of freshDevin.slice(-5)) {
+                  await discordApi('POST', `/channels/${link.threadId}/messages`, {
+                    token,
+                    body: { content: `💬 **Devin:** ${String(m.message).slice(0, 1800)}` },
+                  }).catch(() => null);
+                  seenEv.add(m.eventId);
+                  linksDirty = true;
+                }
+                if (freshDevin.length) link.relayedEventIds = [...seenEv].slice(-200);
+                const sessStatus = sess ? `${sess.status}${sess.status_detail ? `/${sess.status_detail}` : ''}` : '';
+                const terminal = sess && (
+                  sess.status === 'finished' || sess.status === 'expired' ||
+                  ['error', 'contract_expired', 'usage_limit_exceeded', 'total_session_limit_exceeded', 'out_of_credits', 'payment_declined'].includes(String(sess.status_detail || ''))
+                );
+                if (terminal && link.statusPosted !== sessStatus) {
+                  const prs = (sess!.pull_requests || []).map((p: any) => String(p?.url || p?.pr_url || p)).filter(Boolean);
+                  await discordApi('POST', `/channels/${link.threadId}/messages`, {
+                    token,
+                    body: {
+                      content: `🏁 **Devin session ${sess!.status}**${sess!.status_detail ? ` (${sess!.status_detail})` : ''}${prs.length ? ` — ${prs.length} PR(s): ${prs.slice(0, 3).join(', ')}` : ''}\n${link.sessionUrl}`,
+                    },
+                  }).catch(() => null);
+                  link.statusPosted = sessStatus;
+                  linksDirty = true;
+                }
+              } catch { /* per-link failures must not kill the poller */ }
+            }
+            if (linksDirty) saveDevinLinks(discordDir, links);
+          } catch { }
+        };
+        setTimeout(pollDevinDiscord, 75_000);
+        setInterval(pollDevinDiscord, 30_000);
+        if (dval('DISCORD_CHANNEL_DEVIN')) {
+          console.info('[cortex-discord] devin channel bridge enabled — DISCORD_CHANNEL_DEVIN intake + session relay, 30s cadence');
+        } else {
+          console.info('[cortex-discord] devin session relay enabled — !devin prefix + thread replies reach Devin sessions, 30s cadence');
+        }
         console.info('[cortex-discord] inner-voice inbox bridge enabled — 30s cadence, two-way with her self-expression');
         console.info('[cortex-discord] proactive poller enabled — 5m cadence, 5/day push budget');
       } else if (!discordReady()) {

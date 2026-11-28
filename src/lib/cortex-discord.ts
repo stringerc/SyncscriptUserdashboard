@@ -207,7 +207,7 @@ export function buildCommandSpecs(): any[] {
 const AGENT_LABELS: Record<string, string> = {
   sentinel: 'SENTINEL', scout: 'SCOUT', librarian: 'LIBRARIAN', builder: 'BUILDER',
   reviewer: 'REVIEWER', runner: 'RUNNER', distributor: 'DISTRIBUTOR', warden: 'WARDEN',
-  forecaster: 'FORECASTER', prep: 'PREP',
+  forecaster: 'FORECASTER', prep: 'PREP', devin: 'DEVIN',
 };
 
 export function formatFleetStatus(snapshot: any): { content: string; embeds: DiscordEmbed[] } {
@@ -438,9 +438,40 @@ function subcommandOpt(payload: any, name: string): string {
  *  produces an honest task failure, so the router builds them here.
  *  Distributor is intentionally unrouted: its kinds need structured payloads
  *  (pin data, reddit targets) that free text can't supply honestly. */
+/** Explicit Devin routing — every session costs real ACUs (daily cap in the
+ *  bridge), so fire only on direct address: "!devin …", "@devin …",
+ *  "devin: …", or "ask/message/tell/contact/have devin …". Task-shaped
+ *  instructions escalate to devin_task, which files a governance proposal
+ *  instead of launching silently; everything else is devin_ask (read-only
+ *  Q&A, reversible lane). */
+export function parseDevinRequest(text: string): { kind: 'devin_ask' | 'devin_task'; instruction: string } | null {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const m = t.match(/^(?:!|\/)?@?devin\b[\s:!.,-]*(.*)$/i)
+    || t.match(/^(?:ask|message|tell|contact|have|get|ping)\s+devin\b[\s:!.,-]*(.*)$/i);
+  if (!m) return null;
+  let instruction = String(m[1] || '').trim();
+  if (!instruction) {
+    instruction = t
+      .replace(/^(?:!|\/)@?devin\b/i, '')
+      .replace(/^(?:ask|message|tell|contact|have|get|ping)\s+/i, '')
+      .replace(/^[\s:!.,-]+/, '')
+      .trim();
+  }
+  if (!instruction) instruction = t;
+  instruction = instruction.replace(/^(?:to|about|regarding|on)\s+/i, '').trim() || instruction;
+  const isTask = /\b(task|build|fix|implement|code|refactor|deploy|pull request|\bpr\b|write|create|patch|repo|branch)\b/i.test(instruction);
+  return { kind: isTask ? 'devin_task' : 'devin_ask', instruction: instruction.slice(0, 2000) };
+}
+
 export function routeAskAgent(text: string): { agentId: string; kind: string; input: Record<string, unknown> } {
   const t = text.toLowerCase();
   const base = { source: 'discord', text };
+  // Direct Devin address wins over every other route — explicit operator intent.
+  const devinReq = parseDevinRequest(text);
+  if (devinReq) {
+    return { agentId: 'devin', kind: devinReq.kind, input: { ...base, instruction: devinReq.instruction } };
+  }
   // Physical lights → deterministic runner tasks (no LLM, no model lane).
   // Status queries and actuation both bypass orchestrate/deep-tier routing.
   if (/govee|\blights?\b|\blamps?\b|\bled\b|backlight/.test(t)) {
@@ -715,4 +746,41 @@ export function formatTaskResult(task: any): { done: boolean; content: string } 
     return { done: true, content: `❌ **${status === 'cancelled' ? 'Cancelled' : 'Failed'}** — ${String(task?.error || 'unknown error').slice(0, 500)}` };
   }
   return { done: false, content: '' };
+}
+
+// ── Devin session links (Discord thread ↔ cloud session) ───────────
+// A devin_ask/devin_task task launches a real Devin session; the agent task
+// finishes at LAUNCH, but the session lives on. This map ties the Discord
+// thread to the session id so (a) thread replies become session messages
+// via sendDevinMessage and (b) the relay poller can post Devin's own
+// messages + terminal status back into the thread.
+
+export interface DiscordDevinLink {
+  devinId: string;
+  sessionUrl: string;
+  taskId: string;
+  channelId: string;
+  threadId: string;
+  createdAt: number;
+  /** Devin message event_ids already relayed — dedupe for the poller. */
+  relayedEventIds?: string[];
+  /** Terminal status already announced in-thread (finished/failed/…). */
+  statusPosted?: string;
+}
+
+const DEVIN_LINKS_FILE = 'discord-devin-links.json';
+
+export function loadDevinLinks(stateDir: string): Record<string, DiscordDevinLink> {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(stateDir, DEVIN_LINKS_FILE), 'utf8'));
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch { return {}; }
+}
+
+export function saveDevinLinks(stateDir: string, links: Record<string, DiscordDevinLink>): void {
+  try {
+    fs.mkdirSync(stateDir, { recursive: true });
+    const entries = Object.entries(links).slice(-100);
+    fs.writeFileSync(path.join(stateDir, DEVIN_LINKS_FILE), JSON.stringify(Object.fromEntries(entries), null, 2));
+  } catch { }
 }

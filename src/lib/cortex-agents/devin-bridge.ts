@@ -200,3 +200,27 @@ export function listDevinSessions(status?: string): DevinSessionRecord[] {
 export async function sendDevinMessage(devinId: string, message: string) {
   return apiFetch('POST', `/sessions/${devinId}/messages`, { message });
 }
+
+export interface DevinSessionMessage {
+  eventId: string;
+  source: string;
+  message: string;
+  at: number | null;
+}
+
+/** Read a session's message log (user/devin/system items) for relay. */
+export async function listDevinMessages(devinId: string, limit = 50): Promise<DevinSessionMessage[]> {
+  const j: any = await apiFetch('GET', `/sessions/${devinId}/messages?limit=${Math.min(100, Math.max(1, limit))}`);
+  const items: any[] = Array.isArray(j?.items) ? j.items : Array.isArray(j) ? j : [];
+  return items.map((m: any) => ({
+    eventId: String(m?.event_id || m?.id || ''),
+    source: String(m?.source || m?.role || ''),
+    message: String(m?.message || m?.content || m?.text || ''),
+    at: Number(m?.timestamp ?? m?.created_at ?? 0) || null,
+  })).filter((m) => m.eventId && m.message);
+}
+
+/** Session detail for status/PR relay — wraps the same GET the poller uses. */
+export async function getDevinSession(devinId: string): Promise<ApiSession & { status_detail?: string | null }> {
+  return apiFetch<ApiSession>('GET', `/sessions/${devinId}`);
+}
