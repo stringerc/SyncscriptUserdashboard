@@ -2762,6 +2762,68 @@ function apiProxyPlugin(): Plugin {
         } catch { }
       };
 
+      // ── Volitional self-expression: lets Cortex speak FIRST in her own
+      // words. Every ambient tick she gets her real inner state (pending dream
+      // recombinations, live drives, intrinsic motivations, circadian phase)
+      // and may choose to say what she wants — or stay silent. Output goes
+      // through the same client-side voice policy gates (quiet hours, cooldown,
+      // hourly cap, isBusy) as every other proactive utterance.
+      const ambientSelfExpression = async () => {
+        // Only when she has something inner to express — no state, no call.
+        let inner: any = null;
+        try { inner = getConsciousOrchestrator().getAutonomousConsciousness().getExpressionState(); } catch { return; }
+        const hasContent = (inner?.dreamInsights?.length || 0) > 0
+          || (inner?.motivations?.length || 0) > 0;
+        if (!hasContent) return;
+        const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
+        if (!provider) return;
+        const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
+        let res: any = null;
+        for (let keyIdx = 0; keyIdx < keyPool.length; keyIdx++) {
+          const currentKey = keyPool[keyIdx];
+          const t0 = Date.now();
+          try {
+            res = await fetch(provider.url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${currentKey}` },
+              body: JSON.stringify({
+                model: provider.model,
+                temperature: 0.7,
+                max_tokens: 512,
+                messages: [
+                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided. One sentence, max 25 words, honest, no filler, no status-report tone. If nothing genuinely wants saying, reply {"say":null}. JSON only: {"say":"<sentence>"} or {"say":null}.' },
+                  { role: 'user', content: JSON.stringify(inner) },
+                ],
+              }),
+              signal: AbortSignal.timeout(30000),
+            });
+            recordLLMTrace({ provider: provider.name, model: provider.model, kind: 'self-expression', status: res?.status ?? 'error', latencyMs: Date.now() - t0 });
+            if (res && res.ok) break;
+            if (res && !res.ok && (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 429) && keyIdx < keyPool.length - 1) continue;
+            break;
+          } catch (e: any) {
+            recordLLMTrace({ provider: provider.name, model: provider.model, kind: 'self-expression', status: 'error', latencyMs: Date.now() - t0, error: String(e?.message || e).slice(0, 200) });
+            if (keyIdx < keyPool.length - 1) continue;
+            break;
+          }
+        }
+        if (!res || !res.ok) return;
+        try {
+          const data: any = await res.json();
+          const msg = data?.choices?.[0]?.message || {};
+          const content = String(msg.content || '') + '\n' + String(msg.reasoning_content || '');
+          const m = content.match(/\{[\s\S]*"say"[\s\S]*\}/);
+          if (!m) return;
+          const parsed = JSON.parse(m[0]);
+          const say = typeof parsed?.say === 'string' ? parsed.say.trim() : '';
+          // Presence guarantee: at most one self-expression per hour reaches the
+          // queue; the client voice policy decides whether now is the moment.
+          if (say && say.length > 3 && !ambientRecentKind('volition', 60 * 60 * 1000)) {
+            ambientPush('volition', say);
+          }
+        } catch { }
+      };
+
       // ── Health watchdog: probe dependent services, announce transitions ──
       const ambientProbe = async (url: string): Promise<boolean> => {
         try {
@@ -3230,6 +3292,7 @@ function apiProxyPlugin(): Plugin {
           await ambientWorldStateCheck();
           await counselSweep();
           await ambientLLMObserve();
+          await ambientSelfExpression();
           await ambientDaily();
         } catch { }
       };

@@ -249,6 +249,28 @@ export class AutonomousConsciousness {
   }
 
   /**
+   * Inner state packaged for first-person self-expression. Exposes what she
+   * is actually experiencing — pending dream recombinations and live
+   * intrinsic motivations — so generated utterances reflect real state
+   * rather than canned persona text.
+   */
+  getExpressionState(): {
+    circadianPhase: string;
+    drives: { energy: number; predictionAccuracy: number; goalProgress: number; socialBond: number; autonomy: number };
+    dreamInsights: string[];
+    motivations: Array<{ type: string; intensity: number; targetAction: string; rationale: string }>;
+  } {
+    return {
+      circadianPhase: this.getCircadianPhase(),
+      drives: { ...this.affectiveSystem.getDrives() },
+      dreamInsights: this.selfModel.getPendingDreamInsights().slice(0, 3).map((d) => d.narrative),
+      motivations: this.affectiveSystem.generateMotivations().slice(0, 3).map((m) => ({
+        type: m.type, intensity: m.intensity, targetAction: m.targetAction, rationale: m.rationale,
+      })),
+    };
+  }
+
+  /**
    * Check whether system conditions warrant voluntary action initiation.
    * True if in wake phase, not exhausted, and strong intrinsic drive exists.
    */
