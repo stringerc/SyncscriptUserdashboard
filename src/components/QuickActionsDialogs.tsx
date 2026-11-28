@@ -1200,9 +1200,10 @@ interface AITaskGenerationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   existingTasks?: Task[];
+  onSubmit?: (task: any) => void;
 }
 
-export function AITaskGenerationDialog({ open, onOpenChange, existingTasks = [] }: AITaskGenerationDialogProps) {
+export function AITaskGenerationDialog({ open, onOpenChange, existingTasks = [], onSubmit }: AITaskGenerationDialogProps) {
   const [prompt, setPrompt] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedTasks, setGeneratedTasks] = useState<Array<{
@@ -1384,6 +1385,7 @@ export function AITaskGenerationDialog({ open, onOpenChange, existingTasks = [] 
 
   const handleConfirm = () => {
     const selectedTasks = generatedTasks.filter(t => t.selected);
+    selectedTasks.forEach(t => onSubmit?.(t));
     toast.success(`Added ${selectedTasks.length} tasks to your list!`, {
       description: 'Tasks have been scheduled based on your energy patterns'
     });
@@ -1878,9 +1880,10 @@ export function VoiceToTaskDialog({ open, onOpenChange, mode = 'task' }: VoiceTo
 interface AIGoalGenerationDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onSubmit?: (goal: any) => void;
 }
 
-export function AIGoalGenerationDialog({ open, onOpenChange }: AIGoalGenerationDialogProps) {
+export function AIGoalGenerationDialog({ open, onOpenChange, onSubmit }: AIGoalGenerationDialogProps) {
   const [prompt, setPrompt] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedGoals, setGeneratedGoals] = useState<Array<{
@@ -2061,6 +2064,7 @@ export function AIGoalGenerationDialog({ open, onOpenChange }: AIGoalGenerationD
 
   const handleConfirm = () => {
     const selectedGoals = generatedGoals.filter(g => g.selected);
+    selectedGoals.forEach(g => onSubmit?.(g));
     toast.success(`Added ${selectedGoals.length} SMART goals!`, {
       description: 'Goals have been broken down into actionable milestones'
     });

@@ -215,6 +215,7 @@ export interface Event {
   
   // If this event was created from a task
   createdFromTaskId?: string;
+  createdFromGoalId?: string;
 
   /** Server-side linked hold group (GET /calendar/sync-groups) — merged UI + provider edit */
   syncGroupId?: string;
@@ -1128,4 +1129,89 @@ export function validateScheduleWithinParent(
     isValid: violations.length === 0,
     violations,
   };
+}
+/**
+ * Create a fully-populated Event with Phase-5 hierarchy defaults.
+ * Legacy call sites only supply the core fields; hierarchy/lifecycle
+ * fields get safe defaults (primary event, scheduled, unarchived).
+ */
+export function createEvent(input: {
+  id: string;
+  title: string;
+  description?: string;
+  startTime: Date;
+  endTime: Date;
+  tasks?: Task[];
+  hasScript?: boolean;
+  scriptId?: string;
+  resources?: Resource[];
+  linksNotes?: LinkNote[];
+  teamMembers?: TeamMember[];
+  createdBy: string;
+  createdAt?: Date;
+  updatedAt?: Date;
+  allowTeamEdits?: boolean;
+  completed?: boolean;
+  hierarchyType?: EventHierarchyType;
+  isPrimaryEvent?: boolean;
+  isScheduled?: boolean;
+  childEventIds?: string[];
+  depth?: number;
+  archived?: boolean;
+  autoArchiveChildren?: boolean;
+  inheritPermissions?: boolean;
+  color?: string;
+  category?: string;
+  location?: string;
+  energyLevel?: 'high' | 'medium' | 'low';
+  resonanceScore?: number;
+  attendees?: Array<{ name: string; avatar?: string; email?: string }>;
+  xPosition?: number;
+  width?: number;
+  eventType?: 'meeting' | 'deadline' | 'social' | 'focus';
+  rsvpEnabled?: boolean;
+  rsvpCounts?: { yes: number; no: number; maybe: number };
+  userRsvpStatus?: 'yes' | 'no' | 'maybe' | null;
+  createdFromTaskId?: string;
+  syncGroupId?: string;
+  teamId?: string;
+  parentEventId?: string;
+  primaryEventId?: string;
+  schedulingOrder?: number;
+  lastEditedBy?: string;
+  primaryEventCreator?: string;
+  permissionOverrides?: { userId: string; role: 'admin' | 'editor' | 'viewer' }[];
+  customLabels?: CustomHierarchyLabels;
+  milestones?: any[];
+  children?: any[];
+  associatedTasks?: any[];
+  duration?: number;
+  tags?: string[];
+  assignedTo?: any;
+  start?: Date;
+  end?: Date;
+  [key: string]: any;
+}): Event {
+  const now = new Date();
+  const isPrimary = input.isPrimaryEvent ?? input.hierarchyType !== 'milestone' && input.hierarchyType !== 'step';
+  return {
+    completed: false,
+    hierarchyType: input.hierarchyType ?? (isPrimary ? 'primary' : 'milestone'),
+    isPrimaryEvent: isPrimary,
+    childEventIds: input.childEventIds ?? [],
+    depth: input.depth ?? 0,
+    isScheduled: input.isScheduled ?? true,
+    archived: input.archived ?? false,
+    autoArchiveChildren: input.autoArchiveChildren ?? false,
+    inheritPermissions: input.inheritPermissions ?? true,
+    tasks: input.tasks ?? [],
+    hasScript: input.hasScript ?? false,
+    resources: input.resources ?? [],
+    linksNotes: input.linksNotes ?? [],
+    teamMembers: input.teamMembers ?? [],
+    createdAt: input.createdAt ?? now,
+    updatedAt: input.updatedAt ?? now,
+    allowTeamEdits: input.allowTeamEdits ?? true,
+    ...input,
+  } as Event;
 }

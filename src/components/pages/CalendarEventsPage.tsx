@@ -68,7 +68,7 @@ import { Label } from '../ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip';
 import { AnimatedAvatar } from '../AnimatedAvatar';
-import { Event, Task, Script } from '../../utils/event-task-types';
+import { Event, Task, Script, createEvent } from '../../utils/event-task-types';
 import { sampleTeamMembers, createEmptyEvent } from '../../utils/sample-event-data';
 import { CURRENT_USER } from '../../utils/user-constants';
 import { UserAvatar } from '../user/UserAvatar';
@@ -81,6 +81,7 @@ import { patchCalendarSyncGroup } from '../../lib/calendar-linked-api';
 import { EnergyHeatmapOverlay } from '../EnergyHeatmapOverlay';
 import { useTasks } from '../../contexts/TasksContext'; // PHASE 3: Task scheduling integration
 import { useEnergy } from '../../hooks/useEnergy'; // PHASE 1.6: Energy system integration
+import { getEventEnergyValue } from '../../utils/energy-system';
 import { EventModal } from '../EventModal';
 import { LinkedCalendarEventModal } from '../calendar/LinkedCalendarEventModal';
 import { TaskEventCard } from '../TaskEventCard';
@@ -602,7 +603,11 @@ export function CalendarEventsPage() {
     toast.success(`Duplicated ${eventsToClone.length} event${eventsToClone.length !== 1 ? 's' : ''}`);
   }, [events, selectedEventIds, addEventToStore]);
   
-  const handleBulkMove = React.useCallback((targetDate: Date) => {
+  const handleBulkMove = React.useCallback((targetDate?: Date) => {
+    if (!targetDate) {
+      toast.info('Bulk move: Select a target date first');
+      return;
+    }
     selectedEventIds.forEach(id => {
       const event = events.find(e => e.id === id);
       if (event) {
@@ -1448,8 +1453,8 @@ export function CalendarEventsPage() {
   // ISSUE: Empty deps [] caused event listener to capture initial render's stale references
   // SOLUTION: Include handleUnscheduleEvent in deps so listener always has current version
   React.useEffect(() => {
-    const handleUnscheduleFromDrag = async (e: Event) => {
-      const customEvent = e as CustomEvent;
+    const handleUnscheduleFromDrag = async (e: globalThis.Event) => {
+      const customEvent = e as CustomEvent<{ event: Event }>;
       const { event } = customEvent.detail;
       
       
@@ -1691,10 +1696,13 @@ export function CalendarEventsPage() {
     const durationMinutes = Math.floor(durationMs / (1000 * 60));
     
     // Award energy based on attendance
-    const energyResult = awardEnergy({
-      source: 'event',
+    const energyAmount = getEventEnergyValue(durationMinutes);
+    awardEnergy({
+      source: 'events',
+      baseEnergy: energyAmount,
       eventDuration: durationMinutes,
-      eventTitle: event.title,
+      title: event.title,
+      itemId: eventId,
     });
     
     // Mark event as completed
@@ -1702,7 +1710,7 @@ export function CalendarEventsPage() {
     
     // Show toast with energy reward
     toast.success('✅ Event Completed!', { 
-      description: `${event.title} +${energyResult.energy} energy earned!`,
+      description: `${event.title} +${energyAmount} energy earned!`,
     });
   };
   
@@ -1715,7 +1723,7 @@ export function CalendarEventsPage() {
     const durationMinutes = 60;
     endTime.setMinutes(startTime.getMinutes() + durationMinutes);
     
-    const newEvent: Event = {
+    const newEvent = createEvent({
       id: `event-${Date.now()}`,
       title: `Scheduled Task`,
       description: 'Task scheduled from unscheduled panel',
@@ -1730,7 +1738,7 @@ export function CalendarEventsPage() {
       createdAt: new Date(),
       updatedAt: new Date(),
       allowTeamEdits: true,
-    };
+    });
     
     addEventToStore(newEvent);
     const timeStr = minute === 0 
@@ -1743,7 +1751,7 @@ export function CalendarEventsPage() {
 
   // Handle converting task to event
   const handleConvertTaskToEvent = (task: Task) => {
-    const newEvent: Event = {
+    const newEvent = createEvent({
       id: `event-${Date.now()}`,
       title: task.title,
       description: task.description,
@@ -1760,7 +1768,7 @@ export function CalendarEventsPage() {
       allowTeamEdits: true,
       createdFromTaskId: task.id,
       parentEventId: task.prepForEventId,
-    };
+    });
 
     addEventToStore(newEvent);
     toast.success('Task converted to event!');
@@ -1953,7 +1961,7 @@ export function CalendarEventsPage() {
     const durationMinutes = parseEstimatedTime((selectedTaskForScheduling as any).estimatedTime);
     endTime.setMinutes(startTime.getMinutes() + durationMinutes);
     
-    const newEvent: Event = {
+    const newEvent = createEvent({
       id: `event-${Date.now()}`,
       title: selectedTaskForScheduling.title,
       description: selectedTaskForScheduling.title,
@@ -1966,7 +1974,7 @@ export function CalendarEventsPage() {
       createdAt: new Date(),
       updatedAt: new Date(),
       allowTeamEdits: true,
-    };
+    });
     
     addEventToStore(newEvent);
     
@@ -2002,7 +2010,7 @@ export function CalendarEventsPage() {
     const durationMinutes = parseEstimatedTime((draggedTask as any).estimatedTime);
     endTime.setMinutes(startTime.getMinutes() + durationMinutes);
     
-    const newEvent: Event = {
+    const newEvent = createEvent({
       id: `event-${Date.now()}`,
       title: draggedTask.title,
       description: draggedTask.title,
@@ -2015,7 +2023,7 @@ export function CalendarEventsPage() {
       createdAt: new Date(),
       updatedAt: new Date(),
       allowTeamEdits: true,
-    };
+    });
     
     addEventToStore(newEvent);
     setShowMiniTimeline(false);
@@ -2130,7 +2138,7 @@ export function CalendarEventsPage() {
                     Smart Event
                   </Button>
                 </DialogTrigger>
-                <SmartEventDialog />
+                <SmartEventDialog open={showSmartEventDialog} onOpenChange={setShowSmartEventDialog} />
               </Dialog>
           </div>
         </div>
@@ -2180,7 +2188,7 @@ export function CalendarEventsPage() {
           <Tabs
             className="shrink-0"
             value={currentView === 'day' && isMultiDayMode ? 'multiday' : currentView}
-            onValueChange={(v) => {
+            onValueChange={(v: string) => {
               if (v === 'multiday') {
                 setCurrentView('multiday');
                 setIsMultiDayMode(true);
@@ -2285,7 +2293,7 @@ export function CalendarEventsPage() {
                 
                 // PHASE 3: Create calendar event FROM task
                 const eventId = `event-from-task-${task.id}-${Date.now()}`;
-                const newEvent: Event = {
+                const newEvent = createEvent({
                   id: eventId,
                   title: task.title,
                   description: task.description || task.title,
@@ -2312,7 +2320,7 @@ export function CalendarEventsPage() {
                   // PHASE 2: Tackboard positioning
                   xPosition: xPosition ?? 0,
                   width: width ?? 100,
-                };
+                });
                 
                 addEventToStore(newEvent);
                 
@@ -2394,7 +2402,7 @@ export function CalendarEventsPage() {
                 
                 // PHASE 3: Create calendar event FROM task
                 const eventId = `event-from-task-${task.id}-${Date.now()}`;
-                const newEvent: Event = {
+                const newEvent = createEvent({
                   id: eventId,
                   title: task.title,
                   description: task.description || task.title,
@@ -2419,7 +2427,7 @@ export function CalendarEventsPage() {
                   linksNotes: [],
                   xPosition: xPosition ?? 0,
                   width: width ?? 100,
-                };
+                });
                 
                 addEventToStore(newEvent);
                 
@@ -2540,8 +2548,11 @@ export function CalendarEventsPage() {
                 }}
                 onCompleteEvent={(event) => {
                   updateEventInStore(event.id, { completed: true });
-                  awardEnergy(10, 'event-completion');
-                  toast.success('Event completed! +10 energy');
+                  const energyAmount = getEventEnergyValue(
+                    Math.floor((event.endTime.getTime() - event.startTime.getTime()) / 60000)
+                  );
+                  awardEnergy({ source: 'events', baseEnergy: energyAmount, title: event.title, itemId: event.id });
+                  toast.success(`Event completed! +${energyAmount} energy`);
                 }}
                 selectedEventIds={selectedEventIds}
               />
@@ -2643,7 +2654,7 @@ export function CalendarEventsPage() {
                 events={mergedEvents}
                 currentDate={currentDate}
                 onScheduleBreak={(time, duration) => {
-                  const breakEvent: Event = {
+                  const breakEvent = createEvent({
                     id: `break-${Date.now()}`,
                     title: `☕ Break (${duration}min)`,
                     description: 'Scheduled break time for rest and recovery',
@@ -2667,7 +2678,7 @@ export function CalendarEventsPage() {
                     inheritPermissions: false,
                     resources: [],
                     linksNotes: [],
-                  };
+                  });
                   addEventToStore(breakEvent);
                   toast.success('Break scheduled', {
                     description: `${duration}-minute break added at ${time.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`,
@@ -2815,7 +2826,7 @@ export function CalendarEventsPage() {
         onClearSelection={() => setSelectedEventIds(new Set())}
         onDuplicateAll={handleBulkDuplicate}
         onDeleteAll={handleBulkDelete}
-        onMoveAll={handleBulkMove}
+        onMoveAll={() => handleBulkMove()}
         onRescheduleAll={handleBulkReschedule}
       />
       
@@ -3537,7 +3548,7 @@ function EventCard({ event, compact = false, showAttendees = false }: { event: a
                   name={profile.name}
                   avatar={profile.avatar}
                   status={profile.status}
-                  size={52}
+                  size="xl"
                   showStatus
                 />
               ) : (
@@ -3547,7 +3558,7 @@ function EventCard({ event, compact = false, showAttendees = false }: { event: a
                   fallback={event.attendees[0].name.split(' ').map((n: string) => n[0]).join('')}
                   progress={event.attendees[0].progress}
                   animationType={event.attendees[0].animation}
-                  size={52}
+                  size="xl"
                 />
               )}
               <div className="flex-1">
@@ -3565,7 +3576,7 @@ function EventCard({ event, compact = false, showAttendees = false }: { event: a
                       name={profile.name}
                       avatar={profile.avatar}
                       status={profile.status}
-                      size={36}
+                      size="md"
                       showStatus
                     />
                   ) : (
@@ -3575,7 +3586,7 @@ function EventCard({ event, compact = false, showAttendees = false }: { event: a
                       fallback={attendee.name.split(' ').map((n: string) => n[0]).join('')}
                       progress={attendee.progress}
                       animationType={attendee.animation}
-                      size={36}
+                      size="md"
                     />
                   )}
                   <div className="flex-1 min-w-0">
@@ -3717,7 +3728,7 @@ function UpcomingEventsPanel() {
                           key={member.id}
                           name={profile.name}
                           avatar={profile.avatar}
-                          size={20}
+                          size="sm"
                           showStatus={false}
                           className="ring-2 ring-gray-800"
                         />
