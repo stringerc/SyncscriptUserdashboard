@@ -2748,12 +2748,10 @@ function apiProxyPlugin(): Plugin {
           } catch { }
           const data: any = await res.json();
           const msg = data?.choices?.[0]?.message || {};
-          // Reasoning models may place the draft JSON in reasoning_content —
-          // check content first, then reasoning as fallback.
-          const content = String(msg.content || '') + '\n' + String(msg.reasoning_content || '');
-          const m = content.match(/\{[\s\S]*"say"[\s\S]*\}/);
-          if (!m) return;
-          const parsed = JSON.parse(m[0]);
+          // Same dual-object hazard as inner-voice: scan candidates, don't
+          // greedy-match across content + reasoning_content.
+          const parsed = extractSayJson(String(msg.content || ''), String(msg.reasoning_content || ''));
+          if (!parsed) return;
           const say = typeof parsed?.say === 'string' ? parsed.say.trim() : '';
           // Dedupe: the LLM tends to repeat the same observation every tick —
           // suppress ambient-kind LLM notices if one landed in the last 30m.
@@ -2788,6 +2786,26 @@ function apiProxyPlugin(): Plugin {
             .map((l: string) => { try { return JSON.parse(l); } catch { return null; } })
             .filter(Boolean);
         } catch { return []; }
+      };
+
+      // Extract a {"say": ...} object from model output. Reasoning models may
+      // emit draft JSON in reasoning_content plus the final answer in content —
+      // so scan each {...} candidate independently, preferring content, and
+      // return the first that parses and contains a "say" key.
+      const extractSayJson = (content: string, reasoning: string): any | null => {
+        const candidateRe = /\{[^{}]*"say"[^{}]*\}/g;
+        for (const text of [content, reasoning, content + '\n' + reasoning]) {
+          if (!text) continue;
+          let m: RegExpExecArray | null;
+          candidateRe.lastIndex = 0;
+          while ((m = candidateRe.exec(text))) {
+            try {
+              const p = JSON.parse(m[0]);
+              if (p && typeof p === 'object' && 'say' in p) return p;
+            } catch { }
+          }
+        }
+        return null;
       };
 
       let lastExpressionMeta: { say: string | null; why: string; ts: number; direct: boolean } | null = null;
@@ -2840,10 +2858,12 @@ function apiProxyPlugin(): Plugin {
         try {
           const data: any = await res.json();
           const msg = data?.choices?.[0]?.message || {};
-          const content = String(msg.content || '') + '\n' + String(msg.reasoning_content || '');
-          const m = content.match(/\{[\s\S]*"say"[\s\S]*\}/);
-          if (!m) return { say: null, why: 'unparseable response' };
-          const parsed = JSON.parse(m[0]);
+          // Reasoning models can emit a draft JSON in reasoning_content AND the
+          // final JSON in content — concatenating then greedy-matching spans
+          // both objects and JSON.parse throws (the "parse error" silence bug).
+          // Try each {...} candidate separately, content first.
+          const parsed = extractSayJson(String(msg.content || ''), String(msg.reasoning_content || ''));
+          if (!parsed) return { say: null, why: 'unparseable response' };
           const say = typeof parsed?.say === 'string' ? parsed.say.trim() : '';
           const result = say.length > 3 ? say : null;
           const why = typeof parsed?.why === 'string' && parsed.why.trim() ? parsed.why.trim().slice(0, 140) : (result ? 'wanted to say it' : 'chose quiet');
