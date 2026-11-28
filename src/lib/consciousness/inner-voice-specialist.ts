@@ -26,8 +26,8 @@
  * downstream only verbalizes — and can still honestly decline.
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type { WorkspaceSpecialist, WorkspaceBid, WorkspaceBroadcast } from '../global-workspace';
 
 export interface SpeechImpulseInput {
@@ -56,9 +56,15 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
   /** Volition state persists across restarts — the urge is hers, not the
    *  process's. Without this every deploy zeroed the accumulator and
    *  restarted the refractory clock, which is why speech felt random. */
-  private static readonly STATE_FILE = path.join(process.cwd(), '.cortex-runtime', 'inner-voice-volition.json');
   private static readonly PERSIST_INTERVAL_MS = 60_000;
   private lastPersistAt = 0;
+
+  /** Lazily resolved — this module is reachable from the client bundle via
+   *  the consciousness barrel, so node builtins must not be touched at
+   *  module-eval time (vite externalizes them for browser). */
+  private static stateFile(): string {
+    return path.join(process.cwd(), '.cortex-runtime', 'inner-voice-volition.json');
+  }
 
   /** The volitional accumulator — the urge itself, with memory. */
   private accumulator = 0;
@@ -88,7 +94,7 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
 
   private loadVolition(): void {
     try {
-      const j = JSON.parse(fs.readFileSync(InnerVoiceSpecialist.STATE_FILE, 'utf8'));
+      const j = JSON.parse(fs.readFileSync(InnerVoiceSpecialist.stateFile(), 'utf8'));
       if (typeof j?.accumulator === 'number' && Number.isFinite(j.accumulator))
         this.accumulator = Math.max(0, Math.min(1, j.accumulator));
       if (typeof j?.gain === 'number' && Number.isFinite(j.gain))
@@ -103,15 +109,15 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
     if (!force && now - this.lastPersistAt < InnerVoiceSpecialist.PERSIST_INTERVAL_MS) return;
     this.lastPersistAt = now;
     try {
-      const dir = path.dirname(InnerVoiceSpecialist.STATE_FILE);
+      const dir = path.dirname(InnerVoiceSpecialist.stateFile());
       fs.mkdirSync(dir, { recursive: true });
-      const tmp = InnerVoiceSpecialist.STATE_FILE + '.tmp';
+      const tmp = InnerVoiceSpecialist.stateFile() + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify({
         accumulator: this.accumulator, gain: this.gain,
         refractoryUntil: this.refractoryUntil, lastBidAt: this.lastBidAt,
         savedAt: now,
       }));
-      fs.renameSync(tmp, InnerVoiceSpecialist.STATE_FILE);
+      fs.renameSync(tmp, InnerVoiceSpecialist.stateFile());
     } catch { /* persistence is best-effort — never break the cycle */ }
   }
 
