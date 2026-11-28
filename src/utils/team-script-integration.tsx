@@ -307,7 +307,7 @@ function serializeEvent(event: Event, depth: number): SerializedEvent {
     title: event.title,
     description: event.description || '',
     duration: event.duration || 60,
-    color: event.color,
+    color: event.color || '#0ea5e9',
     category: event.category || 'general',
     hierarchyType: event.hierarchyType || 'primary',
     depth,
@@ -315,7 +315,7 @@ function serializeEvent(event: Event, depth: number): SerializedEvent {
     hasNotes: (event.linksNotes?.filter(ln => ln.type === 'note').length || 0) > 0,
     hasLinks: (event.linksNotes?.filter(ln => ln.type === 'link').length || 0) > 0,
     tags: event.tags || [],
-    requiredRoles: event.assignedTo || [],
+    requiredRoles: event.assignedTo?.map(m => m.name) || [],
   };
 }
 
@@ -356,7 +356,8 @@ export function applyScriptToTeam(
   const primaryEvent = deserializeEvent(
     script.eventHierarchy.primaryEvent,
     team.id,
-    customizations
+    customizations,
+    userId
   );
   
   // Create milestones
@@ -366,13 +367,14 @@ export function applyScriptToTeam(
         const milestoneEvent = deserializeEvent(
           milestone,
           team.id,
-          customizations
+          customizations,
+          userId
         );
         
         // Create steps
         if (milestone.steps.length > 0) {
           milestoneEvent.children = milestone.steps.map(step =>
-            deserializeEvent(step, team.id, customizations)
+            deserializeEvent(step, team.id, customizations, userId)
           );
         }
         
@@ -392,7 +394,8 @@ export function applyScriptToTeam(
 function deserializeEvent(
   serialized: SerializedEvent,
   teamId: string,
-  customizations?: any
+  customizations?: any,
+  userId: string = ''
 ): Event {
   const now = new Date();
   const startDate = customizations?.startDate || now;
@@ -401,6 +404,9 @@ function deserializeEvent(
     id: generateEventId(),
     title: serialized.title,
     description: serialized.description,
+    startTime: startDate,
+    endTime: new Date(startDate.getTime() + serialized.duration * 60000),
+    completed: false,
     start: startDate,
     end: new Date(startDate.getTime() + serialized.duration * 60000),
     duration: serialized.duration,
@@ -408,11 +414,22 @@ function deserializeEvent(
     category: serialized.category,
     hierarchyType: serialized.hierarchyType,
     teamId,
-    assignedTo: customizations?.assignedMembers || [],
+    assignedTo: (customizations?.assignedMembers || []).map((id: string) => ({
+      id,
+      name: id,
+      email: '',
+      avatar: '',
+      role: 'member' as const,
+    })),
     tags: serialized.tags,
     resources: [],
     linksNotes: [],
+    tasks: [],
+    teamMembers: [],
+    createdBy: userId,
     associatedTasks: [],
+    inheritPermissions: true,
+    allowTeamEdits: true,
     isScheduled: false, // User can schedule after creation
     createdAt: now,
     updatedAt: now,
@@ -459,7 +476,7 @@ export function searchMarketplaceScripts(
   
   // Rating filter
   if (filters.minRating) {
-    filtered = filtered.filter(s => s.rating >= filters.minRating);
+    filtered = filtered.filter(s => s.rating >= (filters.minRating ?? 0));
   }
   
   // Team size filter

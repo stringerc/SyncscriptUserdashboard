@@ -37,6 +37,7 @@ interface GoalDetailModalProps {
   goal: {
     id: string;
     title: string;
+    description?: string;
     category: string;
     progress: number;
     deadline: string;
@@ -115,7 +116,9 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
   const [editingRisk, setEditingRisk] = React.useState<any | null>(null);
   
   // Local state for milestones - ensure unique step IDs
-  const [localMilestones, setLocalMilestones] = React.useState(() => {
+  type GoalMilestone = NonNullable<NonNullable<GoalDetailModalProps['goal']>['milestones']>[number];
+
+  const [localMilestones, setLocalMilestones] = React.useState<GoalMilestone[]>(() => {
     const milestones = goal?.milestones || [];
     // Fix duplicate step IDs by adding milestone ID as prefix
     return milestones.map((milestone, mIndex) => ({
@@ -128,12 +131,22 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
   });
 
   // PHASE 2: Local state for check-ins and risks
-  const [checkIns, setCheckIns] = React.useState([
+  const [checkIns, setCheckIns] = React.useState<Array<{
+    id: string;
+    date: string;
+    progress: number;
+    mood: 'positive' | 'neutral' | 'concerned';
+    summary: string;
+    blockers: string[];
+    wins: string[];
+    nextSteps: string[];
+    author: string;
+  }>>([
     {
       id: 'checkin-1',
       date: '3 days ago',
       progress: 78,
-      mood: 'positive' as const,
+      mood: 'positive',
       summary: 'Great progress this week! Completed 3 major milestones and the team is energized.',
       blockers: ['Waiting on design feedback'],
       wins: ['Finished core feature', 'Resolved performance issues', 'Onboarded 2 new team members'],
@@ -144,7 +157,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
       id: 'checkin-2',
       date: '1 week ago',
       progress: 72,
-      mood: 'neutral' as const,
+      mood: 'neutral',
       summary: 'Steady progress, on track with timeline.',
       blockers: [],
       wins: ['Completed milestone 2'],
@@ -162,13 +175,23 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
     createdAt: string;
   }>>([]);
 
-  const [risks, setRisks] = React.useState([
+  const [risks, setRisks] = React.useState<Array<{
+    id: string;
+    title: string;
+    description: string;
+    severity: 'low' | 'medium' | 'high' | 'critical';
+    status: 'active' | 'mitigating' | 'resolved';
+    owner: string;
+    mitigationPlan: string;
+    createdAt: string;
+    updatedAt: string;
+  }>>([
     {
       id: 'risk-1',
       title: 'Resource Constraints',
       description: 'Team bandwidth is limited due to other project commitments',
-      severity: 'medium' as const,
-      status: 'mitigating' as const,
+      severity: 'medium',
+      status: 'mitigating',
       owner: 'Sarah Chen',
       mitigationPlan: 'Adjusting priorities and delegating tasks more effectively',
       createdAt: '2 weeks ago',
@@ -217,7 +240,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
     if (!milestone || !goal) return;
     
     // Check if user is assigned to this milestone
-    const isAssigned = milestone.assignedTo?.some(u => u.name === CURRENT_USER.name || u.name === 'You');
+    const isAssigned = milestone.assignedTo?.some(u => u.name === CURRENT_USER.name || u.name === 'You') ?? false;
     
     // Context-aware permission check with creator override
     const canComplete = permissions.canCompleteItem(
@@ -241,8 +264,8 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
       is_assigned: isAssigned,
       used_creator_override: !isAssigned && isCreatorOrAdmin,
       user_role: currentUserRole,
-      energy_level: energy.total,
-      energy_color: energy.color
+      energy_level: energy.totalEnergy,
+      energy_color: energy.currentColor
     }, CURRENT_USER.name);
     
     // Audit log for creator override
@@ -284,7 +307,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
     if (!step) return;
     
     // Check if user is assigned to this step
-    const isAssigned = step.assignedTo?.name === CURRENT_USER.name || step.assignedTo?.name === 'You';
+    const isAssigned = (step.assignedTo?.name === CURRENT_USER.name || step.assignedTo?.name === 'You') ?? false;
     
     // Context-aware permission check with creator override
     const canComplete = permissions.canCompleteItem(
@@ -309,8 +332,8 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
       is_assigned: isAssigned,
       used_creator_override: !isAssigned && isCreatorOrAdmin,
       user_role: currentUserRole,
-      energy_level: energy.total,
-      energy_color: energy.color
+      energy_level: energy.totalEnergy,
+      energy_color: energy.currentColor
     }, CURRENT_USER.name);
     
     // Audit log for creator override
@@ -691,7 +714,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                               {/* WIRED: Milestone completion circle with onClick handler */}
                               <div 
                                 className="cursor-pointer hover:scale-110 transition-transform"
-                                onClick={(e) => {
+                                onClick={(e: React.MouseEvent) => {
                                   e.stopPropagation();
                                   handleMilestoneComplete(milestone.id);
                                 }}
@@ -778,7 +801,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                                     size="sm"
                                     variant="ghost"
                                     className="gap-1 h-6 text-xs hover:bg-purple-500/10 hover:text-purple-400"
-                                    onClick={(e) => {
+                                    onClick={(e: React.MouseEvent) => {
                                       e.stopPropagation();
                                       setSelectedMilestoneForUser(milestone);
                                       setIsAddUserToMilestoneOpen(true);
@@ -798,7 +821,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                                   size="sm"
                                   variant="ghost"
                                   className="gap-1 h-6 text-xs hover:bg-purple-500/10 hover:text-purple-400"
-                                  onClick={(e) => {
+                                  onClick={(e: React.MouseEvent) => {
                                     e.stopPropagation();
                                     setSelectedMilestoneForUser(milestone);
                                     setIsAddUserToMilestoneOpen(true);
@@ -833,7 +856,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                                         {/* WIRED: Step completion circle with onClick handler */}
                                         <div
                                           className="cursor-pointer hover:scale-110 transition-transform"
-                                          onClick={(e) => {
+                                          onClick={(e: React.MouseEvent) => {
                                             e.stopPropagation();
                                             handleStepComplete(milestone.id, step.id);
                                           }}
@@ -864,7 +887,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                                             size="sm"
                                             variant="ghost"
                                             className="gap-1 h-5 text-xs hover:bg-teal-500/10 hover:text-teal-400 opacity-0 group-hover/step:opacity-100"
-                                            onClick={(e) => {
+                                            onClick={(e: React.MouseEvent) => {
                                               e.stopPropagation();
                                               setSelectedStepForUser({ 
                                                 id: step.id, 
@@ -883,7 +906,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                                             size="sm"
                                             variant="ghost"
                                             className="gap-1 h-5 text-xs hover:bg-teal-500/10 hover:text-teal-400 opacity-0 group-hover/step:opacity-100"
-                                            onClick={(e) => {
+                                            onClick={(e: React.MouseEvent) => {
                                               e.stopPropagation();
                                               setSelectedStepForUser({ 
                                                 id: step.id, 
@@ -915,7 +938,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                                   size="sm"
                                   variant="outline"
                                   className="gap-1 text-xs hover:bg-gray-800"
-                                  onClick={(e) => {
+                                  onClick={(e: React.MouseEvent) => {
                                     e.stopPropagation();
                                     setSelectedMilestoneForStep({ id: milestone.id, name: milestone.name });
                                     setIsAddStepOpen(true);
@@ -928,7 +951,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                                   size="sm"
                                   variant="outline"
                                   className="gap-1 text-xs hover:bg-gray-800 border-purple-500/50 text-purple-400 hover:bg-purple-500/10"
-                                  onClick={(e) => {
+                                  onClick={(e: React.MouseEvent) => {
                                     e.stopPropagation();
                                     setSelectedMilestoneForSuggestSteps({ id: milestone.id, name: milestone.name });
                                     setIsSuggestStepsOpen(true);
@@ -1135,7 +1158,7 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
                             <div className="flex items-center gap-3 mb-3">
                               <div 
                                 className="relative cursor-pointer hover:opacity-80 transition-opacity"
-                                onClick={(e) => {
+                                onClick={(e: React.MouseEvent) => {
                                   e.stopPropagation();
                                   setSelectedUser(collab);
                                   setIsUserProfileOpen(true);
@@ -1548,12 +1571,12 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
             setContributions([newContribution, ...contributions]);
             
             // Update the goal's current amount
-            const currentAmount = parseFloat(goal.currentAmount.replace('$', '').replace(',', '')) || 0;
+            const currentAmount = parseFloat((goal.currentAmount || '$0').replace('$', '').replace(',', '')) || 0;
             const newAmount = currentAmount + amount;
             goal.currentAmount = `$${newAmount.toLocaleString()}`;
             
             // Recalculate progress
-            const targetAmount = parseFloat(goal.targetAmount.replace('$', '').replace(',', '')) || 1;
+            const targetAmount = parseFloat((goal.targetAmount || '$1').replace('$', '').replace(',', '')) || 1;
             goal.progress = Math.round((newAmount / targetAmount) * 100);
           }}
         />

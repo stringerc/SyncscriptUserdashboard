@@ -33,6 +33,7 @@ interface EnhancedGoalCardProps {
   onShareGoal: (goalId: string) => void;
   onDeleteGoal: (goalId: string) => void;
   onQuickAction?: (action: string, goalId: string) => void;
+  onAgentDrop?: (goal: any, payload: { id: string; name: string; sourceTab?: string; workspaceId?: string }) => void;
 }
 
 export function EnhancedGoalCard({

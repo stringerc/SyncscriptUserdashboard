@@ -163,6 +163,8 @@ export const techConferencePrimary: Event = {
   
   // PHASE 5: Hierarchy
   isPrimaryEvent: true, // This is a PRIMARY event
+  hierarchyType: 'primary',
+  isScheduled: true,
   depth: 0, // Root level
   childEventIds: ['event-conference-day1-keynote', 'event-conference-day2-workshop', 'event-conference-day3-networking'],
   
@@ -205,6 +207,8 @@ export const day1Keynote: Event = {
   
   // PHASE 5: Hierarchy
   isPrimaryEvent: false, // This is a CHILD event
+  hierarchyType: 'milestone',
+  isScheduled: true,
   primaryEventId: 'event-conference-primary', // Points to parent primary event
   parentEventId: 'event-conference-primary', // Immediate parent
   depth: 1, // One level down from primary
@@ -253,6 +257,8 @@ export const day2Workshop: Event = {
   
   // PHASE 5: Hierarchy
   isPrimaryEvent: false,
+  hierarchyType: 'milestone',
+  isScheduled: true,
   primaryEventId: 'event-conference-primary',
   parentEventId: 'event-conference-primary',
   depth: 1,
@@ -301,6 +307,8 @@ export const day3Networking: Event = {
   
   // PHASE 5: Hierarchy
   isPrimaryEvent: false,
+  hierarchyType: 'milestone',
+  isScheduled: true,
   primaryEventId: 'event-conference-primary',
   parentEventId: 'event-conference-primary',
   depth: 1,
@@ -401,6 +409,8 @@ export const archivedEvent: Event = {
   
   // PHASE 5: Hierarchy
   isPrimaryEvent: true,
+  hierarchyType: 'primary',
+  isScheduled: true,
   depth: 0,
   childEventIds: [],
   

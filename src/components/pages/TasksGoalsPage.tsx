@@ -51,6 +51,7 @@ import { EnergyBadge } from '../EnergyBadge'; // PHASE 1.4: Energy reward badges
 import ContributionHeatMap from '../gamification/ContributionHeatMap';
 import { calculateLevel, levelTitle } from '../../lib/gamification';
 import { useEnergy } from '../../hooks/useEnergy'; // PHASE 1.5: Energy system integration
+import { getGoalEnergyValue } from '../../utils/energy-system';
 // REMOVED: getTaskEnergyValue import - no longer needed, handled by toggleTaskCompletion()
 import type { Priority } from '../../types/task'; // PHASE 1.7: Task types
 // RESEARCH-BASED ENHANCEMENT: Import advanced task components for full feature parity
@@ -701,7 +702,9 @@ export function ProjectsPage() {
   const handleTogglePrivacy = (taskId: string) => {
     const task = tasks.find(t => t.id === taskId);
     if (task) {
-      updateTask({ ...task, isPrivate: !task.isPrivate });
+      updateTask(task.id, { isPrivate: !task.isPrivate }).catch(() => {
+        toast.error('Failed to update task privacy');
+      });
       toast.success(
         task.isPrivate ? 'Task is now public' : 'Task is now private', 
         { description: task.isPrivate ? 'Anyone can view this task' : 'Only you can view this task' }
@@ -752,15 +755,17 @@ export function ProjectsPage() {
       await toggleGoalCompletion(goalId);
 
       // Award energy after persistence succeeds.
-      const energyResult = awardEnergy({
-        source: 'goal',
-        goalSize,
-        goalTitle: goal.title,
+      const energyAmount = getGoalEnergyValue(goalSize);
+      awardEnergy({
+        source: 'goals',
+        baseEnergy: energyAmount,
+        title: goal.title,
+        itemId: goalId,
       });
 
       // Show toast with energy reward
       toast.success('🎯 Goal Completed!', {
-        description: `${goal.title} +${energyResult.energy} energy earned!`,
+        description: `${goal.title} +${energyAmount} energy earned!`,
       });
     } catch (error) {
       toast.error('Failed to complete goal');
@@ -1118,7 +1123,7 @@ export function ProjectsPage() {
           onOpenChange={setIsFocusModeOpen} 
         />
         <TaskDetailModal 
-          task={tasks.find(t => t.id === selectedTask) || null}
+          task={(tasks.find(t => t.id === selectedTask) || null) as any}
           open={selectedTask !== null}
           onOpenChange={(open) => !open && setSelectedTask(null)}
         />
@@ -1519,7 +1524,7 @@ export function ProjectsPage() {
                         <Tag className="w-3 h-3 mr-2" />
                         All Tags
                       </Button>
-                      {Array.from(new Set(tasks.flatMap(task => task.tags || []))).map((tag) => (
+                      {Array.from(new Set(tasks.flatMap(task => task.tags || [])))).map((tag: string) => (
                         <Button
                           key={tag}
                           variant={activeTagFilter === tag ? 'default' : 'outline'}
@@ -1841,7 +1846,7 @@ function TaskManagementSection({
   const { profile } = useUserProfile();
   const { goals } = useGoals();
   const goalTitleById = useMemo(() => {
-    const entries = goals.map((goal: any) => [String(goal.id), String(goal.title || 'Untitled Goal')]);
+    const entries: [string, string][] = goals.map((goal: any) => [String(goal.id), String(goal.title || 'Untitled Goal')]);
     return new Map<string, string>(entries);
   }, [goals]);
   const currentProfileUserId =
@@ -1992,7 +1997,7 @@ function TaskManagementSection({
     if (!milestone.completed && hasIncompleteSteps) {
       // Warn about incomplete steps
       const proceed = window.confirm(
-        `This milestone has ${milestone.steps.filter((s: any) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
+        `This milestone has ${(milestone.steps || []).filter((s: any) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
       );
       if (!proceed) return;
     }
@@ -2507,7 +2512,7 @@ function TaskManagementSection({
                 <motion.button
                   className="mt-1 text-gray-400 hover:text-teal-400 transition-all duration-200 focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 rounded"
                   data-nav={`task-complete-${task.id}`}
-                  onClick={async (e) => {
+                  onClick={async (e: React.MouseEvent) => {
                     e.stopPropagation();
                     await onToggleTaskCompletion(task.id);
                   }}
@@ -2594,7 +2599,7 @@ function TaskManagementSection({
                             variant="ghost" 
                             size="sm" 
                             className="shrink-0 text-gray-400 hover:text-gray-200 hover:bg-gray-800 focus-visible:ring-2 focus-visible:ring-teal-500"
-                            onClick={(e) => e.stopPropagation()}
+                            onClick={(e: React.MouseEvent) => e.stopPropagation()}
                           >
                             <MoreVertical className="w-4 h-4" />
                           </Button>
@@ -2614,7 +2619,7 @@ function TaskManagementSection({
                               {canEdit && (
                                 <DropdownMenuItem 
                                   className="text-gray-300 hover:text-white hover:bg-gray-800 cursor-pointer"
-                                  onClick={(e) => {
+                                  onClick={(e: React.MouseEvent) => {
                                     e.stopPropagation();
                                     onEditTask(task.id);
                                   }}
@@ -2625,7 +2630,7 @@ function TaskManagementSection({
                               )}
                               <DropdownMenuItem 
                                 className="text-gray-300 hover:text-white hover:bg-gray-800 cursor-pointer"
-                                onClick={(e) => {
+                                onClick={(e: React.MouseEvent) => {
                                   e.stopPropagation();
                                   onDuplicateTask(task.id);
                                 }}
@@ -2635,7 +2640,7 @@ function TaskManagementSection({
                               </DropdownMenuItem>
                               <DropdownMenuItem 
                                 className="text-gray-300 hover:text-white hover:bg-gray-800 cursor-pointer"
-                                onClick={(e) => {
+                                onClick={(e: React.MouseEvent) => {
                                   e.stopPropagation();
                                   onShareTask(task.id);
                                 }}
@@ -2646,7 +2651,7 @@ function TaskManagementSection({
                               {canEdit && (
                                 <DropdownMenuItem 
                                   className="text-gray-300 hover:text-white hover:bg-gray-800 cursor-pointer"
-                                  onClick={(e) => {
+                                  onClick={(e: React.MouseEvent) => {
                                     e.stopPropagation();
                                     onTogglePrivacy(task.id);
                                   }}
@@ -2669,7 +2674,7 @@ function TaskManagementSection({
                                   <DropdownMenuSeparator className="bg-gray-700" />
                                   <DropdownMenuItem 
                                     className="text-red-400 hover:text-red-300 hover:bg-red-900/20 cursor-pointer"
-                                    onClick={(e) => {
+                                    onClick={(e: React.MouseEvent) => {
                                       e.stopPropagation();
                                       onDeleteTask(task.id);
                                     }}
@@ -2699,7 +2704,7 @@ function TaskManagementSection({
 
                   {/* Tags & Meta */}
                   <div className="flex flex-wrap items-center gap-2 mb-3">
-                    {task.tags.map((tag) => (
+                    {task.tags.map((tag: string) => (
                       <Badge key={tag} variant="secondary" className="text-xs">
                         {tag}
                       </Badge>
@@ -2761,7 +2766,7 @@ function TaskManagementSection({
                     <div className="mb-3">
                       <div className="flex items-center justify-between text-sm mb-1">
                         <span className="text-gray-400">
-                          {task.subtasks ? `${task.subtasks.filter(st => st.completed).length}/${task.subtasks.length} completed` : 'Progress'}
+                          {task.subtasks ? `${task.subtasks.filter((st: any) => st.completed).length}/${task.subtasks.length} completed` : 'Progress'}
                         </span>
                         <span className="text-teal-400">{task.progress}%</span>
                       </div>
@@ -2777,7 +2782,7 @@ function TaskManagementSection({
                   {task.subtasks && task.subtasks.length > 0 && (
                     <div className="mb-3">
                       <button
-                        onClick={(e) => {
+                        onClick={(e: React.MouseEvent) => {
                           e.stopPropagation();
                           setExpandedMilestones(prev => ({ ...prev, [task.id]: !prev[task.id] }));
                         }}
@@ -2790,7 +2795,7 @@ function TaskManagementSection({
                         )}
                         <CheckCircle2 className="w-4 h-4 text-teal-400" />
                         <span>
-                          {task.subtasks.filter(st => st.completed).length} of {task.subtasks.length} milestones completed
+                          {task.subtasks.filter((st: any) => st.completed).length} of {task.subtasks.length} milestones completed
                         </span>
                       </button>
                       {expandedMilestones[task.id] && (
@@ -2823,7 +2828,7 @@ function TaskManagementSection({
                     <div className="mb-3">
                       <div 
                         className="flex items-center justify-between cursor-pointer hover:bg-gray-800/30 p-2 -mx-2 rounded-lg transition-colors"
-                        onClick={(e) => {
+                        onClick={(e: React.MouseEvent) => {
                           e.stopPropagation();
                           setExpandedCollaborators(prev => ({ ...prev, [task.id]: !prev[task.id] }));
                         }}
@@ -2853,7 +2858,8 @@ function TaskManagementSection({
                                     name={profile.name}
                                     avatar={profile.avatar}
                                     status={profile.status}
-                                    size={40}
+                                    width={40}
+                                    height={40}
                                     showStatus
                                     className="shrink-0"
                                   />
@@ -2926,7 +2932,8 @@ function TaskManagementSection({
                                 <UserAvatar
                                   name={profile.name}
                                   avatar={profile.avatar}
-                                  size={28}
+                                  width={28}
+                                  height={28}
                                   showStatus={false}
                                 />
                               ) : (
@@ -2989,13 +2996,13 @@ function TaskManagementSection({
                   {task.resources && task.resources.length > 0 && (
                     <div className="group relative">
                       <button
-                        onClick={(e) => {
+                        onClick={(e: React.MouseEvent) => {
                           e.stopPropagation();
                           setSelectedTaskResources({ taskId: task.id, taskTitle: task.title, resources: task.resources });
                           setResourcesModalOpen(true);
                         }}
                         className="flex items-center gap-2 text-sm text-blue-400 hover:text-blue-300 transition-colors"
-                        title={task.resources.map(r => r.name).join(', ')}
+                        title={task.resources.map((r: any) => r.name).join(', ')}
                       >
                         <Paperclip className="w-4 h-4" />
                         <span>{task.resources.length} resource{task.resources.length !== 1 ? 's' : ''}</span>
@@ -3003,7 +3010,7 @@ function TaskManagementSection({
                       {/* Tooltip */}
                       <div className="absolute left-0 bottom-full mb-2 hidden group-hover:block z-10 bg-gray-800 border border-gray-700 rounded-lg p-2 shadow-lg min-w-[200px]">
                         <div className="text-xs text-gray-300 space-y-1">
-                          {task.resources.map((resource, idx) => (
+                          {task.resources.map((resource: any, idx: number) => (
                             <div key={idx} className="flex items-center gap-1.5">
                               {resource.type === 'link' ? (
                                 <ExternalLink className="w-3 h-3 text-blue-400" />
@@ -3074,7 +3081,7 @@ function TaskManagementSection({
                     <motion.button
                       className="mt-1 text-gray-400 hover:text-teal-400 transition-all duration-200 focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 rounded"
                       data-nav={`task-complete-${task.id}`}
-                      onClick={async (e) => {
+                      onClick={async (e: React.MouseEvent) => {
                         e.stopPropagation();
                         await onToggleTaskCompletion(task.id);
                       }}
@@ -3165,7 +3172,7 @@ function TaskManagementSection({
                     <button
                       className="mt-1 text-gray-400 hover:text-teal-400 hover:scale-110 transition-all focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2 focus-visible:ring-offset-gray-900 rounded"
                       data-nav={`task-complete-${task.id}`}
-                      onClick={async (e) => {
+                      onClick={async (e: React.MouseEvent) => {
                         e.stopPropagation();
                         await onToggleTaskCompletion(task.id);
                       }}
@@ -3454,7 +3461,7 @@ function TaskManagementSection({
                 id: `config-${Date.now()}`,
                 createdBy: currentUserId,
                 createdAt: new Date().toISOString(),
-                nextOccurrence: new Date().toISOString(),
+                nextOccurrenceDate: new Date().toISOString(),
               };
               setRecurringConfigs(prev => [...prev, newConfig]);
               toast.success('Recurring task created!');
@@ -3674,7 +3681,7 @@ function GoalManagementSection({ onCreateGoal, setIsVoiceToGoalOpen, setIsAIGoal
   return (
     <div className="space-y-4">
       {/* PHASE 2: Tabs for different goal views */}
-      <Tabs value={activeGoalView} onValueChange={(v) => setActiveGoalView(v as any)} className="w-full">
+      <Tabs value={activeGoalView} onValueChange={(v: string) => setActiveGoalView(v as any)} className="w-full">
         <TabsList className="grid w-full grid-cols-4 bg-[#1a1d24]">
           <TabsTrigger value="list">
             <ListChecks className="w-4 h-4 mr-2" />

@@ -1601,9 +1601,10 @@ export function AITaskGenerationDialog({ open, onOpenChange, existingTasks = [] 
 interface VoiceToTaskDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  mode?: 'task' | 'goal';
 }
 
-export function VoiceToTaskDialog({ open, onOpenChange }: VoiceToTaskDialogProps) {
+export function VoiceToTaskDialog({ open, onOpenChange, mode = 'task' }: VoiceToTaskDialogProps) {
   const [isListening, setIsListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [generatedTasks, setGeneratedTasks] = useState<Array<{
@@ -1694,7 +1695,7 @@ export function VoiceToTaskDialog({ open, onOpenChange }: VoiceToTaskDialogProps
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-[#1e2128] border-gray-800 text-white max-w-3xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle className="text-white text-2xl">Voice to Task</DialogTitle>
+          <DialogTitle className="text-white text-2xl">{mode === 'goal' ? 'Voice to Goal' : 'Voice to Task'}</DialogTitle>
           <DialogDescription className="text-gray-400">
             Speak naturally and AI will convert your voice into organized tasks
           </DialogDescription>

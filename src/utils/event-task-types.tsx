@@ -211,6 +211,16 @@ export interface Event {
     eventId?: string;
     link?: string | null;
   }>;
+
+  // Team script / marketplace extensions (serialized hierarchies)
+  milestones?: Event[];
+  children?: Event[];
+  associatedTasks?: Task[];
+  duration?: number;
+  tags?: string[];
+  assignedTo?: TeamMember[];
+  start?: Date;
+  end?: Date;
 }
 
 export interface Script {

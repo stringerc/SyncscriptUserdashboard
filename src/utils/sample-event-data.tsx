@@ -107,7 +107,16 @@ export const sampleLinksNotes: LinkNote[] = [
 ];
 
 // Sample tasks with subtasks
-export const sampleTasks: Task[] = [
+const TASK_SEED_DEFAULTS: Partial<Task> = {
+  archived: false,
+  archiveWithParentEvent: true,
+  subtasks: [],
+  resources: [],
+  linksNotes: [],
+  isScheduled: false,
+};
+
+const sampleTaskSeeds = [
   {
     id: 'task-1',
     title: 'Prepare presentation slides',
@@ -233,10 +242,28 @@ export const sampleTasks: Task[] = [
     createdAt: getRelativeDate(-3),
     updatedAt: getRelativeDate(-2),
   },
-];
+] as any[];
 
-// Sample events
-export const sampleEvents: Event[] = [
+export const sampleTasks: Task[] = sampleTaskSeeds.map(
+  (t) => ({ ...TASK_SEED_DEFAULTS, ...t }) as Task
+);
+
+const EVENT_SEED_DEFAULTS: Partial<Event> = {
+  hierarchyType: 'primary',
+  isPrimaryEvent: true,
+  childEventIds: [],
+  depth: 0,
+  isScheduled: true,
+  archived: false,
+  autoArchiveChildren: true,
+  tasks: [],
+  hasScript: false,
+  resources: [],
+  linksNotes: [],
+  teamMembers: [],
+};
+
+const sampleEventSeeds = [
   {
     id: 'event-1',
     title: 'Q4 Planning Meeting',
@@ -839,10 +866,27 @@ export const sampleEvents: Event[] = [
     xPosition: 0,
     width: 100,
   },
-];
+] as any[];
+
+export const sampleEvents: Event[] = sampleEventSeeds.map(
+  (e) => ({ ...EVENT_SEED_DEFAULTS, ...e }) as Event
+);
 
 // Sample scripts
-export const sampleScripts: Script[] = [
+const SCRIPT_SEED_DEFAULTS: Partial<Script> = {
+  primaryEventId: '',
+  includesChildEvents: false,
+  childEventTemplates: [],
+  eventHierarchyDepth: 0,
+  totalEvents: 1,
+  totalTasks: 0,
+  originalCreator: '',
+  scriptCreator: '',
+  allowCustomization: true,
+  isPublic: false,
+};
+
+const sampleScriptSeeds = [
   {
     id: 'script-1',
     name: 'Quarterly Planning Meeting Template',
@@ -861,7 +905,11 @@ export const sampleScripts: Script[] = [
     allResources: [sampleResources[0], sampleResources[1]],
     allLinksNotes: sampleLinksNotes,
   },
-];
+] as any[];
+
+export const sampleScripts: Script[] = sampleScriptSeeds.map(
+  (s) => ({ ...SCRIPT_SEED_DEFAULTS, ...s }) as Script
+);
 
 /**
  * Helper function to create a new empty event

@@ -456,12 +456,15 @@ export type TaskStatus =
   | 'cancelled';
 
 export interface TaskCollaborator {
+  id?: string;
   userId?: string;
   name: string;
   image?: string;
   fallback?: string;
   progress?: number;
   animationType?: string;
+  status?: string;
+  role?: string;
 }
 
 export interface TaskAssignee {
@@ -531,7 +534,8 @@ export interface Task {
   milestones?: TaskMilestone[];
   assignedTo?: TaskAssignee[];
   teamId?: string;
-  team?: string;
+  team?: { id?: string; name: string; color?: string };
+  isPrivate?: boolean;
   energyAwarded?: boolean;
   createdAt: string;
   updatedAt?: string;
@@ -791,6 +795,9 @@ export interface TimelineTask {
   priority?: Priority;
   isCritical?: boolean;
   slack?: number;
+  duration?: number;
+  dependencies?: string[];
+  assignedTo?: TaskAssignee[];
 }
 
 export interface TimelineViewConfig {
