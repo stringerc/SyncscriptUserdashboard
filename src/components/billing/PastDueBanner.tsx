@@ -20,10 +20,11 @@ import { useState } from 'react';
 import { AlertCircle, ExternalLink, X } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useStripe } from '../../hooks/useStripe';
+import React from 'react';
 
 const PAST_DUE_STATES = new Set(['past_due', 'unpaid', 'incomplete', 'incomplete_expired']);
 
-export function PastDueBanner(): JSX.Element | null {
+export function PastDueBanner(): React.JSX.Element | null {
   const { user } = useAuth();
   const { subscription, openCustomerPortal } = useStripe(user?.id);
   const [dismissed, setDismissed] = useState(false);

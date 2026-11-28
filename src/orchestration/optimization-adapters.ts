@@ -57,7 +57,7 @@ function createProvider(
       solverType,
       solverVersion,
       runtimeMs,
-      costEstimate: Number((runtimeMs / 1000) * 0.0025).toFixed ? Number(((runtimeMs / 1000) * 0.0025).toFixed(4)) : 0,
+      costEstimate: Number(((runtimeMs / 1000) * 0.0025).toFixed(4)),
       confidence,
       reproducibilityToken: deterministicToken(providerId, request.requestId),
       recommendationSummary: summary,

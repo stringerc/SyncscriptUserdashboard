@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from 'react';
 import { X, Keyboard } from 'lucide-react';
+import React from 'react';
 
 interface ShortcutGroup {
   title: string;
@@ -53,7 +54,7 @@ const SHORTCUTS: ShortcutGroup[] = [
   },
 ];
 
-export function KeyboardShortcutsOverlay(): JSX.Element | null {
+export function KeyboardShortcutsOverlay(): React.JSX.Element | null {
   const [open, setOpen] = useState(false);
 
   useEffect(() => {

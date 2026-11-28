@@ -5,7 +5,7 @@
  * leaderboards, and team rewards.
  */
 
-import { useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Trophy,
@@ -373,7 +373,7 @@ function AchievementCard({ achievement }: { achievement: TeamAchievement }) {
         achievement.unlocked && 'ring-2 ring-offset-2 ring-offset-[#13161d]',
         !achievement.unlocked && 'opacity-60'
       )}
-      style={achievement.unlocked ? { ringColor: tierColor } : {}}
+      style={achievement.unlocked ? ({ '--tw-ring-color': tierColor } as React.CSSProperties) : {}}
     >
       <div className="flex items-start gap-3">
         {/* Icon */}

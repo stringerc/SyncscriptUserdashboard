@@ -944,7 +944,6 @@ export function ScriptsTemplatesPage() {
                         <ResonanceBadge 
                           score={95} 
                           size="sm"
-                          showLabel={true}
                         />
                       )}
                       <Badge variant="outline" className="text-white">

@@ -525,7 +525,7 @@ export function ResonanceEnginePage({ onNavigateToCalendar }: ResonanceEnginePag
       setUndoStack(prev => [
         ...prev,
         {
-          taskId: nextBestSlotData.taskId ?? nextBestSlotData.task?.id ?? '',
+          taskId: nextBestSlotData.taskId ?? '',
           previousTime: null,
           newTime: nextBestSlot.time,
           timestamp: Date.now(),

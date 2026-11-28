@@ -193,7 +193,7 @@ export function HoverExpandCard({
   const [smartDirection, setSmartDirection] = useState<'up' | 'down'>('down');
   
   // Refs
-  const hoverTimerRef = useRef<NodeJS.Timeout>();
+  const hoverTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const cardRef = useRef<HTMLDivElement>(null);
   const lastScrollTimeRef = useRef<number>(0);
   

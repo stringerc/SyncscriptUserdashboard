@@ -236,7 +236,7 @@ class AnalyticsService {
     
     // Disable GA4
     if (this.gaMeasurementId) {
-      window[`ga-disable-${this.gaMeasurementId}`] = true;
+      (window as any)[`ga-disable-${this.gaMeasurementId}`] = true;
     }
     
     // Remove Plausible script
@@ -277,8 +277,8 @@ class AnalyticsService {
   } {
     return {
       enabled: this.isInitialized,
-      ga4: !!(window.gtag && this.gaMeasurementId),
-      plausible: !!window.plausible,
+      ga4: !!((window as any).gtag && this.gaMeasurementId),
+      plausible: !!(window as any).plausible,
       measurementId: this.gaMeasurementId
     };
   }

@@ -37,7 +37,7 @@ import {
 // BASE REPOSITORY
 // ============================================================================
 
-class BaseRepository<T extends { id: string }> {
+class BaseRepository<T extends { id?: string }> {
   constructor(private storageKey: string) {}
 
   protected getAll(): T[] {

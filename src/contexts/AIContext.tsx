@@ -57,7 +57,7 @@ export interface AIMessage {
   timestamp: Date;
   actions?: Array<{
     label: string;
-    type: 'navigate' | 'create' | 'update' | 'analyze';
+    type: 'navigate' | 'create' | 'update' | 'analyze' | 'special';
     handler: () => void;
   }>;
   metrics?: Array<{

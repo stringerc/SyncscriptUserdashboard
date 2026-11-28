@@ -108,7 +108,7 @@ export function useResonanceEnergyMultiplier(): ResonanceEnergyMultiplier {
     
     // Combine all items
     const allItems = [
-      ...todayTasks.map(t => t.resonance || 50),
+      ...todayTasks.map(t => t.resonanceScore || 50),
       ...todayEvents.map(e => e.resonance || 50),
     ];
     

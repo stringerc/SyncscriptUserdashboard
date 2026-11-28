@@ -65,7 +65,7 @@ class NexusLandingProgressivePlayer {
 
   private tickRms = () => {
     if (this.aborted) return;
-    this.analyser.getByteTimeDomainData(this.data);
+    this.analyser.getByteTimeDomainData(this.data as Uint8Array<ArrayBuffer>);
     let sum = 0;
     for (let i = 0; i < this.data.length; i++) {
       const v = (this.data[i] - 128) / 128;

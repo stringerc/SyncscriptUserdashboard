@@ -93,7 +93,8 @@ function sanitizeSignalPayload(payload: Partial<CortexSignalBusPayload>): Partia
   // Prototype-pollution guard: build a null-prototype copy, then copy only own enumerable keys
   const clean: Partial<CortexSignalBusPayload> = Object.create(null) as Partial<CortexSignalBusPayload>;
   for (const key of Object.keys(payload) as (keyof CortexSignalBusPayload)[]) {
-    if (key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    const k = key as string;
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
     (clean as Record<string, unknown>)[key] = (payload as Record<string, unknown>)[key];
   }
   if (clean.state && !VALID_STATES.has(clean.state)) {

@@ -181,9 +181,9 @@ export function NexusVoiceMinimalCircle({
 
   const outerPulse =
     !reduce && syntheticSpeechPulse
-      ? { scale: [1, 1.028, 0.995, 1.034, 1] as const }
+      ? { scale: [1, 1.028, 0.995, 1.034, 1] }
       : thinkingBreath
-        ? { scale: [1, 1.05, 1.02, 1.055, 1] as const }
+        ? { scale: [1, 1.05, 1.02, 1.055, 1] }
         : { scale };
 
   const outerTransition =

@@ -1369,7 +1369,16 @@ export function GoalDetailModal({ goal, open, onOpenChange, onEditGoal, onComple
         open={isAddMilestoneOpen}
         onOpenChange={setIsAddMilestoneOpen}
         onAdd={(newMilestone) => {
-          setLocalMilestones([...localMilestones, newMilestone]);
+          const milestone: GoalMilestone = {
+            id: newMilestone.id,
+            name: newMilestone.title,
+            completed: newMilestone.completed,
+            completedBy: newMilestone.completedBy ?? undefined,
+            completedAt: newMilestone.completedAt ?? undefined,
+            assignedTo: newMilestone.assignedTo,
+            steps: newMilestone.steps,
+          };
+          setLocalMilestones([...localMilestones, milestone]);
           toast.success(`Milestone "${newMilestone.title}" added!`);
         }}
         availableUsers={goal.collaborators?.map(c => ({ 

@@ -192,7 +192,6 @@ export function CreditUpsellComponent({
                     isOutOfCredits ? 'text-red-400' : 
                     isLowCredits ? 'text-yellow-400' : 'text-emerald-400'
                   }`}
-                  animates="text"
                 >
                   {message.title}
                 </motion.p>

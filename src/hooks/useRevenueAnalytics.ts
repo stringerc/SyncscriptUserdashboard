@@ -26,7 +26,7 @@ export function useRevenueAnalytics() {
     });
 
     // Send to analytics service (production)
-    if (window.fetch) {
+    if (typeof window !== 'undefined' && typeof window.fetch === 'function') {
       fetch('/api/analytics/engagement', {
         method: 'POST',
         headers: {

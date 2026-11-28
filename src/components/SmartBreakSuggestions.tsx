@@ -8,7 +8,13 @@
 
 import { Coffee, AlertCircle, CheckCircle, Clock } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Event } from '../types/calendar';
+interface BreakEvent {
+  id: string;
+  title: string;
+  startTime: Date | string;
+  endTime: Date | string;
+}
+type Event = BreakEvent;
 
 interface BreakSuggestion {
   time: Date;

@@ -36,7 +36,6 @@ export function EventTaskSystemDemo() {
   const [selectedItem, setSelectedItem] = useState<Event | Task | null>(null);
   const [selectedType, setSelectedType] = useState<'event' | 'task'>('event');
   const [modalOpen, setModalOpen] = useState(false);
-  const [resourceManagerOpen, setResourceManagerOpen] = useState(false);
 
   // Handle opening event/task modal
   const handleOpenItem = (item: Event | Task, type: 'event' | 'task') => {
@@ -66,6 +65,8 @@ export function EventTaskSystemDemo() {
       description: task.description,
       startTime: task.dueDate || new Date(),
       endTime: new Date((task.dueDate || new Date()).getTime() + 60 * 60 * 1000),
+      completed: false,
+      isScheduled: false,
       tasks: task.subtasks || [],
       hasScript: false,
       resources: task.resources,
@@ -77,6 +78,13 @@ export function EventTaskSystemDemo() {
       allowTeamEdits: true,
       createdFromTaskId: task.id,
       parentEventId: task.prepForEventId, // Maintain connection to parent
+      hierarchyType: 'primary',
+      isPrimaryEvent: true,
+      childEventIds: [],
+      depth: 0,
+      archived: false,
+      autoArchiveChildren: false,
+      inheritPermissions: true,
     };
 
     setEvents(prev => [...prev, newEvent]);
@@ -110,6 +118,16 @@ export function EventTaskSystemDemo() {
       category: event.category || 'Other',
       allResources: event.resources,
       allLinksNotes: event.linksNotes,
+      primaryEventId: event.id,
+      includesChildEvents: false,
+      childEventTemplates: [],
+      eventHierarchyDepth: 0,
+      totalEvents: 1,
+      totalTasks: event.tasks.length,
+      originalCreator: event.createdBy,
+      scriptCreator: CURRENT_USER.name,
+      allowCustomization: true,
+      isPublic: false,
     };
 
     setScripts(prev => [...prev, newScript]);
@@ -354,17 +372,10 @@ export function EventTaskSystemDemo() {
       {/* Resource Manager (can be opened separately if needed) */}
       {selectedItem && (
         <ResourceManager
-          open={resourceManagerOpen}
-          onOpenChange={setResourceManagerOpen}
           resources={selectedItem.resources as any}
-          linksNotes={selectedItem.linksNotes as any}
           onResourcesChange={(resources: any) => {
             setSelectedItem({ ...selectedItem, resources });
           }}
-          onLinksNotesChange={(linksNotes: any) => {
-            setSelectedItem({ ...selectedItem, linksNotes });
-          }}
-          currentUserId={CURRENT_USER.name}
         />
       )}
     </div>

@@ -265,7 +265,7 @@ export function ContinuityProvider({ children }: { children: ReactNode }) {
     const continueLink = buildAppSchemeLink(continueLinkWeb, window.location.origin);
     const handoffAppLink = buildAppSchemeLink(handoff, window.location.origin);
     const smartEventLink = buildAppSchemeLink(smartEventLinkWeb, window.location.origin);
-    const actions = [
+    const actions: import('../native/continuity-contracts').WatchQuickAction[] = [
       {
         id: 'continue-agent',
         title: 'Continue Agent',
@@ -281,7 +281,7 @@ export function ContinuityProvider({ children }: { children: ReactNode }) {
       ...(securityPolicy.watchProfile === 'series3'
         ? []
         : [{
-        id: 'schedule-smart-event',
+        id: 'schedule-smart-event' as const,
         title: 'Schedule Smart Event',
         deepLink: smartEventLink,
         routeKey: continuity.activeRouteKey,

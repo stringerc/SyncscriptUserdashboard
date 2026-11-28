@@ -80,9 +80,7 @@ export function Sidebar() {
                   <Icon className="w-4 h-4 md:w-5 md:h-5 transition-transform group-hover:scale-110" />
                 </div>
                 <span
-                  className={`text-center leading-tight transition-colors hidden lg:block ${
-                    item.multiline ? 'text-xs' : 'text-xs'
-                  }`}
+                  className="text-center leading-tight transition-colors hidden lg:block text-xs"
                   style={{ whiteSpace: 'pre-line' }}
                 >
                   {item.label}

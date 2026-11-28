@@ -1,7 +1,7 @@
 import { Navigate, useLocation } from 'react-router';
 import { useAuth } from '../contexts/AuthContext';
 
-export function ProtectedRoute({ children }: { children: React.ReactNode }) {
+export function ProtectedRoute({ children, requiredEntitlement: _requiredEntitlement }: { children: React.ReactNode; requiredEntitlement?: string }) {
   const { user, loading } = useAuth();
   const location = useLocation();
 

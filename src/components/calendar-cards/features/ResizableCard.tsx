@@ -205,7 +205,7 @@ export function ResizableCard({
     >
       {/* Pass isResizing to children */}
       {typeof children === 'object' && children !== null && 'props' in children
-        ? React.cloneElement(children as React.ReactElement, { 
+        ? React.cloneElement(children as React.ReactElement<any>, { 
             isResizing: currentlyResizing,
             showTopResizeHandle: showHandles && showTopHandle && !disabled,
             showBottomResizeHandle: showHandles && showBottomHandle && !disabled,

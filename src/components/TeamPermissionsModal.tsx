@@ -213,10 +213,10 @@ export function TeamPermissionsModal({
                   className="flex items-center gap-4 p-3 bg-[#252830] border border-gray-700 rounded-lg hover:border-gray-600 transition-colors"
                 >
                   <AnimatedAvatar
-                    src={member.avatar}
-                    alt={member.name}
-                    animation={member.animation || 'glow'}
-                    size="sm"
+                    name={member.name}
+                    image={member.avatar}
+                    animationType={member.animation || 'glow'}
+                    size={32}
                   />
                   
                   <div className="flex-1 min-w-0">

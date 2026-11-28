@@ -6,7 +6,6 @@ import {
 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
-import { useUserProfile } from '../utils/user-profile';
 import { useAuth } from '../contexts/AuthContext';
 import { useStripe } from '../hooks/useStripe';
 import { toast } from 'sonner';
@@ -28,7 +27,6 @@ const PLAN_ICONS: Record<string, typeof Zap> = {
 const STRIPE_BASE = `https://${projectId}.supabase.co/functions/v1/make-server-57781ad9/stripe`;
 
 export function BillingPlansModal({ open, onClose }: BillingPlansModalProps) {
-  const { profile } = useUserProfile();
   const { user } = useAuth();
   const { subscription, openCustomerPortal } = useStripe(user?.id);
   const [billingCycle, setBillingCycle] = useState<'monthly' | 'yearly'>('monthly');
@@ -52,7 +50,7 @@ export function BillingPlansModal({ open, onClose }: BillingPlansModalProps) {
       });
       return;
     }
-    if (planId === profile.plan) {
+    if (planId === subscription?.plan) {
       toast.info('Current Plan', { description: `You're already on the ${planId} plan` });
       return;
     }
@@ -171,7 +169,7 @@ export function BillingPlansModal({ open, onClose }: BillingPlansModalProps) {
           <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6 p-6">
             {PLANS.map((plan, index) => {
               const Icon = PLAN_ICONS[plan.id] || Zap;
-              const isCurrentPlan = plan.id === profile.plan;
+              const isCurrentPlan = plan.id === subscription?.plan;
               const displayPrice = formatPrice(plan, billingCycle === 'yearly');
               
               return (

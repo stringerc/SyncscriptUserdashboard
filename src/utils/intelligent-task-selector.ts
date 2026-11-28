@@ -87,7 +87,7 @@ function scoreDeadlineUrgency(task: Task): number {
   if (!task.dueDate) return 30; // No deadline = lower urgency
   
   const now = new Date();
-  const dueDate = new Date(task.dueDate);
+  const dueDate = new Date(task.dueDate ?? '');
   const hoursUntilDue = (dueDate.getTime() - now.getTime()) / (1000 * 60 * 60);
   
   if (hoursUntilDue < 0) return 100; // Overdue - CRITICAL
@@ -157,7 +157,7 @@ function scoreDependencies(task: Task): number {
 function generateReasoning(task: Task, context: CurrentContext, scores: TaskScore['breakdown']): string {
   const reasons: string[] = [];
   const now = new Date();
-  const dueDate = new Date(task.dueDate);
+  const dueDate = new Date(task.dueDate ?? '');
   const hoursUntilDue = (dueDate.getTime() - now.getTime()) / (1000 * 60 * 60);
   const currentEnergy = getCurrentEnergyLevel(context.currentHour);
   

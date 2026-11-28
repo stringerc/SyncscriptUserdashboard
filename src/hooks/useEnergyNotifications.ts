@@ -285,23 +285,3 @@ function getColorForEnergy(energy: number): { name: string; color: string } {
   return { name: 'Red', color: '#ef4444' };
 }
 
-/**
- * Hook: useEnergy (create this if it doesn't exist)
- */
-function useEnergy() {
-  // This should import from your actual useEnergy hook
-  // Placeholder for type safety
-  return {
-    energy: {
-      totalEnergy: 0,
-      displayMode: 'points' as const,
-      currentLoopProgress: 0,
-      completionLoops: 0,
-      bySource: {},
-      entries: [],
-      lastReset: new Date(),
-      lastActivity: new Date(),
-      dailyHistory: [],
-    },
-  };
-}

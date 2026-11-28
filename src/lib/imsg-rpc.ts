@@ -53,12 +53,12 @@ export async function imsgRpcHealth(): Promise<ImsgRpcResult<{ childAlive: boole
 
 export async function imsgRpcChats(limit = 20): Promise<ImsgRpcResult<ImsgChat[]>> {
   const r = await call<{ chats?: ImsgChat[] }>(`/chats?limit=${Math.min(limit, 100)}`);
-  return r.ok ? { ok: true, data: r.data?.chats ?? [] } : r;
+  return r.ok ? { ok: true, data: r.data?.chats ?? [] } : { ok: false, error: r.error };
 }
 
 export async function imsgRpcHistory(chatId: number, limit = 20): Promise<ImsgRpcResult<any[]>> {
   const r = await call<{ messages?: any[] }>(`/history?chat_id=${chatId}&limit=${Math.min(limit, 100)}`);
-  return r.ok ? { ok: true, data: r.data?.messages ?? [] } : r;
+  return r.ok ? { ok: true, data: r.data?.messages ?? [] } : { ok: false, error: r.error };
 }
 
 export interface ImsgSendParams {

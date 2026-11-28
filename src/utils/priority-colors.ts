@@ -13,7 +13,7 @@ export type Priority = 'urgent' | 'high' | 'medium' | 'low';
  * Get border color class for priority level
  * Returns 2px solid border in appropriate color
  */
-export function getPriorityBorderClass(priority: Priority): string {
+export function getPriorityBorderClass(priority: string): string {
   switch (priority) {
     case 'urgent':
     case 'high':

@@ -59,10 +59,10 @@ export function MemberProfileModal({ member, open, onClose, onOpenChat }: Member
           <div className="flex items-start gap-4">
             <div className="relative">
               <AnimatedAvatar
-                src={member.avatar}
-                alt={member.name}
-                animation={member.animation || 'glow'}
-                size="lg"
+                name={member.name}
+                image={member.avatar}
+                animationType={member.animation || 'glow'}
+                size={64}
               />
               <div className={`absolute bottom-0 right-0 w-4 h-4 rounded-full border-2 border-[#1e2128] ${
                 member.status === 'online' ? 'bg-green-500' :

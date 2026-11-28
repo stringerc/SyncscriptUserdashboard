@@ -310,7 +310,7 @@ function toReactFlowNodes(nodes: FlowNode[]): Node[] {
     id: node.id,
     type: 'eventNode',
     position: node.position,
-    data: node.data,
+    data: node.data as unknown as Record<string, unknown>,
   }));
 }
 
@@ -2902,7 +2902,7 @@ function WorkstreamFlowCanvasInner({
     return () => window.removeEventListener('keydown', handler);
   }, [handleAddEvent, handleAutoLayout, history]);
 
-  const nodeTypes = useMemo(() => ({ eventNode: WorkstreamFlowNode }), []);
+  const nodeTypes = useMemo(() => ({ eventNode: WorkstreamFlowNode as any }), []);
 
   return (
     <div

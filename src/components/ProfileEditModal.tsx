@@ -173,7 +173,7 @@ export function ProfileEditModal({ isOpen, onClose }: ProfileEditModalProps) {
                 placeholder="Tell us about yourself..."
                 maxLength={200}
               />
-              <p className="text-xs text-gray-500 text-right">{formData.bio.length}/200</p>
+              <p className="text-xs text-gray-500 text-right">{(formData.bio ?? '').length}/200</p>
             </div>
 
             {/* Timezone */}

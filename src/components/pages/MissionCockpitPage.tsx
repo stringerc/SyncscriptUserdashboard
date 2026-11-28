@@ -782,7 +782,7 @@ export function MissionCockpitPage() {
                     .slice(0, 2)
                     .map((node) => (
                       <p key={`opt-summary-${node.id}`} className="text-xs text-violet-200/90">
-                        {String(node.output?.solverType ?? 'solver:n/a')} {String(node.output?.solverVersion ?? 'version:n/a')} • runtime {node.output?.runtimeMs ?? 'n/a'}ms • replay{' '}
+                        {String(node.output?.solverType ?? 'solver:n/a')} {String(node.output?.solverVersion ?? 'version:n/a')} • runtime {String(node.output?.runtimeMs ?? 'n/a')}ms • replay{' '}
                         {typeof node.output?.replayPassed === 'boolean' ? (node.output?.replayPassed ? 'pass' : 'fail') : 'n/a'}
                       </p>
                     ))}

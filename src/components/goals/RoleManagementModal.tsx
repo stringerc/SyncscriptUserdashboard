@@ -20,7 +20,7 @@ interface Collaborator {
   role: 'creator' | 'admin' | 'collaborator' | 'viewer';
   status?: 'online' | 'away' | 'offline';
   progress?: number;
-  animationType?: string;
+  animationType?: 'glow' | 'heartbeat' | 'shake' | 'spin' | 'pulse' | 'wiggle' | 'bounce' | 'none';
 }
 
 interface RoleManagementModalProps {
@@ -215,11 +215,11 @@ export function RoleManagementModal({
                     <div className="relative shrink-0">
                       <AnimatedAvatar
                         name={collaborator.name}
-                        image={collaborator.image}
-                        fallback={collaborator.fallback}
+                        image={collaborator.image ?? ''}
+                        fallback={collaborator.fallback ?? ''}
                         size={48}
-                        animationType={collaborator.animationType}
-                        progress={collaborator.progress}
+                        animationType={collaborator.animationType ?? 'pulse'}
+                        progress={collaborator.progress ?? 0}
                       />
                       {collaborator.status && (
                         <div className={`absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-gray-900 ${

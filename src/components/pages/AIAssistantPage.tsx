@@ -146,7 +146,7 @@ export function AIAssistantPage() {
                     <Slider 
                       id="response-speed"
                       value={[aiSettings.responseSpeed]} 
-                      onValueChange={(value: string) => setAiSettings({ ...aiSettings, responseSpeed: value[0] })}
+                      onValueChange={(value: number[]) => setAiSettings({ ...aiSettings, responseSpeed: value[0] })}
                       max={100}
                       step={10}
                       className="w-full"
@@ -163,7 +163,7 @@ export function AIAssistantPage() {
                     <Slider 
                       id="detail-level"
                       value={[aiSettings.detailLevel]} 
-                      onValueChange={(value: string) => setAiSettings({ ...aiSettings, detailLevel: value[0] })}
+                      onValueChange={(value: number[]) => setAiSettings({ ...aiSettings, detailLevel: value[0] })}
                       max={100}
                       step={10}
                       className="w-full"

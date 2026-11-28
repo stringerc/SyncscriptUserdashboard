@@ -69,7 +69,7 @@ interface TaskDetailModalProps {
         id: string; 
         title: string; 
         completed: boolean; 
-        assignedTo: { name: string; image: string; fallback: string };
+        assignedTo?: { name: string; image: string; fallback: string };
         resources?: { id: string; type: 'link' | 'file'; name: string; url?: string; fileName?: string; fileSize?: string; addedBy: string; addedAt: string }[];
       }[];
       resources?: { id: string; type: 'link' | 'file'; name: string; url?: string; fileName?: string; fileSize?: string; addedBy: string; addedAt: string }[];
@@ -1724,10 +1724,15 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
       <AddUserToMilestoneDialog
         open={isAddUserToMilestoneOpen}
         onOpenChange={setIsAddUserToMilestoneOpen}
-        onAdd={(user: any) => {
+        milestone={selectedMilestoneForUser}
+        availableUsers={
+          collaborators
+            .map(c => ({ name: c.name, image: c.image ?? '', fallback: c.fallback ?? '', progress: c.progress ?? 0, animationType: (c.animationType as any) || 'pulse', role: 'collaborator' as const }))
+        }
+        onAssignUser={(milestoneId, user) => {
           const previousMilestones = milestones;
           const nextMilestones = milestones.map(milestone => {
-            if (milestone.id === selectedMilestoneForUser?.id) {
+            if (milestone.id === milestoneId) {
               return {
                 ...milestone,
                 assignedTo: [...(milestone.assignedTo || []), user]
@@ -1746,25 +1751,46 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
             { errorMessage: 'Could not assign user to milestone' },
           );
         }}
-        availableUsers={
-          collaborators
-            .map(c => ({ name: c.name, image: c.image ?? '', fallback: c.fallback ?? '', progress: c.progress ?? 0, animationType: (c.animationType as any) || 'pulse', role: 'collaborator' as const }))
-            .filter(user => !selectedMilestoneForUser?.assignedTo?.some(assignedUser => assignedUser.name === user.name))
-        }
-        milestoneName={selectedMilestoneForUser?.name || ''}
+        onUnassignUser={(milestoneId, userName) => {
+          const previousMilestones = milestones;
+          const nextMilestones = milestones.map(milestone => {
+            if (milestone.id === milestoneId) {
+              return {
+                ...milestone,
+                assignedTo: (milestone.assignedTo || []).filter(u => u.name !== userName)
+              };
+            }
+            return milestone;
+          });
+          setMilestones(nextMilestones);
+          setCurrentTask(prev => (prev ? { ...prev, subtasks: nextMilestones } : prev));
+          void persistMilestones(
+            nextMilestones,
+            () => {
+              setMilestones(previousMilestones);
+              setCurrentTask(prev => (prev ? { ...prev, subtasks: previousMilestones } : prev));
+            },
+            { errorMessage: 'Could not unassign user from milestone' },
+          );
+        }}
       />
 
       <AddUserToStepDialog
         open={isAddUserToStepOpen}
         onOpenChange={setIsAddUserToStepOpen}
-        onAdd={(user: any) => {
+        step={selectedStepForUser}
+        availableUsers={
+          collaborators
+            .map(c => ({ name: c.name, image: c.image ?? '', fallback: c.fallback ?? '', progress: c.progress ?? 0, animationType: (c.animationType as any) || 'pulse', role: 'collaborator' as const }))
+        }
+        onAssignUser={(milestoneId, stepId, user) => {
           const previousMilestones = milestones;
           const nextMilestones = milestones.map(milestone => {
-            if (milestone.id === selectedStepForUser?.milestoneId) {
+            if (milestone.id === milestoneId) {
               return {
                 ...milestone,
                 steps: milestone.steps?.map(step => {
-                  if (step.id === selectedStepForUser?.id) {
+                  if (step.id === stepId) {
                     return {
                       ...step,
                       assignedTo: user
@@ -1787,12 +1813,33 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
             { errorMessage: 'Could not assign user to step' },
           );
         }}
-        availableUsers={
-          collaborators
-            .map(c => ({ name: c.name, image: c.image ?? '', fallback: c.fallback ?? '', progress: c.progress ?? 0, animationType: (c.animationType as any) || 'pulse', role: 'collaborator' as const }))
-            .filter(user => user.name !== selectedStepForUser?.assignedTo?.name)
-        }
-        stepName={selectedStepForUser?.name || ''}
+        onUnassignUser={(milestoneId, stepId) => {
+          const previousMilestones = milestones;
+          const nextMilestones = milestones.map(milestone => {
+            if (milestone.id === milestoneId) {
+              return {
+                ...milestone,
+                steps: milestone.steps?.map(step => {
+                  if (step.id === stepId) {
+                    return { ...step, assignedTo: undefined };
+                  }
+                  return step;
+                })
+              };
+            }
+            return milestone;
+          });
+          setMilestones(nextMilestones);
+          setCurrentTask(prev => (prev ? { ...prev, subtasks: nextMilestones } : prev));
+          void persistMilestones(
+            nextMilestones,
+            () => {
+              setMilestones(previousMilestones);
+              setCurrentTask(prev => (prev ? { ...prev, subtasks: previousMilestones } : prev));
+            },
+            { errorMessage: 'Could not unassign user from step' },
+          );
+        }}
       />
 
       <SuggestMilestonesDialog

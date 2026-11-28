@@ -923,7 +923,7 @@ function DocumentBody({ a }: { a: DocumentArtifact }) {
   const [saving, setSaving] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
 
-  const isHtml = a.format === 'html' || a.lang === 'html' || /<html[\s>]|<!DOCTYPE\s+html/i.test(content);
+  const isHtml = a.lang === 'html' || /<html[\s>]|<!DOCTYPE\s+html/i.test(content);
   const isPlaceholderHtml = content.trim() === '<html>...</html>' || content.trim() === '<html />' || (isHtml && content.trim().length < 50);
   const isSampleSite = isHtml && (a.title?.toLowerCase().includes('sample') || isPlaceholderHtml);
 

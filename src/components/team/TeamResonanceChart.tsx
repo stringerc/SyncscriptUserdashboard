@@ -63,7 +63,7 @@ export function TeamResonanceChart({ waves, team, className }: TeamResonanceChar
     '#6366f1', // indigo
   ];
 
-  const activeMembers = team.members.filter((m) => m.status === 'active');
+  const activeMembers = team.members.filter((m) => m.status === 'online');
 
   // Calculate trend
   const firstResonance = waves[0]?.teamResonance || 0;

@@ -45,7 +45,7 @@ import {
 } from '../../../utils/event-task-types';
 import { CalendarEventCard, CalendarEventCardProps } from './CalendarEventCard';
 
-export interface HierarchicalEventCardProps extends Omit<CalendarEventCardProps, 'event'> {
+export interface HierarchicalEventCardProps extends Omit<CalendarEventCardProps, 'event' | 'onToggleExpand'> {
   event: Event;
   allEvents: Event[];
   
@@ -180,7 +180,6 @@ export function HierarchicalEventCard({
       >
         <CalendarEventCard
           event={event}
-          itemType="event"
           allEvents={allEvents}
           isExpanded={isExpanded}
           showExpandButton={hasChildren}

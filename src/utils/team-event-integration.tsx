@@ -465,10 +465,12 @@ export function createTeamPrimaryEvent(
     completed: false,
     
     // Primary event properties
+    hierarchyType: 'primary',
     isPrimaryEvent: true,
     primaryEventId: eventId,
     depth: 0,
     childEventIds: [],
+    isScheduled: false,
     
     // Lifecycle
     archived: false,

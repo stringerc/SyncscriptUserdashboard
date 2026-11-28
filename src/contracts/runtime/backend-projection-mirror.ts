@@ -102,7 +102,7 @@ export async function readBackendProjection<TData = Record<string, unknown>>(
   if (!('projectionVersion' in payload) || !('sourceEventCursor' in payload) || !('generatedAt' in payload)) {
     return null;
   }
-  return payload as BackendProjectionEnvelope<TData>;
+  return payload as unknown as BackendProjectionEnvelope<TData>;
 }
 
 export async function writeBackendProjection(

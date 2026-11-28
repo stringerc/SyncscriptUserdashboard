@@ -15,3 +15,13 @@ declare module 'holographic-material/src/HolographicMaterial' {
   }
   export default function HolographicMaterial(props: HolographicMaterialProps): ReactNode;
 }
+
+declare module 'qrcode' {
+  const QRCode: {
+    toDataURL(text: string, options?: Record<string, unknown>): Promise<string>;
+    toString(text: string, options?: Record<string, unknown>): Promise<string>;
+    toCanvas(canvas: HTMLCanvasElement, text: string, options?: Record<string, unknown>): Promise<HTMLCanvasElement>;
+    toFile(path: string, text: string, options?: Record<string, unknown>): Promise<void>;
+  };
+  export = QRCode;
+}

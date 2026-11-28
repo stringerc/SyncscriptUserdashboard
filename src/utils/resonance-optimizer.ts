@@ -229,7 +229,7 @@ export function findOptimalSlotForTask(
   gaps: CalendarGap[]
 ): { time: Date; energy: number; resonance: number } | null {
   const taskEnergy = energyLevelToNumber(task.energyLevel);
-  const estimatedMinutes = parseEstimatedTime(task.estimatedTime);
+  const estimatedMinutes = parseEstimatedTime(task.estimatedTime ?? '');
   const requiredDuration = estimatedMinutes * 60 * 1000; // milliseconds
   
   // Find gaps that fit the task duration

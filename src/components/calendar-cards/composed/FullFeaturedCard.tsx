@@ -175,7 +175,7 @@ export function FullFeaturedCard({
               
               // Hierarchy
               isPrimaryEvent={isPrimaryEvent}
-              isSubEvent={isSubEvent}
+              isSubEvent={Boolean(isSubEvent)}
               parentEventName={parentEventName}
               childCount={childCount}
               

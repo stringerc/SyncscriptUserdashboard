@@ -79,16 +79,11 @@ export function PremiumNavbar() {
           justifyContent: 'space-between',
           padding: '0 1.5rem',
           height: '64px',
-          background: scrolled ? 'rgba(5, 5, 5, 0.95)' : 'rgba(5, 5, 5, 0.6)',
-          backdropFilter: scrolled ? 'blur(20px) saturate(180%)' : 'blur(10px) saturate(150%)',
-          borderBottom: scrolled ? '1px solid rgba(255,255,255,0.06)' : 'none',
-        }}
-        animate={{
           background: navBg,
           backdropFilter: navBlur,
+          borderBottom: scrolled ? '1px solid' : 'none',
           borderBottomColor: navBorder,
         }}
-        transition={{ duration: 0.3, ease: [0.4, 0, 0.2, 1] }}
       >
         {/* Left: Logo */}
         <Link

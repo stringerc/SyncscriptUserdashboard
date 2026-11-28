@@ -54,9 +54,13 @@ export interface TeamMember {
   name: string;
   email: string;
   avatar: string;
-  role: 'admin' | 'member' | 'viewer';
+  role: 'admin' | 'editor' | 'member' | 'viewer';
   progress?: number; // 0-100 for task completion progress
   animation?: 'glow' | 'heartbeat' | 'shake' | 'spin' | 'pulse' | 'wiggle' | 'bounce' | 'none'; // Avatar animation type
+  // Superset fields so team-helpers.TeamMember is assignable here
+  energy?: number;
+  status?: 'online' | 'away' | 'offline' | 'busy' | 'dnd';
+  muted?: boolean;
 }
 
 export interface Task {
@@ -66,6 +70,7 @@ export interface Task {
   completed: boolean;
   priority?: 'urgent' | 'high' | 'medium' | 'low' | string;
   resonanceScore?: number;
+  resonance?: number;
   progress?: number;
   dueDate?: Date;
   estimatedTime?: string;
@@ -124,8 +129,6 @@ export interface Task {
   completedBy?: string | null;
   completedAt?: string | null;
   
-  // Categorization
-  category?: string;
 
   // AI
   aiGenerated?: boolean;
@@ -245,6 +248,13 @@ export interface Event {
   assignedTo?: TeamMember[];
   start?: Date;
   end?: Date;
+
+  // Compatibility extensions used by layout/intelligence layers
+  progress?: number; // 0-100 completion
+  resonance?: number; // 0-1 resonance score
+  isFocusBlock?: boolean;
+  recurringPattern?: Record<string, unknown>;
+  metadata?: Record<string, unknown>;
 }
 
 export interface Script {

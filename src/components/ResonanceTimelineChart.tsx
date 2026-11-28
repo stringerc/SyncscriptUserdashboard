@@ -230,7 +230,6 @@ export const ResonanceTimelineChart = memo(function ResonanceTimelineChart({
               fill="url(#densityGradient)"
               isAnimationActive={true}
               animationDuration={800}
-              animationDelay={200}
             />
             
             {/* Main resonance score line */}
@@ -242,7 +241,6 @@ export const ResonanceTimelineChart = memo(function ResonanceTimelineChart({
               fill="url(#resonanceGradient)"
               isAnimationActive={true}
               animationDuration={1500}
-              animationDelay={400}
             />
             
             {/* Current time marker */}

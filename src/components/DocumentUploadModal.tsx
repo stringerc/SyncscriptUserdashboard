@@ -265,8 +265,8 @@ export function DocumentUploadModal({ open, onOpenChange }: DocumentUploadModalP
         await createTask({
           title: task.title,
           description: task.description || '',
-          priority: task.priority || 'medium',
-          energyLevel: task.priority || 'medium',
+          priority: (task.priority === 'critical' ? 'urgent' : task.priority) || 'medium',
+          energyLevel: task.priority === 'low' ? 'low' : task.priority === 'high' || task.priority === 'critical' ? 'high' : 'medium',
           tags: task.tags || [],
           dueDate: task.dueDate || new Date().toISOString(),
           estimatedTime: '1h',

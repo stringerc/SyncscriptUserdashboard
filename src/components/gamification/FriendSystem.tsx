@@ -151,7 +151,7 @@ export function FriendSystem({ className }: { className?: string }) {
       goal: 50,
       duration: '7 days',
       participants: [
-        { id: 'you', name: profile.displayName, avatar: '', progress: 32, rank: 2 },
+        { id: 'you', name: profile.displayName ?? '', avatar: '', progress: 32, rank: 2 },
         { id: 'friend_1', name: 'Sarah Chen', avatar: friends[0].avatar, progress: 38, rank: 1 },
         { id: 'friend_2', name: 'Marcus Johnson', avatar: friends[1].avatar, progress: 28, rank: 3 },
       ],
@@ -167,7 +167,7 @@ export function FriendSystem({ className }: { className?: string }) {
       goal: 3000,
       duration: '7 days',
       participants: [
-        { id: 'you', name: profile.displayName, avatar: '', progress: 1850, rank: 1 },
+        { id: 'you', name: profile.displayName ?? '', avatar: '', progress: 1850, rank: 1 },
         { id: 'friend_5', name: 'Aisha Patel', avatar: friends[4].avatar, progress: 1720, rank: 2 },
       ],
       reward: '+1000 XP + Legendary Badge',
@@ -183,7 +183,7 @@ export function FriendSystem({ className }: { className?: string }) {
       duration: '30 days',
       participants: [
         { id: 'friend_5', name: 'Aisha Patel', avatar: friends[4].avatar, progress: 35, rank: 1 },
-        { id: 'you', name: profile.displayName, avatar: '', progress: profile.stats.currentStreak, rank: 2 },
+        { id: 'you', name: profile.displayName ?? '', avatar: '', progress: profile.stats.currentStreak, rank: 2 },
         { id: 'friend_1', name: 'Sarah Chen', avatar: friends[0].avatar, progress: 28, rank: 3 },
       ],
       reward: 'Streak Master Title',

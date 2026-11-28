@@ -6,7 +6,7 @@ import { getProductBySlug } from '../product-catalog';
  * Fulfills digital download by sending email with signed download link
  */
 export async function handleStripeWebhook(request: Request, env: any): Promise<Response> {
-  const stripe = new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2024-06-20' });
+  const stripe = new Stripe(env.STRIPE_SECRET_KEY, { apiVersion: '2024-06-20' as any });
   const webhookSecret = env.STRIPE_WEBHOOK_SECRET;
   
   const body = await request.text();
@@ -21,7 +21,7 @@ export async function handleStripeWebhook(request: Request, env: any): Promise<R
     event = stripe.webhooks.constructEvent(body, signature, webhookSecret);
   } catch (err) {
     console.error('Webhook signature verification failed:', err);
-    return new Response(`Webhook Error: ${err.message}`, { status: 400 });
+    return new Response(`Webhook Error: ${err instanceof Error ? err.message : String(err)}`, { status: 400 });
   }
   
   // Handle checkout.session.completed for one-time purchases

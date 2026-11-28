@@ -66,7 +66,7 @@ export function getTaskEventHierarchy(
     if (!event) break;
 
     hierarchy.unshift(event);
-    currentEventId = event.parentEventId;
+    currentEventId = event.parentEventId ?? '';
   }
 
   return hierarchy;

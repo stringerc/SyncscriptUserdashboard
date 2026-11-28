@@ -280,7 +280,7 @@ export function SchedulingModal({
                       bgColor="bg-blue-500/10 hover:bg-blue-500/20"
                       borderColor="border-blue-500/30 hover:border-blue-500/50"
                       onClick={() => handleOptionSelect('manual')}
-                      selected={selectedOption === 'manual'}
+                      selected={(selectedOption as string) === 'manual'}
                     />
                     
                     {/* Option 3: Skip */}

@@ -25,7 +25,7 @@ import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import { Separator } from '../ui/separator';
 import { Event } from '../../utils/event-task-types';
-import { AnimatedAvatar } from '../AnimatedAvatar';
+import { UserAvatar } from '../UserAvatar';
 
 interface ContextualInsightsPanelProps {
   /** Currently visible date/time range */
@@ -384,12 +384,12 @@ function UpcomingEventCard({ event }: { event: Event }) {
         <div className="flex items-center gap-2 mt-2">
           <div className="flex -space-x-2">
             {event.attendees.slice(0, 3).map((attendee, i) => (
-              <AnimatedAvatar
+              <UserAvatar
                 key={i}
                 src={attendee.avatar}
-                alt={attendee.name}
-                size="xs"
-                status="online"
+                name={attendee.name}
+                size="sm"
+                showStatus
               />
             ))}
           </div>

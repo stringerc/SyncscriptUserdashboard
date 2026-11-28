@@ -149,7 +149,7 @@ export function TodaySection() {
       else score += 25;
       
       // Deadline urgency
-      const dueDate = new Date(task.dueDate);
+      const dueDate = new Date(task.dueDate ?? '');
       if (dueDate < todayStart) score += 80; // Overdue
       else if (dueDate >= todayStart && dueDate < todayEnd) score += 60; // Due today
       

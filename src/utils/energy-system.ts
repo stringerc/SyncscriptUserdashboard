@@ -105,6 +105,7 @@ export const ENERGY_VALUES = {
     low: 10,
     medium: 20,
     high: 30,
+    urgent: 40,
   },
   
   // GOAL COMPLETION
@@ -360,7 +361,7 @@ export function applyDecay(state: EnergyState, hours: number): EnergyState {
 /**
  * Reset energy at midnight (local time)
  */
-export function resetEnergyIfNeeded(state: EnergyState): EnergyState {
+export function resetEnergyIfNeeded(state: EnergyState, _resetHour?: number): EnergyState {
   const now = new Date();
   const lastResetDate = new Date(state.lastReset);
   

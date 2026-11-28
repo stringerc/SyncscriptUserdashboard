@@ -199,7 +199,6 @@ export const ResonanceWaveChart = memo(function ResonanceWaveChart({
               dot={false}
               isAnimationActive={true}
               animationDuration={1500}
-              animationDelay={200}
             />
             
             {/* Main resonance line */}

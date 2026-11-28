@@ -12,7 +12,7 @@ export function executeApplescript(script: string): string {
     return result.trim();
   } catch (error) {
     console.error('AppleScript execution error:', error);
-    throw new Error(`Failed to execute AppleScript: ${error.message}`);
+    throw new Error(`Failed to execute AppleScript: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
 

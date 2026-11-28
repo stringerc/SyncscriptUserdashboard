@@ -51,6 +51,26 @@ interface LocalOptimization {
   optimizedEvents: any[];
 }
 
+function toLocalOptimization(result: { issues: any[]; suggestions: any[]; overallScore: number }, events: any[]): LocalOptimization {
+  const eventTitle = (id?: string) => events.find((e: any) => e.id === id)?.title || 'Event';
+  return {
+    suggestions: (result.suggestions || []).map((sug: any, i: number) => ({
+      type: ['conflict', 'buffer', 'energy', 'travel', 'focus'].includes(sug.type) ? sug.type : 'buffer',
+      eventId: sug.eventId || '',
+      title: eventTitle(sug.eventId),
+      description: sug.description || sug.expectedBenefit || '',
+      impact: sug.confidence >= 0.8 ? 'high' : sug.confidence >= 0.5 ? 'medium' : 'low',
+      suggestion: sug.expectedBenefit || sug.description || '',
+      newTime: sug.newTime,
+      reason: sug.description || '',
+    })),
+    totalConflicts: (result.issues || []).filter((i: any) => i.type === 'conflict' || i.type === 'back_to_back').length,
+    totalSavings: 0,
+    confidence: result.overallScore ?? 0,
+    optimizedEvents: events,
+  };
+}
+
 interface OptimizationSuggestion {
   type: 'conflict' | 'buffer' | 'energy' | 'travel' | 'focus';
   eventId: string;
@@ -191,7 +211,7 @@ export function CalendarOptimizeButton({ events, onOptimize, className = '' }: C
       if (isInitialized) {
         try {
           const result = await optimizeCalendar(events);
-          setOptimization(result);
+          setOptimization(toLocalOptimization(result, events));
           setIsOptimizing(false);
           return;
         } catch (err) {

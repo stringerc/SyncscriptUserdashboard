@@ -108,8 +108,8 @@ export function ReadOnlyEventCard({
     <BaseCard
       // Core content
       title={event.title}
-      startTime={showTime || showAllMetadata ? startTime : undefined}
-      endTime={showTime || showAllMetadata ? endTime : undefined}
+      startTime={startTime}
+      endTime={endTime}
       location={(showLocation || showAllMetadata) ? event.location : undefined}
       
       // Variant
@@ -117,7 +117,7 @@ export function ReadOnlyEventCard({
       
       // Hierarchy
       isPrimaryEvent={isPrimaryEvent}
-      isSubEvent={isSubEvent}
+      isSubEvent={Boolean(isSubEvent)}
       childCount={childCount}
       
       // Metadata (conditional based on props)

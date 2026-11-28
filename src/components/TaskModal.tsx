@@ -195,7 +195,7 @@ export function TaskModal({
                 {isEditing ? (
                   <Input
                     type="datetime-local"
-                    value={new Date(editedTask.dueDate).toISOString().slice(0, 16)}
+                    value={editedTask.dueDate ? new Date(editedTask.dueDate).toISOString().slice(0, 16) : ''}
                     onChange={e => {
                       const newDueDate = new Date(e.target.value);
                       setEditedTask({ ...editedTask, dueDate: newDueDate });
@@ -230,8 +230,8 @@ export function TaskModal({
                           name={member.name}
                           image={member.avatar}
                           fallback={member.name[0]}
-                          progress={member.progress}
-                          animationType={member.progress >= 80 ? 'glow' : member.progress >= 50 ? 'pulse' : 'heartbeat'}
+                          progress={member.progress ?? 0}
+                          animationType={(member.progress ?? 0) >= 80 ? 'glow' : (member.progress ?? 0) >= 50 ? 'pulse' : 'heartbeat'}
                           size={40}
                           className="flex-shrink-0"
                         />

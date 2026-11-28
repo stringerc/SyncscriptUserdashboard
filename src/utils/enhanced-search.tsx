@@ -153,7 +153,7 @@ export class EnhancedSearch {
       }
     });
 
-    return bestMatch ? bestMatch.term : null;
+    return (bestMatch as { term: string; score: number } | null)?.term ?? null;
   }
 
   /**

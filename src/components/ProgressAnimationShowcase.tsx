@@ -57,7 +57,8 @@ export function ProgressAnimationShowcase() {
                 {/* Different progress levels */}
                 <div className="text-center space-y-3">
                   <AnimatedAvatar
-                    src=""
+                    name="Member"
+                    image=""
                     fallback="JS"
                     progress={95}
                     animationType="glow"
@@ -72,7 +73,8 @@ export function ProgressAnimationShowcase() {
 
                 <div className="text-center space-y-3">
                   <AnimatedAvatar
-                    src=""
+                    name="Member"
+                    image=""
                     fallback="AJ"
                     progress={72}
                     animationType="glow"
@@ -87,7 +89,8 @@ export function ProgressAnimationShowcase() {
 
                 <div className="text-center space-y-3">
                   <AnimatedAvatar
-                    src=""
+                    name="Member"
+                    image=""
                     fallback="ST"
                     progress={48}
                     animationType="pulse"
@@ -102,7 +105,8 @@ export function ProgressAnimationShowcase() {
 
                 <div className="text-center space-y-3">
                   <AnimatedAvatar
-                    src=""
+                    name="Member"
+                    image=""
                     fallback="MK"
                     progress={22}
                     animationType="pulse"
@@ -454,7 +458,8 @@ export function ProgressAnimationShowcase() {
                     className="flex items-center gap-4 p-4 bg-[#2a2d35] rounded-lg"
                   >
                     <AnimatedAvatar
-                      src={member.avatar}
+                      name="Member"
+                      image={member.avatar}
                       fallback={member.name.split(' ').map(n => n[0]).join('')}
                       progress={member.energy}
                       animationType="glow"
@@ -493,7 +498,8 @@ export function ProgressAnimationShowcase() {
                     className="flex items-center gap-3 p-3 bg-[#2a2d35] rounded-lg"
                   >
                     <AnimatedAvatar
-          src=""
+                      name="Member"
+          image=""
                       fallback={activity.user.split(' ').map(n => n[0]).join('')}
                       progress={activity.energy}
                       animationType="glow"

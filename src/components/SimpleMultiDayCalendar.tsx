@@ -112,7 +112,7 @@ export const SimpleMultiDayCalendar = forwardRef<SimpleMultiDayCalendarRef, Simp
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const [activeDateIndex, setActiveDateIndex] = useState<number>(14);
   const [showFloatingIndicator, setShowFloatingIndicator] = useState(false);
-  const indicatorTimeoutRef = useRef<NodeJS.Timeout>();
+  const indicatorTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const isExtendingRef = useRef(false);
 
   // Live clock: updates every 10 seconds for real-time green line position

@@ -1604,7 +1604,7 @@ export function VoiceConversationEngine({
     </div>
 
     <TaskDetailModal
-      task={voiceTaskFocusId ? tasks.find((t) => t.id === voiceTaskFocusId) ?? null : null}
+      task={(voiceTaskFocusId ? tasks.find((t) => t.id === voiceTaskFocusId) ?? null : null) as any}
       open={voiceTaskSheetOpen && Boolean(voiceTaskFocusId)}
       onOpenChange={(open) => {
         setVoiceTaskSheetOpen(open);

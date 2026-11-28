@@ -1,4 +1,4 @@
-import { EnergySource } from '../contexts/EnergyContext';
+import { EnergySource } from './energy-system';
 
 /**
  * Energy point values for different actions
@@ -111,5 +111,11 @@ export function getEnergySourceColor(source: EnergySource): string {
       return 'blue';
     case 'health':
       return 'teal';
+    case 'events':
+      return 'purple';
+    case 'steps':
+      return 'pink';
+    default:
+      return 'gray';
   }
 }

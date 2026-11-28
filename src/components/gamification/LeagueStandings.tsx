@@ -24,7 +24,7 @@ export function LeagueStandings({ className }: LeagueStandingsProps) {
   const [activeTab, setActiveTab] = useState<'current' | 'history'>('current');
   
   // Mock league participants (in production, would come from API)
-  const mockParticipants: LeagueParticipant[] = [
+  const mockParticipants: LeagueParticipant[] = ([
     {
       userId: 'user1',
       userName: 'Sarah Chen',
@@ -67,15 +67,15 @@ export function LeagueStandings({ className }: LeagueStandingsProps) {
       trend: 'up',
     },
     // More participants...
-    ...Array.from({ length: 25 }, (_, i) => ({
+    ...(Array.from({ length: 25 }, (_, i): LeagueParticipant => ({
       userId: `user${i + 6}`,
       userName: `Player ${i + 6}`,
       userAvatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${i + 6}`,
       rank: i + 15,
       xpEarned: Math.max(100, 1200 - (i * 50)),
       trend: (Math.random() > 0.5 ? 'up' : Math.random() > 0.5 ? 'down' : 'same') as 'up' | 'down' | 'same',
-    })),
-  ].sort((a, b) => b.xpEarned - a.xpEarned).map((p, i) => ({ ...p, rank: i + 1 }));
+    }))),
+  ] as LeagueParticipant[]).sort((a, b) => b.xpEarned - a.xpEarned).map((p, i) => ({ ...p, rank: i + 1 }));
   
   const currentTier = profile.currentLeague;
   const tierInfo = LEAGUE_TIER_INFO[currentTier];

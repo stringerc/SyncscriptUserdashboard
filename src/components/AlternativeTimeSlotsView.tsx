@@ -212,11 +212,12 @@ function getEnergyForHour(hour: number): number {
 /**
  * Convert task energy level to numeric value
  */
-function taskEnergyToNumber(level: 'high' | 'medium' | 'low'): number {
+function taskEnergyToNumber(level: 'high' | 'medium' | 'low' | 'peak' | undefined): number {
   switch (level) {
-    case 'high': return 90;
+    case 'high':
+    case 'peak': return 90;
     case 'medium': return 60;
-    case 'low': return 30;
+    default: return 30;
   }
 }
 
@@ -266,7 +267,7 @@ function hasConflicts(
     
     const taskTime = new Date(t.scheduledTime);
     const taskStart = taskTime.getTime();
-    const taskEnd = taskStart + (parseEstimatedTime(t.estimatedTime) * 60 * 1000);
+    const taskEnd = taskStart + (parseEstimatedTime(t.estimatedTime ?? '') * 60 * 1000);
     
     if (proposedStart < taskEnd && proposedEnd > taskStart) {
       return true;
@@ -298,7 +299,7 @@ function findAlternativeTimeSlots(
   allEvents: CalendarEvent[]
 ): AlternativeTimeSlot[] {
   const alternatives: AlternativeTimeSlot[] = [];
-  const taskDuration = parseEstimatedTime(task.estimatedTime);
+  const taskDuration = parseEstimatedTime(task.estimatedTime ?? '');
   const taskEnergyRequired = taskEnergyToNumber(task.energyLevel);
   
   // Search from 7 AM to 10 PM in 30-minute increments

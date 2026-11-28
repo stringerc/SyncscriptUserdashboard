@@ -55,7 +55,7 @@ export function MultiDayScrollView({
   const [visibleDateIndex, setVisibleDateIndex] = useState(3); // Center date starts at index 3
   const [showScrollIndicator, setShowScrollIndicator] = useState(true);
   const [isScrolling, setIsScrolling] = useState(false);
-  const scrollTimeoutRef = useRef<NodeJS.Timeout>();
+  const scrollTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
   // PHASE 4: Generate 7 days (3 before, current, 3 after)
   const days = Array.from({ length: 7 }, (_, i) => {

@@ -422,7 +422,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       onStatusChangeRef.current?.('listening');
     };
 
-    recognitionRef.current = recognition;
+    recognitionRef.current = recognition as unknown as SpeechRecognition;
     setState(prev => ({ ...prev, sttReady: true }));
     return true;
   }, [language, continuous, interimResults]);

@@ -47,7 +47,7 @@ function normalizeAssignees(input: any[]): Array<{ name: string; avatar?: string
         avatar: explicitAvatar || providerAvatarFromLabel(name),
       };
     })
-    .filter((entry): entry is { name: string; avatar?: string } => Boolean(entry?.name));
+    .filter((entry): entry is { name: string; avatar: string } => Boolean(entry?.name));
 }
 
 function providerAvatarFromLabel(label: string): string {

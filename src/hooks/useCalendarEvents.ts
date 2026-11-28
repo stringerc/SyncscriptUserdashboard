@@ -12,6 +12,7 @@ import { checklistTracking } from '../components/onboarding/checklist-tracking';
 import { emitContractDomainEvent } from '../contracts/runtime/contract-runtime';
 import { LocalScheduleCommandAdapter } from '../contracts/adapters/local-schedule-command-adapter';
 import type { ContractCommandContext } from '../contracts/core/command-contract';
+import type { EventBlockContract } from '../contracts/domains/schedule-contract';
 import { syncShadowScheduleProjection } from '../contracts/runtime/backend-projection-mirror';
 import {
   executeAuthorityRoutedCommand,
@@ -239,7 +240,7 @@ export function useCalendarEvents() {
   }, []);
 
   useEffect(() => {
-    void syncShadowScheduleProjection(events as Array<Record<string, unknown>>).catch(() => {
+    void syncShadowScheduleProjection(events as unknown as Array<Record<string, unknown>>).catch(() => {
       // Shadow reads are non-authoritative in Batch 1; never block calendar updates.
     });
   }, [events]);
@@ -349,7 +350,7 @@ export function useCalendarEvents() {
             linkedGoalId: String((event as any)?.linkedGoalId || '').trim() || undefined,
             tasks: Array.isArray(event.tasks) ? event.tasks : [],
             linkedTaskIds: Array.isArray(event.tasks) ? event.tasks.map((task) => task.id) : [],
-          },
+          } as EventBlockContract,
         }),
     }).then((result) => {
       if (!result.ok) {

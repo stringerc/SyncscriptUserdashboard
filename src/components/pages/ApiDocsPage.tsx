@@ -15,12 +15,12 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 
-declare global {
+declare module 'react' {
   // eslint-disable-next-line @typescript-eslint/no-namespace
   namespace JSX {
     interface IntrinsicElements {
       'rapi-doc': React.DetailedHTMLProps<
-        React.HTMLAttributes<HTMLElement> & Record<string, string | undefined>,
+        React.HTMLAttributes<HTMLElement> & Record<string, unknown>,
         HTMLElement
       >;
     }

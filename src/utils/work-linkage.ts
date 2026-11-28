@@ -33,7 +33,7 @@ export function classifyTaskStatusLane(task: AnyTask, byId: Map<string, AnyTask>
     .filter(Boolean)
     .some((id: string) => {
       const depTask = byId.get(id);
-      return Boolean(depTask) && !depTask.completed;
+      return Boolean(depTask) && !depTask!.completed;
     });
   if (hasBlockingDeps) return 'pending';
   const normalizedStatus = String(task?.status || '').trim().toLowerCase();

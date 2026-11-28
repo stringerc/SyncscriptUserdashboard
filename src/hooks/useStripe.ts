@@ -39,7 +39,7 @@ export interface UsageData {
   subscription_status: string;
 }
 
-export function useStripe(userId: string) {
+export function useStripe(userId: string | undefined) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [subscription, setSubscription] = useState<Subscription | null>(null);

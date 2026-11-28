@@ -14,7 +14,8 @@ export function toolTraceToDelegationHints(
   const out: DelegationHint[] = []
   const seen = new Set<string>()
   if (!Array.isArray(trace)) {
-    return maybeAddMapFromSnippet(seen, out, assistantSnippet)
+    maybeAddMapFromSnippet(seen, out, assistantSnippet)
+    return out
   }
 
   for (const t of trace) {
@@ -44,6 +45,7 @@ export function toolTraceToDelegationHints(
   }
 
   maybeAddMapFromSnippet(seen, out, assistantSnippet)
+  return out
   return out.slice(0, 6)
 }
 

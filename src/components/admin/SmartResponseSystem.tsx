@@ -172,7 +172,7 @@ export function analyzeResponse(
     (empathyScore * 0.4) +
     (completeness / 10 * 0.3) +
     (readability / 10 * 0.2) +
-    (toneMatch === 'excellent' ? 2 : toneMatch === 'good' ? 1 : 0)
+    ((toneMatch as string) === 'excellent' ? 2 : (toneMatch as string) === 'good' ? 1 : 0)
   );
 
   return {

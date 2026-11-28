@@ -2,6 +2,7 @@ import { useNavigate, useParams } from 'react-router';
 import { ArrowLeft, Clock, User, Share2, ArrowRight } from 'lucide-react';
 import { motion } from 'motion/react';
 import { FEATURED, POSTS, type BlogPost } from './BlogPage';
+import React from 'react';
 
 const ALL_POSTS = [FEATURED, ...POSTS];
 
@@ -48,7 +49,7 @@ function renderMarkdown(content: string) {
   }
 
   const formatInline = (text: string) => {
-    const parts: (string | JSX.Element)[] = [];
+    const parts: (string | React.JSX.Element)[] = [];
     const regex = /(\*\*(.+?)\*\*|\*(.+?)\*|`(.+?)`)/g;
     let lastIndex = 0;
     let match;

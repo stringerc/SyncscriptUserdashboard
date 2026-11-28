@@ -88,7 +88,7 @@ export function ResourceHubSection() {
       
       // Map task energy to numeric
       const taskEnergyMap = { high: 1.0, medium: 0.65, low: 0.35 };
-      const taskEnergyLevel = taskEnergyMap[task.energyLevel];
+      const taskEnergyLevel = taskEnergyMap[(task.energyLevel ?? 'medium') as keyof typeof taskEnergyMap] ?? taskEnergyMap.medium;
       
       // Perfect alignment = 1.0, complete mismatch = 0.0
       return 1.0 - Math.abs(circadianEnergy - taskEnergyLevel);

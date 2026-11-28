@@ -98,7 +98,7 @@ let lastDeviceFetch = Date.now();
 
 export async function getGoveeDevices(apiKey: string): Promise<GoveeDevice[]> {
   if (cachedDevices && Date.now() - lastDeviceFetch < 300_000) {
-    return cachedDevices;
+    return cachedDevices ?? [];
   }
   try {
     const res = await fetch('https://openapi.api.govee.com/router/api/v1/user/devices', {
@@ -112,7 +112,7 @@ export async function getGoveeDevices(apiKey: string): Promise<GoveeDevice[]> {
     if (data.code === 200 && Array.isArray(data.data)) {
       cachedDevices = data.data;
       lastDeviceFetch = Date.now();
-      return cachedDevices;
+      return cachedDevices ?? [];
     }
   } catch (err) {
     console.warn('[Govee] Failed to refresh devices from API, using fallback cache:', err);

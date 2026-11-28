@@ -67,7 +67,7 @@ export function useEmotionDetection() {
   // analyzer. Gating the rAF loop on visibility means zero CPU/audio polling
   // when the tab is hidden, which is the right default for a passive prosody
   // sampler. See AgentLiveCanvas + useUserRealtimeBus for the same pattern.
-  const { isVisible } = usePageVisibility();
+  const { visible: isVisible } = usePageVisibility();
 
   const [currentEmotion, setCurrentEmotion] = useState<EmotionState>({
     primary: 'neutral',

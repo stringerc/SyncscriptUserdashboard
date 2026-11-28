@@ -1249,7 +1249,7 @@ export default function CortexDemo() {
         ? activeMission.title
         : '',
     });
-  }, [voiceStream.isSpeaking, voiceStream.isListening, voiceStream.interimText, voiceStream.level, isSending, isVoiceActive, activeMission, messages, iitPhi, proactiveAuditData]);
+  }, [voiceStream.isSpeaking, voiceStream.isListening, voiceStream.interimText, voiceStream.ttsOutputLevel, isSending, isVoiceActive, activeMission, messages, iitPhi, proactiveAuditData]);
 
   // ── Session Archive & Reset Handler ─────────────────────────────
   const handleNewSession = useCallback(async () => {

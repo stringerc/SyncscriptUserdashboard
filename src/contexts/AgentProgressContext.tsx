@@ -349,7 +349,7 @@ export function AgentProgressProvider({ children }: { children: ReactNode }) {
           touched = true;
         });
 
-        const announce: { agentName: string; tier: AgentAnimationTier } | null = unlockToAnnounce;
+        const announce = unlockToAnnounce as { agentName: string; tier: AgentAnimationTier } | null;
         if (announce) {
           toast.success(`${announce.agentName} unlocked ${announce.tier}`, {
             description: 'Agent animation tier advanced',

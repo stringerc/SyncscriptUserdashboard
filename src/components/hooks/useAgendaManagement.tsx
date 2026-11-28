@@ -125,7 +125,7 @@ export function useAgendaManagement({
   const [isDirty, setIsDirty] = useState(false);
   
   // Auto-save timer
-  const autoSaveTimerRef = useRef<NodeJS.Timeout>();
+  const autoSaveTimerRef = useRef<NodeJS.Timeout | undefined>(undefined);
   
   // Add to history
   const addToHistory = useCallback((entry: AgendaHistoryEntry) => {

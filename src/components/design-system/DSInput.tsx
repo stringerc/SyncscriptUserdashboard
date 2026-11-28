@@ -5,7 +5,7 @@ import { designTokens } from '../../utils/design-tokens';
 export type InputSize = 'sm' | 'md' | 'lg';
 export type InputState = 'default' | 'focus' | 'error' | 'disabled';
 
-interface DSInputProps extends InputHTMLAttributes<HTMLInputElement> {
+interface DSInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'size'> {
   size?: InputSize;
   error?: boolean;
   fullWidth?: boolean;

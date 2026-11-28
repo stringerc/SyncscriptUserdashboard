@@ -21,6 +21,7 @@ import {
   getStepEnergyValue,
   getAchievementEnergyValue,
   getHealthEnergyValue,
+  ColorLevel,
 } from '../utils/energy-system';
 import { getAdaptiveResetHour } from '../utils/daily-cycle';
 import { useRevenueUpsell, useEnergyRevenue } from '../hooks/useRevenueUpsell';
@@ -47,6 +48,15 @@ interface EnergyContextType {
   
   // Awards energy with resonance - used by calendar events
   awardEnergy: (params: { source: EnergySource; baseEnergy?: number; eventDuration?: number; title: string; itemId?: string; resonance?: number }) => void;
+
+  // Computed readiness surface (0-100, one ROYGBIV loop = 700 energy)
+  currentEnergy: number;
+  getCurrentReadiness: () => number;
+  energyLogs: { level: number; date: string; finalEnergy: number; colorReached: ColorLevel; auraEarned: boolean; topSources: { source: EnergySource; amount: number }[] }[];
+}
+
+function getReadinessPercent(totalEnergy: number): number {
+  return Math.max(0, Math.min(100, ((totalEnergy % 700) / 700) * 100));
 }
 
 const EnergyContext = createContext<EnergyContextType | undefined>(undefined);
@@ -264,6 +274,9 @@ export function EnergyProvider({ children }: { children: React.ReactNode }) {
     toggleMode,
     refreshEnergy,
     awardEnergy,
+    currentEnergy: getReadinessPercent(energy.totalEnergy),
+    getCurrentReadiness: () => getReadinessPercent(energy.totalEnergy),
+    energyLogs: energy.dailyHistory.map(r => ({ ...r, level: r.finalEnergy })),
   };
 
   return (

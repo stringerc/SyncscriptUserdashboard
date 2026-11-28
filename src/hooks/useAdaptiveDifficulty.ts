@@ -85,7 +85,7 @@ function calculateAvgColorLevel(history: any[]): number {
     return 0; // Red
   });
   
-  const sum = levels.reduce((acc, level) => acc + level, 0);
+  const sum = levels.reduce<number>((acc, level) => acc + level, 0);
   return sum / levels.length;
 }
 

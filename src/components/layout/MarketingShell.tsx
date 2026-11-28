@@ -53,7 +53,7 @@ export function MarketingShell() {
   const [phase, setPhase] = useState<TransitionPhase>('idle');
   const directionRef = useRef(1);
   const targetPathRef = useRef(location.pathname);
-  const timerRef = useRef<ReturnType<typeof setTimeout>>();
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const currentIndex = getPageIndex(location.pathname);
   const displayedIndex = getPageIndex(displayedPath);

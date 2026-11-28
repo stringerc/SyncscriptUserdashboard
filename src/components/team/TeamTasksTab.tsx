@@ -1346,11 +1346,9 @@ export function TeamTasksTab({ teamId }: TeamTasksTabProps) {
                 userFallback: team.members.find(m => m.userId === userId)?.fallback || 'U',
                 addedAt: new Date().toISOString(),
                 addedBy: CURRENT_USER_ID,
-                notificationPreferences: {
-                  notifyOnComments: true,
-                  notifyOnStatusChange: true,
-                  notifyOnAssignment: true,
-                },
+                notifyOnComments: true,
+                notifyOnStatusChange: true,
+                notifyOnAssignment: true,
               };
               updated.set(selectedTaskForDetails.id, [...existing, newWatcher]);
               return updated;

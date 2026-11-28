@@ -93,7 +93,7 @@ class MagneticCursorManager {
     
     this.createCursorElements();
     this.bindEvents();
-    this.animate();
+    this.animate(performance.now());
   }
   
   private createCursorElements(): void {
@@ -261,7 +261,7 @@ class MagneticCursorManager {
   }
   
   private isOverMagneticElement(e: Event): boolean {
-    const target = e.relatedTarget as HTMLElement;
+    const target = (e as MouseEvent).relatedTarget as HTMLElement;
     return this.findMagneticAncestor(target) !== null;
   }
   

@@ -38,6 +38,7 @@
   ],
   "exclude": [
     "src/supabase/functions/server",
+    "src/components/ui/carousel.tsx",
     "node_modules",
     "build",
     ".vercel"

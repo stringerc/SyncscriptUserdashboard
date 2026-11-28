@@ -179,7 +179,7 @@ export function EventTaskCrossReference({
               {isExpanded && (
                 <div className="ml-7 space-y-2">
                   {tasks.map(task => {
-                    const priorityClass = getPriorityBorderClass(task.priority);
+                    const priorityClass = getPriorityBorderClass(task.priority ?? 'medium');
                     
                     return (
                       <button
@@ -227,9 +227,9 @@ export function EventTaskCrossReference({
                               </div>
                             </div>
                           </div>
-                          {task.progress > 0 && !task.completed && (
+                          {(task.progress ?? 0) > 0 && !task.completed && (
                             <div className="flex items-center gap-2 flex-shrink-0">
-                              <span className="text-xs text-muted-foreground">{task.progress}%</span>
+                              <span className="text-xs text-muted-foreground">{task.progress ?? 0}%</span>
                             </div>
                           )}
                         </div>

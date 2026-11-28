@@ -324,7 +324,7 @@ export function InteractiveCard({
     >
       {/* Pass isHovered to children via React.cloneElement if child needs it */}
       {typeof children === 'object' && children !== null && 'props' in children
-        ? React.cloneElement(children as React.ReactElement, { isHovered })
+        ? React.cloneElement(children as React.ReactElement<any>, { isHovered })
         : children}
     </div>
   );

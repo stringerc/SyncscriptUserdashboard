@@ -71,6 +71,7 @@ export interface Plan {
 export type SubscriptionStatus = 'active' | 'past_due' | 'canceled' | 'trial';
 
 export interface Subscription {
+  id?: string;
   userId: string;
   planId: string;
   status: SubscriptionStatus;
@@ -179,6 +180,7 @@ export interface Team {
 }
 
 export interface TeamMember {
+  id?: string;
   teamId: string;
   userId: string;
   role: TeamMemberRole;

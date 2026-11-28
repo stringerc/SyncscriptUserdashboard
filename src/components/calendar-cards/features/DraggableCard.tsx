@@ -216,7 +216,7 @@ export function DraggableCard({
     >
       {/* Pass isDragging to children if needed */}
       {typeof children === 'object' && children !== null && 'props' in children
-        ? React.cloneElement(children as React.ReactElement, { 
+        ? React.cloneElement(children as React.ReactElement<any>, { 
             isDragging: isDraggingRef.current 
           })
         : children}

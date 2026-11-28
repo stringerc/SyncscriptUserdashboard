@@ -340,7 +340,7 @@ export function LucidDashboardPage() {
                           textColor = 'text-emerald-400';
                         }
                         return (
-                          <div key={idx} style={{ backgroundColor }} className={`px-2 py-0.5 rounded ${textColor}`}>
+                          <div key={idx} style={{ backgroundColor: bgColor }} className={`px-2 py-0.5 rounded ${textColor}`}>
                             {line}
                           </div>
                         );

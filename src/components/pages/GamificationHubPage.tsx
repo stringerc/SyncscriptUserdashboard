@@ -188,9 +188,9 @@ export function GamificationHubPage() {
               <div className="flex items-center gap-4 mb-4">
                 <div className="relative">
                   <UserAvatar
-                    name={profile.name}
+                    name={profile.name ?? ''}
                     avatar={profile.avatar}
-                    status={profile.status}
+                    status={(profile.status as import('../../utils/user-profile').UserStatus) ?? 'online'}
                     width={80}
                     showStatus
                     animationType="glow"

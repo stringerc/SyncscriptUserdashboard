@@ -306,7 +306,7 @@ export function analyzeTeamWorkloadBalance(
     const energyState = memberEnergyStates.get(member.userId);
     const assignedEvents = teamEvents.filter(event => 
       event.teamId === team.id && 
-      event.assignedTo?.includes(member.userId)
+      event.assignedTo?.some(m => m.id === member.userId)
     );
 
     return {

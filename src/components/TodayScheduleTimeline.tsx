@@ -480,7 +480,7 @@ export function TodayScheduleTimeline({ className = '' }: TodayScheduleTimelineP
     // ═══════════════════════════════════════════════════════════════════════════
     const todayTasks = (tasks || []).filter(task => {
       if (task.completed) return false;
-      const dueDate = new Date(task.dueDate);
+      const dueDate = new Date(task.dueDate ?? '');
       return dueDate >= todayStart && dueDate < todayEnd;
     });
     

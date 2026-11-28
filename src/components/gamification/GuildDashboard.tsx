@@ -146,7 +146,7 @@ export function GuildDashboard({ className }: { className?: string }) {
     weeklyProgress: 7350,
   };
   
-  const guildMembers: GuildMember[] = [
+  const guildMembers: GuildMember[] = ([
     {
       id: 'member_1',
       name: 'Sarah Chen',
@@ -173,7 +173,7 @@ export function GuildDashboard({ className }: { className?: string }) {
     },
     {
       id: 'member_3',
-      name: profile.displayName,
+      name: profile.displayName ?? '',
       avatar: '',
       role: 'member',
       level: profile.level,
@@ -184,7 +184,7 @@ export function GuildDashboard({ className }: { className?: string }) {
       lastActive: new Date(),
     },
     // Generate more members
-    ...Array.from({ length: 25 }, (_, i) => ({
+    ...Array.from({ length: 25 }, (_, i): GuildMember => ({
       id: `member_${i + 4}`,
       name: `Player ${i + 4}`,
       avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${i + 4}`,
@@ -196,7 +196,7 @@ export function GuildDashboard({ className }: { className?: string }) {
       joinedAt: new Date(2025, 6, Math.floor(Math.random() * 30) + 1),
       lastActive: new Date(Date.now() - Math.random() * 7 * 24 * 60 * 60 * 1000),
     })),
-  ].sort((a, b) => b.xpContributed - a.xpContributed);
+  ] as GuildMember[]).sort((a, b) => b.xpContributed - a.xpContributed);
   
   const weeklyContributions = guildMembers
     .filter(m => m.weeklyActive)

@@ -13,6 +13,7 @@
  * - Performance optimized
  */
 
+import React from 'react';
 import { Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 
@@ -64,12 +65,14 @@ interface SkeletonProps {
   className?: string;
   variant?: 'text' | 'circular' | 'rectangular';
   animation?: 'pulse' | 'wave' | 'none';
+  style?: React.CSSProperties;
 }
 
 export function Skeleton({ 
   className = '', 
   variant = 'rectangular',
-  animation = 'pulse' 
+  animation = 'pulse',
+  style
 }: SkeletonProps) {
   const baseClasses = 'bg-gray-800/50';
   
@@ -88,6 +91,7 @@ export function Skeleton({
   return (
     <div 
       className={`${baseClasses} ${variantClasses[variant]} ${animationClasses[animation]} ${className}`}
+      style={style}
       role="status"
       aria-label="Loading content"
     >

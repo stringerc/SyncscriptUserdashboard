@@ -103,15 +103,15 @@ function generateInteractions(count: number) {
 }
 
 function generateMilestones(stage: string) {
-  const baseMilestones = [
-    { type: 'signup' as const, date: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString(), celebrated: true },
-    { type: 'first_use' as const, date: new Date(Date.now() - 58 * 24 * 60 * 60 * 1000).toISOString(), celebrated: true },
+  const baseMilestones: Array<{ type: 'signup' | 'upgrade' | 'power_user' | 'first_use' | 'feature_adoption' | 'referral'; date: string; celebrated: boolean }> = [
+    { type: 'signup', date: new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString(), celebrated: true },
+    { type: 'first_use', date: new Date(Date.now() - 58 * 24 * 60 * 60 * 1000).toISOString(), celebrated: true },
   ];
 
   if (stage === 'power_user') {
     baseMilestones.push(
-      { type: 'feature_adoption' as const, date: new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString(), celebrated: true },
-      { type: 'power_user' as const, date: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(), celebrated: false }
+      { type: 'feature_adoption', date: new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString(), celebrated: true },
+      { type: 'power_user', date: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(), celebrated: false }
     );
   }
 

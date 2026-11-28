@@ -219,14 +219,14 @@ export function TaskActivityHistory({
                             {/* Metadata */}
                             {activity.metadata && (
                               <div className="mt-1 space-y-1">
-                                {activity.metadata.oldValue && activity.metadata.newValue && (
+                                {activity.metadata.oldValue != null && activity.metadata.newValue != null && (
                                   <div className="text-xs text-gray-500">
                                     <span className="line-through">{String(activity.metadata.oldValue)}</span>
                                     {' → '}
                                     <span className="text-green-400">{String(activity.metadata.newValue)}</span>
                                   </div>
                                 )}
-                                {activity.metadata.details && (
+                                {activity.metadata.details != null && (
                                   <div className="text-xs text-gray-500">
                                     {String(activity.metadata.details)}
                                   </div>

@@ -44,7 +44,7 @@ export class CapacitorNativeBridgeAdapter implements NativeBridgeAdapter {
   }
 
   async requestPushPermissions(): Promise<'granted' | 'denied' | 'prompt'> {
-    if (!isCapacitorRuntime()) return Notification.permission;
+    if (!isCapacitorRuntime()) return Notification.permission === 'default' ? 'prompt' : Notification.permission;
     try {
       const { PushNotifications } = await import('@capacitor/push-notifications');
       const status = await PushNotifications.requestPermissions();

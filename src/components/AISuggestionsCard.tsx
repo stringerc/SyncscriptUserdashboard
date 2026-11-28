@@ -210,7 +210,7 @@ export function AISuggestionsCard({ onTaskCreated, className = '' }: AISuggestio
         title: suggestion.title,
         description: suggestion.description || '',
         priority: suggestion.priority as 'low' | 'medium' | 'high' | 'urgent',
-        energyLevel: suggestion.priority as 'low' | 'medium' | 'high' | 'urgent',
+        energyLevel: suggestion.energyRequired ?? 'medium',
         estimatedTime: suggestion.estimatedTime || '30m',
         tags: suggestion.tags || [],
         dueDate: suggestion.suggestedTime || new Date().toISOString(),

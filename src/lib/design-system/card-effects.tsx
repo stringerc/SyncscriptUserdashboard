@@ -351,7 +351,7 @@ export function ExpandableCard({
         }}
         initial={{ opacity: 0, y: direction === 'up' ? 20 : direction === 'down' ? -20 : 0, x: direction === 'left' ? 20 : direction === 'right' ? -20 : 0 }}
         animate={{ opacity: 1, y: 0, x: 0 }}
-        transition={{ duration: reduceMotion ? 0 : duration / 1000, ease: easing }}
+        transition={{ duration: reduceMotion ? 0 : duration / 1000, ease: easing as any }}
       >
         {expandedContent}
       </motion.div>

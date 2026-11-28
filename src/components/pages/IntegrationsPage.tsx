@@ -626,6 +626,7 @@ export function IntegrationsPage() {
         {/* Import Dialog */}
         {showImportDialog && (
           <CalendarImportDialog
+            open={showImportDialog}
             provider={importProvider}
             onClose={() => setShowImportDialog(false)}
           />

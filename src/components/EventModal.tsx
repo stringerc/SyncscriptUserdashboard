@@ -318,7 +318,7 @@ export function EventModal({
             '!max-w-[1400px] w-[95vw] max-h-[90vh] bg-[#1a1d24] border-gray-800 text-white p-0 overflow-hidden flex flex-col !border-l-4 !border-l-teal-500',
             stackAboveVoiceShell && '!z-[100022]',
           )}
-          onCloseAutoFocus={stackAboveVoiceShell ? (e: Event) => e.preventDefault() : undefined}
+          onCloseAutoFocus={stackAboveVoiceShell ? (e: globalThis.Event) => e.preventDefault() : undefined}
         >
           {/* Header - Fixed at top */}
           <DialogHeader className="p-6 pb-4 border-b border-gray-800 shrink-0">

@@ -79,7 +79,7 @@ export function detectTaskConflicts(tasks: Task[]): UnifiedConflict[] {
   
   // 1. OVERDUE TASKS CONFLICT
   const overdueTasks = tasks.filter(t => 
-    !t.completed && new Date(t.dueDate) < todayStart
+    !t.completed && new Date(t.dueDate ?? '') < todayStart
   );
   
   if (overdueTasks.length >= 3) {
@@ -104,7 +104,7 @@ export function detectTaskConflicts(tasks: Task[]): UnifiedConflict[] {
   // 2. TOO MANY HIGH-PRIORITY TASKS TODAY
   const todayHighPriority = tasks.filter(t => {
     if (t.completed) return false;
-    const dueDate = new Date(t.dueDate);
+    const dueDate = new Date(t.dueDate ?? '');
     const isDueToday = dueDate >= todayStart && dueDate < todayEnd;
     return isDueToday && (t.priority === 'urgent' || t.priority === 'high');
   });
@@ -131,7 +131,7 @@ export function detectTaskConflicts(tasks: Task[]): UnifiedConflict[] {
   // 3. DEPENDENCY CONFLICTS (blocked tasks with approaching deadlines)
   const blockedUrgentTasks = tasks.filter(t => {
     if (t.completed) return false;
-    const dueDate = new Date(t.dueDate);
+    const dueDate = new Date(t.dueDate ?? '');
     const daysUntilDue = Math.ceil((dueDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
     // Check if task has dependencies (would need to add this to task type)
     const hasBlockers = (t as any).blockedBy?.length > 0;
@@ -217,7 +217,7 @@ export function detectEnergyConflicts(tasks: Task[], events: Event[]): UnifiedCo
   
   const todayTasks = tasks.filter(t => {
     if (t.completed) return false;
-    const dueDate = new Date(t.dueDate);
+    const dueDate = new Date(t.dueDate ?? '');
     return dueDate >= todayStart && dueDate < todayEnd;
   });
   
@@ -397,7 +397,7 @@ export function detectTeamConflicts(tasks: Task[]): UnifiedConflict[] {
     if (task.completed) return;
     if (task.priority !== 'urgent' && task.priority !== 'high') return;
     
-    const deadlineStr = new Date(task.dueDate).toDateString();
+    const deadlineStr = new Date(task.dueDate ?? '').toDateString();
     
     task.collaborators?.forEach((collab: any) => {
       if (!collaboratorDeadlines.has(collab.name)) {
