@@ -295,6 +295,13 @@ function pickLine(pool: string[], avoid?: string): string {
 
 /** Mid-turn filler: real tool activity > utterance intent > generic. */
 function thinkingFillerLine(utterance: string, tools: string[], slot: number, avoid?: string): string {
+  refreshInnerState();
+  // State-derived line wins ~25% of the time when she has real inner content —
+  // de-forced thinking: she narrates what she's actually preoccupied with.
+  if (slot !== 1 && Math.random() < 0.25) {
+    const st = stateFillerLine();
+    if (st && st !== avoid) return st;
+  }
   if (slot === 1) return pickLine(THINKING_LONG, avoid);
   if (tools.length) {
     const last = tools[tools.length - 1];
@@ -306,6 +313,41 @@ function thinkingFillerLine(utterance: string, tools: string[], slot: number, av
 }
 
 let lastFiller = '';
+
+// ── State-aware fillers: her canned hesitation pools are replaced ~1-in-4
+// times by lines derived from her REAL inner state (pending dream
+// recombinations, live motivations) — fetched once per turn, cached 5min.
+// When her state is quiet the pools behave exactly as before.
+let cachedInnerState: any = null;
+let innerStateFetchedAt = 0;
+const INNER_STATE_TTL = 5 * 60 * 1000;
+
+function refreshInnerState(): void {
+  if (Date.now() - innerStateFetchedAt < INNER_STATE_TTL) return;
+  innerStateFetchedAt = Date.now();
+  fetch('/api/cortex/self-expression')
+    .then((r) => r.json())
+    .then((j) => { if (j?.state) cachedInnerState = j.state; })
+    .catch(() => { });
+}
+
+/** First-person line grounded in her actual pending inner content, or null. */
+function stateFillerLine(): string | null {
+  const st = cachedInnerState;
+  if (!st) return null;
+  const dreams = Array.isArray(st.dreamInsights) ? st.dreamInsights : [];
+  const motiv = Array.isArray(st.motivations) ? st.motivations : [];
+  if (dreams.length && Math.random() < 0.5) {
+    const d = String(dreams[0]).replace(/[.!?…]+$/, '').slice(0, 60);
+    return `Hmm… still turning over something — ${d}…`;
+  }
+  if (motiv.length) {
+    const m = motiv[0];
+    const what = String(m.targetAction || m.type || 'something').slice(0, 40);
+    return `Uhh… part of me keeps circling ${what}…`;
+  }
+  return null;
+}
 
 function looksLikeTask(text: string): boolean {
   const t = text.trim();

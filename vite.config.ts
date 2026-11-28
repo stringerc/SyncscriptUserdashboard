@@ -2773,9 +2773,9 @@ function apiProxyPlugin(): Plugin {
       const generateSelfExpression = async (): Promise<string | null> => {
         let inner: any = null;
         try { inner = getConsciousOrchestrator().getAutonomousConsciousness().getExpressionState(); } catch { return null; }
-        const hasContent = (inner?.dreamInsights?.length || 0) > 0
-          || (inner?.motivations?.length || 0) > 0;
-        if (!hasContent) return null;
+        if (!inner) return null;
+        // Drives + circadian phase are always real inner state — she can
+        // always have something to react to. The model still chooses silence.
         const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
         if (!provider) return null;
         const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
