@@ -33,7 +33,7 @@ export function CurrentUserCard({
   const [isOpen, setIsOpen] = useState(false);
   
   const handleProfileClick = () => {
-    navigate(navigationLinks.settings.profile);
+    navigate(navigationLinks.header.profile);
     setIsOpen(false);
   };
   
@@ -157,8 +157,8 @@ export function CurrentUserCard({
         <div className="text-center w-full">
           <p className="text-xs font-medium text-white truncate px-1">{profile.name.split(' ')[0]}</p>
           <p className="text-[10px] text-gray-400 truncate px-1">
-            {profile.status === 'custom' && profile.customStatus?.emoji 
-              ? profile.customStatus.emoji 
+            {profile.status === 'custom' && profile.customStatusEmoji
+              ? profile.customStatusEmoji 
               : 'Lvl ' + profile.level}
           </p>
         </div>

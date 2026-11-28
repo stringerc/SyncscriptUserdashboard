@@ -227,7 +227,7 @@ export async function executeAuthorityRoutedCommand<TData = Record<string, unkno
       if (!applyLocalOnBackendAccept) {
         return {
           ok: true,
-          commandId: backend.commandId || `backend-${input.commandType}-${Date.now()}`,
+          commandId: ('commandId' in backend ? backend.commandId : undefined) || `backend-${input.commandType}-${Date.now()}`,
           errors: [],
           warnings: ['backend_authority_strict_accepted'],
         };
@@ -237,7 +237,7 @@ export async function executeAuthorityRoutedCommand<TData = Record<string, unkno
         ...localResult,
         warnings: [
           ...(localResult.warnings || []),
-          `backend_authority_strict_accepted:${backend.commandId || 'no-command-id'}`,
+          `backend_authority_strict_accepted:${('commandId' in backend ? backend.commandId : undefined) || 'no-command-id'}`,
         ],
       };
     }
@@ -270,7 +270,7 @@ export async function executeAuthorityRoutedCommand<TData = Record<string, unkno
       ...localResult,
       warnings: [
         ...(localResult.warnings || []),
-        `backend_authority_shadow_accepted:${backend.commandId || 'no-command-id'}`,
+        `backend_authority_shadow_accepted:${('commandId' in backend ? backend.commandId : undefined) || 'no-command-id'}`,
       ],
     };
   }

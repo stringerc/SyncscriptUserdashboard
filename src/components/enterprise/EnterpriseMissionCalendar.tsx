@@ -62,7 +62,7 @@ export function EnterpriseMissionCalendar({ items }: EnterpriseMissionCalendarPr
     <div className="rounded-xl border border-gray-800 bg-[#1e2128] p-4 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold text-white">Mission Schedule</h4>
-        <Tabs value={view} onValueChange={(value) => setView(value as CalendarView)}>
+        <Tabs value={view} onValueChange={(value: any) => setView(value as CalendarView)}>
           <TabsList className="h-8">
             <TabsTrigger value="day" className="text-xs px-2">Day</TabsTrigger>
             <TabsTrigger value="week" className="text-xs px-2">Week</TabsTrigger>

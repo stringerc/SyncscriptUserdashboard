@@ -212,7 +212,7 @@ export function SmartTaskCreation({ open, onClose, onTaskCreate }: SmartTaskCrea
                 <div className="space-y-4">
                   <div>
                     <Label htmlFor="category" className="text-white">Category</Label>
-                    <Select value={taskData.category} onValueChange={(value) => setTaskData({ ...taskData, category: value })}>
+                    <Select value={taskData.category} onValueChange={(value: any) => setTaskData({ ...taskData, category: value })}>
                       <SelectTrigger className="mt-1 bg-[#1a1c20] border-gray-800">
                         <SelectValue placeholder="Select a category" />
                       </SelectTrigger>
@@ -228,7 +228,7 @@ export function SmartTaskCreation({ open, onClose, onTaskCreate }: SmartTaskCrea
                   </div>
                   <div>
                     <Label htmlFor="priority" className="text-white">Priority</Label>
-                    <Select value={taskData.priority} onValueChange={(value) => setTaskData({ ...taskData, priority: value })}>
+                    <Select value={taskData.priority} onValueChange={(value: any) => setTaskData({ ...taskData, priority: value })}>
                       <SelectTrigger className="mt-1 bg-[#1a1c20] border-gray-800">
                         <SelectValue />
                       </SelectTrigger>
@@ -248,7 +248,7 @@ export function SmartTaskCreation({ open, onClose, onTaskCreate }: SmartTaskCrea
                 <div className="space-y-4">
                   <div>
                     <Label htmlFor="energyLevel" className="text-white">Energy Level Required</Label>
-                    <Select value={taskData.energyLevel} onValueChange={(value) => setTaskData({ ...taskData, energyLevel: value })}>
+                    <Select value={taskData.energyLevel} onValueChange={(value: any) => setTaskData({ ...taskData, energyLevel: value })}>
                       <SelectTrigger className="mt-1 bg-[#1a1c20] border-gray-800">
                         <SelectValue />
                       </SelectTrigger>

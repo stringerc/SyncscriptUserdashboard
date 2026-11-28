@@ -7,8 +7,8 @@
  * **Goals / events / users / …:** still legacy `BaseService` stubs unless wired later.
  */
 
+import { Task } from '../types/task';
 import {
-  Task,
   Goal,
   Event,
   User,
@@ -96,9 +96,9 @@ export class TaskService {
     pagination?: PaginationParams
   ): Promise<PaginatedResponse<Task>> {
     const tasks = await taskRepository.getTasks(filters as Parameters<typeof taskRepository.getTasks>[0]);
-    const safe = (tasks || []) as Task[];
+    const safe = tasks || [];
     const page = Math.max(1, pagination?.page ?? 1);
-    const limit = Math.max(1, pagination?.limit ?? safe.length || 50);
+    const limit = Math.max(1, (pagination?.limit ?? safe.length) || 50);
     const start = (page - 1) * limit;
     const slice = safe.slice(start, start + limit);
     const total = safe.length;

@@ -437,22 +437,25 @@ export function EliteProductGrid({ products, featured = false, className = '', s
         }}
       >
         {products.map((product, index) => (
-          <TiltCard
+          <motion.div
             key={product.id}
-            maxTilt={8}
-            scale={1.015}
-            glare={true}
-            glareOpacity={0.12}
             initial={{ opacity: 0, y: 30 }}
             whileInView={{ opacity: 1, y: 0 }}
             viewport={{ once: true, margin: '-100px' }}
             transition={{ delay: index * 0.06, duration: 0.6, ease: [0.4, 0, 0.2, 1] }}
           >
-            <GlassCard style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
-              {/* Product content would go here */}
-              {product.name}
-            </GlassCard>
-          </TiltCard>
+            <TiltCard
+              maxTilt={8}
+              scale={1.015}
+              glare={true}
+              glareOpacity={0.12}
+            >
+              <GlassCard style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
+                {/* Product content would go here */}
+                {product.name}
+              </GlassCard>
+            </TiltCard>
+          </motion.div>
         ))}
       </div>
     </div>
@@ -496,6 +499,17 @@ interface EliteSectionProps {
   revealVariant?: 'fade' | 'slide-up' | 'slide-down' | 'scale';
 }
 
+function NoiseBackgroundLayer({ style }: { style?: React.CSSProperties }) {
+  const { canvasRef } = useNoiseBackground();
+  return (
+    <canvas
+      ref={canvasRef}
+      aria-hidden="true"
+      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', ...style }}
+    />
+  );
+}
+
 export function EliteSection({
   children,
   id,
@@ -534,9 +548,7 @@ export function EliteSection({
         ...style,
       }}
     >
-      {background === 'noise' && (
-        <NoiseBackground style={{ position: 'absolute', inset: 0, zIndex: 0 }} />
-      )}
+      {background === 'noise' && <NoiseBackgroundLayer style={{ position: 'absolute', inset: 0, zIndex: 0 }} />}
       
       {reveal ? (
         <RevealOnScroll config={{ variant: revealVariant, once: true }}>

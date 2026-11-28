@@ -293,17 +293,17 @@ export function useCalendarDrag() {
     const startTime = new Date(resizeState.event.startTime);
     const endTime = new Date(resizeState.event.endTime);
     
-    const startHour = resizeState.resizeEdge === 'start' && resizeState.currentStartHour !== null
+    const startHour = resizeState.legacyEdge === 'start' && resizeState.currentStartHour !== null
       ? resizeState.currentStartHour
       : startTime.getHours();
-    const startMinute = resizeState.resizeEdge === 'start' && resizeState.currentStartMinute !== null
+    const startMinute = resizeState.legacyEdge === 'start' && resizeState.currentStartMinute !== null
       ? resizeState.currentStartMinute
       : startTime.getMinutes();
     
-    const endHour = resizeState.resizeEdge === 'end' && resizeState.currentEndHour !== null
+    const endHour = resizeState.legacyEdge === 'end' && resizeState.currentEndHour !== null
       ? resizeState.currentEndHour
       : endTime.getHours();
-    const endMinute = resizeState.resizeEdge === 'end' && resizeState.currentEndMinute !== null
+    const endMinute = resizeState.legacyEdge === 'end' && resizeState.currentEndMinute !== null
       ? resizeState.currentEndMinute
       : endTime.getMinutes();
     

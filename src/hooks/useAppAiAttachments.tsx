@@ -131,8 +131,8 @@ export function useAppAiAttachments(opts: UseAppAiAttachmentsOptions): UseAppAiA
           import('../observability/analytics').then((m) => {
             m.Events.attachmentDropped({
               mode,
-              mime: result.attachment.mime || undefined,
-              bytes: typeof result.attachment.bytes === 'number' ? result.attachment.bytes : undefined,
+              mime: result.attachment.mimeType || undefined,
+              bytes: typeof result.attachment.size === 'number' ? result.attachment.size : undefined,
             });
           }).catch(() => { /* ignore */ });
         } catch { /* ignore */ }

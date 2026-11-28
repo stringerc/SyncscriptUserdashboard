@@ -189,7 +189,7 @@ export function TeamEventHierarchyView({
                       variant="ghost"
                       size="sm"
                       className="h-7 px-2 text-xs"
-                      onClick={(e) => {
+                      onClick={(e: any) => {
                         e.stopPropagation();
                         onAddChildEvent(event);
                       }}
@@ -203,7 +203,7 @@ export function TeamEventHierarchyView({
                       variant="ghost"
                       size="sm"
                       className="h-7 px-2 text-xs"
-                      onClick={(e) => {
+                      onClick={(e: any) => {
                         e.stopPropagation();
                         onAddTask(event);
                       }}

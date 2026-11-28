@@ -9,6 +9,10 @@
 
 export interface UserGamificationProfile {
   userId: string;
+  name?: string;
+  displayName?: string;
+  avatar?: string;
+  status?: string;
   
   // Core Progression
   level: number;

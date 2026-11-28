@@ -158,7 +158,7 @@ export function TestEmailGenerator() {
 
       <div className="space-y-4">
         <div className="flex gap-3">
-          <Select value={selectedTemplate.toString()} onValueChange={(v) => setSelectedTemplate(parseInt(v))}>
+          <Select value={selectedTemplate.toString()} onValueChange={(v: any) => setSelectedTemplate(parseInt(v))}>
             <SelectTrigger className="flex-1 bg-gray-800/50 border-gray-700 text-white">
               <SelectValue />
             </SelectTrigger>

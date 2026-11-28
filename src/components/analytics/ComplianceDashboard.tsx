@@ -640,7 +640,7 @@ export function ComplianceDashboard({ className }: ComplianceDashboardProps) {
             </div>
 
             {/* Tabs for different standards */}
-            <Tabs value={selectedStandard} onValueChange={(v) => setSelectedStandard(v as any)}>
+            <Tabs value={selectedStandard} onValueChange={(v: any) => setSelectedStandard(v as any)}>
               <TabsList className="grid w-full grid-cols-3">
                 <TabsTrigger value="soc2">SOC 2</TabsTrigger>
                 <TabsTrigger value="gdpr">GDPR</TabsTrigger>

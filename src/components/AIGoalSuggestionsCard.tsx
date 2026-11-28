@@ -319,7 +319,7 @@ export function AIGoalSuggestionsCard({ onGoalCreated, className = '' }: AIGoalS
             size="sm"
             variant="ghost"
             className="h-7 w-7 p-0 text-gray-400 hover:text-white hover:bg-gray-700"
-            onClick={(e) => {
+            onClick={(e: any) => {
               e.stopPropagation();
               handleRefresh();
             }}

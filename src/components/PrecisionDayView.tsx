@@ -385,9 +385,9 @@ export function PrecisionDayView({
                   event={event}
                   itemType={itemType}
                   onClick={() => onEventClick(event)}
-                  onDragStart={dragHook ? (e, type) => dragHook.startDrag(e, type) : undefined}
+                  onDragStart={dragHook ? (item: any) => dragHook.startDrag(item) : undefined}
                   onDragEnd={dragHook ? () => dragHook.endDrag() : undefined}
-                  onResizeStart={dragHook ? (e, edge) => dragHook.startResize(e, edge) : undefined}
+                  onResizeStart={dragHook ? (e: any, edge: any) => dragHook.startResize(e, edge) : undefined}
                   onUnschedule={itemType !== 'event' && onUnschedule ? () => onUnschedule(event, itemType) : undefined}
                   onDoubleClick={onResetPosition ? () => onResetPosition(event) : undefined}
                   allEvents={sortedEvents}

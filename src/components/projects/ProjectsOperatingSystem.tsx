@@ -1409,6 +1409,10 @@ export function ProjectsOperatingSystem({
       return;
     }
     const created = createdProject as { id: string; name: string } | null;
+    if (!created) {
+      toast.error('Failed to create project');
+      return;
+    }
     setProjectVersion((prev) => prev + 1);
     appendExecutionTrailEvent({
       type: 'run_created',

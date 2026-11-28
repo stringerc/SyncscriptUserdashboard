@@ -330,7 +330,7 @@ export function EventTaskModal({
                       {isEditing ? (
                         <Input
                           type="datetime-local"
-                          value={new Date(editedItem.startTime).toISOString().slice(0, 16)}
+                          value={new Date(editedItem.startTime ?? Date.now()).toISOString().slice(0, 16)}
                           onChange={e => {
                             const newStartTime = new Date(e.target.value);
                             setEditedItem({ ...editedItem, startTime: newStartTime } as any);
@@ -350,7 +350,7 @@ export function EventTaskModal({
                       {isEditing ? (
                         <Input
                           type="datetime-local"
-                          value={new Date(editedItem.endTime).toISOString().slice(0, 16)}
+                          value={new Date(editedItem.endTime ?? Date.now()).toISOString().slice(0, 16)}
                           onChange={e => {
                             const newEndTime = new Date(e.target.value);
                             setEditedItem({ ...editedItem, endTime: newEndTime } as any);
@@ -394,7 +394,7 @@ export function EventTaskModal({
               <Separator />
 
               {/* Team Members */}
-              {(isEvent ? event!.teamMembers : task?.assignedTo)?.length > 0 && (
+              {Boolean((isEvent ? event!.teamMembers : task?.assignedTo)?.length) && (
                 <>
                   <div>
                     <h4 className="text-sm text-gray-400 mb-3 flex items-center gap-2">
@@ -411,8 +411,8 @@ export function EventTaskModal({
                             name={member.name}
                             image={member.avatar}
                             fallback={member.name[0]}
-                            progress={member.progress}
-                            animationType={member.progress >= 80 ? 'glow' : member.progress >= 50 ? 'pulse' : 'heartbeat'}
+                            progress={member.progress ?? 0}
+                            animationType={(member.progress ?? 0) >= 80 ? 'glow' : (member.progress ?? 0) >= 50 ? 'pulse' : 'heartbeat'}
                             size={40}
                             className="flex-shrink-0"
                           />

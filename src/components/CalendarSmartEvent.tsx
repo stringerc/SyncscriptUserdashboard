@@ -194,7 +194,7 @@ export function SmartEventCreation({ open, onClose, onEventCreate }: SmartEventC
                   </div>
                   <div>
                     <Label htmlFor="duration" className="text-white">Duration (minutes)</Label>
-                    <Select value={eventData.duration} onValueChange={(value) => setEventData({ ...eventData, duration: value })}>
+                    <Select value={eventData.duration} onValueChange={(value: any) => setEventData({ ...eventData, duration: value })}>
                       <SelectTrigger className="mt-1 bg-[#1a1c20] border-gray-800">
                         <SelectValue />
                       </SelectTrigger>
@@ -265,7 +265,7 @@ export function SmartEventCreation({ open, onClose, onEventCreate }: SmartEventC
                   </div>
                   <div>
                     <Label htmlFor="travelTime" className="text-white">Travel Buffer (minutes)</Label>
-                    <Select value={eventData.travelTime} onValueChange={(value) => setEventData({ ...eventData, travelTime: value })}>
+                    <Select value={eventData.travelTime} onValueChange={(value: any) => setEventData({ ...eventData, travelTime: value })}>
                       <SelectTrigger className="mt-1 bg-[#1a1c20] border-gray-800">
                         <SelectValue />
                       </SelectTrigger>

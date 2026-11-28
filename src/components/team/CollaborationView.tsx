@@ -463,7 +463,7 @@ export function CollaborationView({ currentUserId }: CollaborationViewProps) {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={(e) => {
+                          onClick={(e: any) => {
                             e.stopPropagation();
                             // TODO: Start video call
                           }}
@@ -474,7 +474,7 @@ export function CollaborationView({ currentUserId }: CollaborationViewProps) {
                         <Button
                           variant="ghost"
                           size="sm"
-                          onClick={(e) => {
+                          onClick={(e: any) => {
                             e.stopPropagation();
                             // TODO: Toggle favorite
                           }}

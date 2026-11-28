@@ -404,9 +404,9 @@ export function TaskTimelineView({
                           variant="outline"
                           className="text-xs"
                           style={{
-                            color: PRIORITY_COLORS[task.priority],
-                            backgroundColor: `${PRIORITY_COLORS[task.priority]}20`,
-                            borderColor: `${PRIORITY_COLORS[task.priority]}40`,
+                            color: PRIORITY_COLORS[task.priority ?? 'medium'],
+                            backgroundColor: `${PRIORITY_COLORS[task.priority ?? 'medium']}20`,
+                            borderColor: `${PRIORITY_COLORS[task.priority ?? 'medium']}40`,
                           }}
                         >
                           {task.priority}
@@ -435,7 +435,7 @@ export function TaskTimelineView({
                           ...barStyle,
                           backgroundColor: task.isCritical && viewConfig.showCriticalPath
                             ? '#ef4444'
-                            : PRIORITY_COLORS[task.priority],
+                            : PRIORITY_COLORS[task.priority ?? 'medium'],
                           top: '8px',
                         }}
                         onClick={() => onTaskClick?.(task.id)}

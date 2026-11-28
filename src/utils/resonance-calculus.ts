@@ -195,12 +195,12 @@ export function calculateCognitiveLoad(context: UserContext): number {
  * How well does task's energy requirement match the time slot's natural energy?
  */
 export function calculateEnergyAlignment(
-  taskEnergyLevel: 'high' | 'medium' | 'low',
-  slotNaturalEnergy: 'high' | 'medium' | 'low'
+  taskEnergyLevel: 'high' | 'medium' | 'low' | 'peak' | undefined,
+  slotNaturalEnergy: 'high' | 'medium' | 'low' | 'peak' | undefined
 ): number {
-  const energyMap = { high: 3, medium: 2, low: 1 };
-  const taskEnergy = energyMap[taskEnergyLevel];
-  const slotEnergy = energyMap[slotNaturalEnergy];
+  const toBucket = (l?: string) => (l === 'high' || l === 'peak' ? 3 : l === 'low' ? 1 : 2);
+  const taskEnergy = toBucket(taskEnergyLevel);
+  const slotEnergy = toBucket(slotNaturalEnergy);
   
   const difference = Math.abs(taskEnergy - slotEnergy);
   

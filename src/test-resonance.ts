@@ -6,6 +6,7 @@
  */
 
 import { calculateResonanceScore, getCircadianCurve, calculateCoherence } from './utils/resonance-calculus';
+import type { Task } from './types/task';
 
 // Test 1: Circadian Curve
 console.log('=== TEST 1: Circadian Curve ===');
@@ -16,7 +17,7 @@ console.log('10 PM (low):', getCircadianCurve(22)); // Should be ~0.60
 // Test 2: Task Resonance at Different Times
 console.log('\n=== TEST 2: Same Task, Different Times ===');
 
-const testTask = {
+const testTask: Task = {
   id: 'test-1',
   title: 'Deep work coding',
   energyLevel: 'high' as const,
@@ -27,7 +28,8 @@ const testTask = {
   dueDate: new Date().toISOString(),
   description: 'Test task',
   tags: [],
-  createdDate: new Date().toISOString(),
+  createdAt: new Date().toISOString(),
+  status: 'todo' as const,
 };
 
 const mockContext = {

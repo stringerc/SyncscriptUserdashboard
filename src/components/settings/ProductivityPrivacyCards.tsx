@@ -76,7 +76,7 @@ export function SocialHeatmapPrefsCard() {
           </div>
           <Select
             value={prefs.heatmapVisibility}
-            onValueChange={(v) => void persist({ heatmapVisibility: v as SocialPrefs['heatmapVisibility'] })}
+            onValueChange={(v: any) => void persist({ heatmapVisibility: v as SocialPrefs['heatmapVisibility'] })}
             disabled={saving}
           >
             <SelectTrigger className="w-[200px] bg-[#1a1c20] border-gray-800">
@@ -96,7 +96,7 @@ export function SocialHeatmapPrefsCard() {
           </div>
           <Switch
             checked={prefs.friendFeedOptIn}
-            onCheckedChange={(checked) => void persist({ friendFeedOptIn: checked, heatmapVisibility: prefs.heatmapVisibility })}
+            onCheckedChange={(checked: any) => void persist({ friendFeedOptIn: checked, heatmapVisibility: prefs.heatmapVisibility })}
             disabled={saving}
           />
         </div>

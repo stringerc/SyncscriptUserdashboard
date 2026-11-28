@@ -349,13 +349,14 @@ export function AgentProgressProvider({ children }: { children: ReactNode }) {
           touched = true;
         });
 
-        if (unlockToAnnounce) {
-          toast.success(`${unlockToAnnounce.agentName} unlocked ${unlockToAnnounce.tier}`, {
+        const announce: { agentName: string; tier: AgentAnimationTier } | null = unlockToAnnounce;
+        if (announce) {
+          toast.success(`${announce.agentName} unlocked ${announce.tier}`, {
             description: 'Agent animation tier advanced',
           });
           gamification.triggerCelebration('achievement', {
             title: 'Agent Unlock',
-            description: `${unlockToAnnounce.agentName} reached ${unlockToAnnounce.tier}`,
+            description: `${announce.agentName} reached ${announce.tier}`,
           });
         }
 

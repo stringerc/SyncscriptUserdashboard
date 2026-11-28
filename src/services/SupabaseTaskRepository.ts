@@ -265,7 +265,7 @@ export class SupabaseTaskRepository implements ITaskRepository {
     const tasks = await this.getTasks({ completed: false } as TaskFilters);
     return tasks
       .filter((t) => t.priority === 'urgent' || t.priority === 'high')
-      .sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime());
+      .sort((a, b) => (a.dueDate ? new Date(a.dueDate).getTime() : Number.MAX_SAFE_INTEGER) - (b.dueDate ? new Date(b.dueDate).getTime() : Number.MAX_SAFE_INTEGER));
   }
 
   async getCompletedTasks(): Promise<Task[]> {
@@ -277,7 +277,7 @@ export class SupabaseTaskRepository implements ITaskRepository {
     const now = Date.now();
     const cutoff = now + 7 * 24 * 60 * 60 * 1000;
     return tasks.filter((t) => {
-      const due = new Date(t.dueDate).getTime();
+      const due = t.dueDate ? new Date(t.dueDate).getTime() : NaN;
       return Number.isFinite(due) && due >= now && due <= cutoff;
     });
   }

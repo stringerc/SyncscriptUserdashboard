@@ -91,6 +91,7 @@ interface TasksContextValue {
   loading: boolean;
   /** True after the first `refreshTasks` completes for the current session token (avoids AI Focus / demo mix before the first fetch). */
   initialTasksLoadComplete: boolean;
+  hasDashboardTaskHistory: boolean;
   error: string | null;
   
   // Actions
@@ -571,8 +572,9 @@ export function TasksProvider({ children }: TasksProviderProps) {
         // Pass resonance if task has it
         awardTaskEnergy(currentTask.id, currentTask.title, energyPriority, currentTask.resonanceScore);
         // WAS north-star metric: track task completion
+        const completedPriority = currentTask.priority;
         import('../observability/analytics').then((m) => {
-          m.Events.taskCompleted({ source: 'manual', priority: currentTask.priority });
+          m.Events.taskCompleted({ source: 'manual', priority: completedPriority });
         }).catch(() => {});
 
         window.dispatchEvent(
@@ -752,7 +754,7 @@ export function TasksProvider({ children }: TasksProviderProps) {
     return priorityTasks.sort((a, b) => {
       const priorityDiff = priorityOrder[a.priority] - priorityOrder[b.priority];
       if (priorityDiff !== 0) return priorityDiff;
-      return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+      return (a.dueDate ? new Date(a.dueDate).getTime() : Number.MAX_SAFE_INTEGER) - (b.dueDate ? new Date(b.dueDate).getTime() : Number.MAX_SAFE_INTEGER);
     });
   }, [tasks]);
   

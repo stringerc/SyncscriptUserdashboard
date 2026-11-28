@@ -344,7 +344,7 @@ export function RecurringTaskManager({
             {/* Pattern */}
             <div className="space-y-2">
               <Label>Recurrence Pattern</Label>
-              <Select value={pattern} onValueChange={(v) => setPattern(v as RecurrencePattern)}>
+              <Select value={pattern} onValueChange={(v: any) => setPattern(v as RecurrencePattern)}>
                 <SelectTrigger className="bg-[#2a2d36] border-gray-700">
                   <SelectValue />
                 </SelectTrigger>

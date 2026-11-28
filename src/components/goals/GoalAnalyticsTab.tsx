@@ -18,7 +18,7 @@ import { Card } from '../ui/card';
 import { Badge } from '../ui/badge';
 import { Progress } from '../ui/progress';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs';
-import { LineChart, Line, BarChart, Bar, PieChart as RechartsPieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Area, AreaChart } from 'recharts';
+import { LineChart, Line, BarChart, Bar, PieChart as RechartsPieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Area, AreaChart, Sector } from 'recharts';
 
 /**
  * RESEARCH-BACKED GOAL ANALYTICS TAB
@@ -175,15 +175,19 @@ export function GoalAnalyticsTab({ goals, onNavigateToFiltered }: GoalAnalyticsT
                         cy="50%"
                         labelLine={false}
                         label={false}
+                        innerRadius={60}
                         outerRadius={80}
                         fill="#8884d8"
                         dataKey="value"
-                        activeIndex={activeCategoryIndex}
-                        activeShape={{
-                          outerRadius: 85,
-                          stroke: '#fff',
-                          strokeWidth: 2,
-                        }}
+                        activeIndex={activeCategoryIndex ?? undefined}
+                        activeShape={(props: any) => (
+                          <Sector
+                            {...props}
+                            outerRadius={85}
+                            stroke="#fff"
+                            strokeWidth={2}
+                          />
+                        )}
                         onMouseEnter={(_, index) => setActiveCategoryIndex(index)}
                         onMouseLeave={() => setActiveCategoryIndex(null)}
                       >
@@ -228,7 +232,7 @@ export function GoalAnalyticsTab({ goals, onNavigateToFiltered }: GoalAnalyticsT
                           ${isActive ? 'bg-gray-700/50 ring-2 ring-opacity-50' : 'hover:bg-gray-800/30'}
                         `}
                         style={{ 
-                          ringColor: isActive ? CATEGORY_COLORS[index % CATEGORY_COLORS.length] : 'transparent'
+                          borderColor: isActive ? CATEGORY_COLORS[index % CATEGORY_COLORS.length] : 'transparent'
                         }}
                         onMouseEnter={() => setActiveCategoryIndex(index)}
                         onMouseLeave={() => setActiveCategoryIndex(null)}

@@ -280,7 +280,7 @@ export function GuildDashboard({ className }: { className?: string }) {
           </div>
           
           {/* Tabs */}
-          <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+          <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="w-full">
             <TabsList className="grid w-full max-w-2xl grid-cols-5 mb-6">
               <TabsTrigger value="overview">Overview</TabsTrigger>
               <TabsTrigger value="members">Members</TabsTrigger>

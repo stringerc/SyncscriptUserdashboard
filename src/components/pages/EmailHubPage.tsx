@@ -680,7 +680,7 @@ export function EmailHubPage() {
             </div>
             <Switch
               checked={autoCompleteSentEmails}
-              onCheckedChange={(value) => {
+              onCheckedChange={(value: any) => {
                 setAutoCompleteSentEmails(value);
                 void saveSettings({ autoCompleteSentEmails: value });
               }}
@@ -690,14 +690,14 @@ export function EmailHubPage() {
 
         <div className="bg-[#1e2128] border border-gray-800 rounded-xl p-4 space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Tabs value={provider} onValueChange={(v) => setProvider(v as ProviderKey)}>
+            <Tabs value={provider} onValueChange={(v: any) => setProvider(v as ProviderKey)}>
               <TabsList>
                 <TabsTrigger value="all">All</TabsTrigger>
                 <TabsTrigger value="gmail">Gmail</TabsTrigger>
                 <TabsTrigger value="outlook">Outlook</TabsTrigger>
               </TabsList>
             </Tabs>
-            <Tabs value={folder} onValueChange={(v) => setFolder(v as FolderKey)}>
+            <Tabs value={folder} onValueChange={(v: any) => setFolder(v as FolderKey)}>
               <TabsList>
                 <TabsTrigger value="inbox" className="gap-1.5"><Inbox className="w-3.5 h-3.5" />Inbox</TabsTrigger>
                 <TabsTrigger value="sent" className="gap-1.5"><Send className="w-3.5 h-3.5" />Sent</TabsTrigger>

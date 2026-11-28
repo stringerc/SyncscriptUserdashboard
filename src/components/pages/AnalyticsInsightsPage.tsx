@@ -155,7 +155,7 @@ export function AnalyticsInsightsPage() {
         </div>
 
         {/* PHASE 3: Tab System */}
-        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'overview' | 'ai-insights')}>
+        <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as 'overview' | 'ai-insights')}>
           <TabsList className="bg-gray-800/50">
             <TabsTrigger value="overview" className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-teal-600 data-[state=active]:to-blue-600">
               <BarChart3 className="w-4 h-4 mr-2" />

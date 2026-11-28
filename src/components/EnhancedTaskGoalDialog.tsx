@@ -220,7 +220,7 @@ export function EnhancedTaskGoalDialog({
         </DialogHeader>
 
         {/* Creation Mode Toggle */}
-        <Tabs value={creationMode} onValueChange={(v) => setCreationMode(v as any)} className="w-full">
+        <Tabs value={creationMode} onValueChange={(v: any) => setCreationMode(v as any)} className="w-full">
           <TabsList className="grid w-full grid-cols-2 bg-gray-800/50">
             <TabsTrigger value="standard">Standard</TabsTrigger>
             <TabsTrigger value="smart" className="gap-2">
@@ -265,7 +265,7 @@ export function EnhancedTaskGoalDialog({
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="priority" className="text-white">Priority</Label>
-                <Select value={priority} onValueChange={(v) => setPriority(v as any)}>
+                <Select value={priority} onValueChange={(v: any) => setPriority(v as any)}>
                   <SelectTrigger className="bg-[#2a2d35] border-gray-700 text-white">
                     <SelectValue />
                   </SelectTrigger>
@@ -282,7 +282,7 @@ export function EnhancedTaskGoalDialog({
                   <Zap className="w-4 h-4" />
                   Energy Cost
                 </Label>
-                <Select value={energyCost} onValueChange={(v) => setEnergyCost(v as any)}>
+                <Select value={energyCost} onValueChange={(v: any) => setEnergyCost(v as any)}>
                   <SelectTrigger className="bg-[#2a2d35] border-gray-700 text-white">
                     <SelectValue />
                   </SelectTrigger>

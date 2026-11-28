@@ -171,10 +171,10 @@ export function routeTTSModel(request: TTSRequest): TTSModel {
     'long-form': ['sesame-csm', 'orpheus', 'web-speech-api'],
   };
 
-  const preferences = routingPreferences[utteranceType] || ['web-speech-api'];
+  const preferences = routingPreferences[utteranceType as UtteranceType] || ['web-speech-api'];
   
   for (const model of preferences) {
-    if (MODEL_CAPABILITIES[model].available) {
+    if (MODEL_CAPABILITIES[model as TTSModel].available) {
       return model;
     }
   }
@@ -297,7 +297,7 @@ export function getTTSConfig(request: TTSRequest, circadianPhase?: string): TTSC
     speed,
     pitch,
     emotionTags,
-    utteranceType,
+    utteranceType: utteranceType as UtteranceType,
     naturalness: capability.naturalness,
     estimatedLatencyMs: capability.latencyMs,
   };

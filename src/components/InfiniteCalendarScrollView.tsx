@@ -63,7 +63,7 @@ export const InfiniteCalendarScrollView = forwardRef<InfiniteCalendarScrollViewR
   minutesPerSlot,
 }, ref) => {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const scrollTimeoutRef = useRef<NodeJS.Timeout>();
+  const scrollTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const isInitialMountRef = useRef(true); // Track initial mount to prevent onDateChange during auto-scroll
   const isProgrammaticScrollRef = useRef(false); // Track programmatic scrolls (jumpToToday, etc.)
   
@@ -632,7 +632,7 @@ export const InfiniteCalendarScrollView = forwardRef<InfiniteCalendarScrollViewR
   // Track scroll indicator state
   const [scrollIndicatorDate, setScrollIndicatorDate] = useState<Date>(centerDate);
   const [showScrollIndicator, setShowScrollIndicator] = useState(false);
-  const scrollIndicatorTimeoutRef = useRef<NodeJS.Timeout>();
+  const scrollIndicatorTimeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
   const lastScrollIndicatorDateRef = useRef<string>(centerDate.toDateString()); // Prevent redundant updates
   
   useEffect(() => {
@@ -756,17 +756,17 @@ export const InfiniteCalendarScrollView = forwardRef<InfiniteCalendarScrollViewR
       {/* PHASE 3A: Live Duration Badge During Resize */}
       <AnimatePresence>
         {dragCursorPosition && dragHook?.resizeState && (() => {
-          const { event, resizeEdge, currentStartHour, currentStartMinute, currentEndHour, currentEndMinute } = dragHook.resizeState;
+          const { event, resizeEdge, legacyEdge, currentStartHour, currentStartMinute, currentEndHour, currentEndMinute } = dragHook.resizeState;
           
           // Calculate current times based on resize edge
           let startTime = new Date(event.startTime);
           let endTime = new Date(event.endTime);
           
-          if (resizeEdge === 'start' && currentStartHour !== null && currentStartMinute !== null) {
+          if (legacyEdge === 'start' && currentStartHour !== null && currentStartMinute !== null) {
             // Top edge resize - update start time
             startTime = new Date(startTime);
             startTime.setHours(currentStartHour, currentStartMinute, 0, 0);
-          } else if (resizeEdge === 'end' && currentEndHour !== null && currentEndMinute !== null) {
+          } else if (legacyEdge === 'end' && currentEndHour !== null && currentEndMinute !== null) {
             // Bottom edge resize - update end time
             endTime = new Date(endTime);
             endTime.setHours(currentEndHour, currentEndMinute, 0, 0);
@@ -779,7 +779,7 @@ export const InfiniteCalendarScrollView = forwardRef<InfiniteCalendarScrollViewR
             <LiveDurationBadge
               startTime={startTime}
               endTime={endTime}
-              resizeEdge={resizeEdge}
+              resizeEdge={legacyEdge}
               cursorPosition={dragCursorPosition}
               visible={true}
             />

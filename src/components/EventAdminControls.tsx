@@ -185,7 +185,7 @@ export function EventAdminControls({
                 {/* Role Selector */}
                 <Select
                   value={member.role}
-                  onValueChange={(value) => handleRoleChange(member.id, value as EventMember['role'])}
+                  onValueChange={(value: any) => handleRoleChange(member.id, value as EventMember['role'])}
                   disabled={member.id === currentUserId && member.role === 'admin'}
                 >
                   <SelectTrigger className="w-[120px] h-8 text-xs bg-[#252830] border-gray-700">

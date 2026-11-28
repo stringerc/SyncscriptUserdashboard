@@ -319,7 +319,7 @@ export function TimelineView({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={(e) => {
+                                  onClick={(e: any) => {
                                     e.stopPropagation();
                                     onCompleteEvent(event);
                                   }}
@@ -332,7 +332,7 @@ export function TimelineView({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={(e) => {
+                                  onClick={(e: any) => {
                                     e.stopPropagation();
                                     onEditEvent(event);
                                   }}
@@ -345,7 +345,7 @@ export function TimelineView({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={(e) => {
+                                  onClick={(e: any) => {
                                     e.stopPropagation();
                                     onDuplicateEvent(event);
                                   }}
@@ -358,7 +358,7 @@ export function TimelineView({
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={(e) => {
+                                  onClick={(e: any) => {
                                     e.stopPropagation();
                                     onDeleteEvent(event);
                                   }}
@@ -466,7 +466,7 @@ export function TimelineView({
                             <Button
                               variant="outline"
                               size="sm"
-                              onClick={(e) => {
+                              onClick={(e: any) => {
                                 e.stopPropagation();
                                 onEventClick(event);
                               }}

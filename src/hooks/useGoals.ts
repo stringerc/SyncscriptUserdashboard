@@ -791,7 +791,7 @@ function useGoalsState(): UseGoalsReturn {
             milestones: goal.milestones.map(milestone => 
               milestone.id === milestoneId ? { 
                 ...milestone, 
-                steps: milestone.steps.map(step => 
+                steps: milestone.steps.map((step: any) => 
                   step.id === stepId ? { ...step, completed: !step.completed } : step
                 )
               } : milestone

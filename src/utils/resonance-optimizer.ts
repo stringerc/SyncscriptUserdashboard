@@ -67,11 +67,14 @@ export function getEnergyForHour(hour: number): number {
 /**
  * Convert Task.energyLevel to numeric value
  */
-export function energyLevelToNumber(level: 'high' | 'medium' | 'low'): number {
+export function energyLevelToNumber(level: 'high' | 'medium' | 'low' | 'peak' | undefined): number {
   switch (level) {
-    case 'high': return 0.9;
-    case 'medium': return 0.6;
+    case 'high':
+    case 'peak': return 0.9;
+    case 'medium':
+    case undefined: return 0.6;
     case 'low': return 0.3;
+    default: return 0.6;
   }
 }
 

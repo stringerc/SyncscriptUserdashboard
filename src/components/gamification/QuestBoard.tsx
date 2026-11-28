@@ -210,7 +210,7 @@ export function QuestBoard({ className }: QuestBoardProps) {
       </div>
       
       {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+      <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="w-full">
         <TabsList className="grid w-full max-w-2xl grid-cols-4 mb-6">
           <TabsTrigger value="active">
             Active ({activeQuests.length})

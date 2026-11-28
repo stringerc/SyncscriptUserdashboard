@@ -17,13 +17,14 @@ export interface UserProfile {
   bio?: string;
   timezone?: string;
   workingHours?: { start: string; end: string };
+  customStatusEmoji?: string;
 }
 
 interface UserProfileContextType {
   profile: UserProfile;
   updateProfile: (updates: Partial<UserProfile>) => void;
   setEnergyReadiness: (readiness: number | null) => void;
-  setStatus: (status: UserStatus) => void;
+  setStatus: (status: UserStatus, customText?: string, customEmoji?: string) => void;
 }
 
 const UserProfileContext = createContext<UserProfileContextType | undefined>(undefined);
@@ -172,8 +173,13 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
     setProfile(prev => ({ ...prev, energyReadinessOverride: readiness }));
   };
 
-  const setStatus = (status: UserStatus) => {
-    setProfile(prev => ({ ...prev, status }));
+  const setStatus = (status: UserStatus, customText?: string, customEmoji?: string) => {
+    setProfile(prev => ({
+      ...prev,
+      status,
+      customStatus: status === 'custom' ? customText : prev.customStatus,
+      customStatusEmoji: status === 'custom' ? customEmoji : prev.customStatusEmoji,
+    }));
   };
 
   return (

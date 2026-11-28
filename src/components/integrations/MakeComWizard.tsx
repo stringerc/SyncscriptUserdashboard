@@ -307,7 +307,7 @@ export function MakeComWizard({ open, onClose, onComplete }: MakeComWizardProps)
                     <Checkbox
                       id="account-created"
                       checked={accountCreated}
-                      onCheckedChange={(checked) => setAccountCreated(checked as boolean)}
+                      onCheckedChange={(checked: any) => setAccountCreated(checked as boolean)}
                     />
                     <label
                       htmlFor="account-created"
@@ -477,7 +477,7 @@ export function MakeComWizard({ open, onClose, onComplete }: MakeComWizardProps)
                     <Checkbox
                       id="scenario-created"
                       checked={scenarioCreated}
-                      onCheckedChange={(checked) => setScenarioCreated(checked as boolean)}
+                      onCheckedChange={(checked: any) => setScenarioCreated(checked as boolean)}
                     />
                     <label
                       htmlFor="scenario-created"

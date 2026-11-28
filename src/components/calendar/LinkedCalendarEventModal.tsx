@@ -93,7 +93,7 @@ export function LinkedCalendarEventModal({
           'sm:max-w-md bg-[#1e2128] border-gray-700 text-white',
           stackAboveVoiceShell && '!z-[100031]',
         )}
-        onCloseAutoFocus={stackAboveVoiceShell ? (e) => e.preventDefault() : undefined}
+        onCloseAutoFocus={stackAboveVoiceShell ? (e: any) => e.preventDefault() : undefined}
       >
         <DialogHeader>
           <DialogTitle>Calendars for this event</DialogTitle>
@@ -109,7 +109,7 @@ export function LinkedCalendarEventModal({
             <Checkbox
               id="lc-google"
               checked={google}
-              onCheckedChange={(v) => setGoogle(v === true)}
+              onCheckedChange={(v: any) => setGoogle(v === true)}
             />
             <Label htmlFor="lc-google" className="text-sm font-normal cursor-pointer">
               Google Calendar
@@ -119,7 +119,7 @@ export function LinkedCalendarEventModal({
             <Checkbox
               id="lc-outlook"
               checked={outlook}
-              onCheckedChange={(v) => setOutlook(v === true)}
+              onCheckedChange={(v: any) => setOutlook(v === true)}
             />
             <Label htmlFor="lc-outlook" className="text-sm font-normal cursor-pointer">
               Outlook Calendar

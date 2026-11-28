@@ -280,7 +280,7 @@ export function TitleBadgeGallery({ className }: TitleBadgeGalleryProps) {
         </div>
       </div>
       
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+      <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="w-full">
         <TabsList className="grid w-full max-w-md grid-cols-2 mb-6">
           <TabsTrigger value="titles">
             Titles ({unlockedTitles.length}/{titles.length})
@@ -382,7 +382,7 @@ export function TitleBadgeGallery({ className }: TitleBadgeGalleryProps) {
                       size="sm"
                       className="w-full"
                       variant={title.equipped ? 'outline' : 'default'}
-                      onClick={(e) => {
+                      onClick={(e: any) => {
                         e.stopPropagation();
                         handleEquipTitle(title.id);
                       }}

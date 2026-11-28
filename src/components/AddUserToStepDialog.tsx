@@ -127,7 +127,7 @@ export function AddUserToStepDialog({
                       size="sm"
                       variant="ghost"
                       className="gap-2 hover:bg-purple-500/10 hover:text-purple-400"
-                      onClick={(e) => {
+                      onClick={(e: any) => {
                         e.stopPropagation();
                         handleAssignUser({ name: user.name, image: user.image, fallback: user.fallback });
                       }}

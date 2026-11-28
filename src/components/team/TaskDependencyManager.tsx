@@ -360,7 +360,7 @@ export function TaskDependencyManager({
               <Label>Dependency Type</Label>
               <Select
                 value={dependencyType}
-                onValueChange={(value) => setDependencyType(value as DependencyType)}
+                onValueChange={(value: any) => setDependencyType(value as DependencyType)}
               >
                 <SelectTrigger className="bg-[#2a2d36] border-gray-700">
                   <SelectValue />

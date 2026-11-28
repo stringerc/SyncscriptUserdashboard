@@ -125,7 +125,7 @@ function CalendarEventsExample() {
         <p>Loading events...</p>
       ) : (
         <div className="grid gap-4">
-          {events.map(event => (
+          {events.map((event: any) => (
             <Card key={event.id}>
               <CardHeader>
                 <CardTitle className="flex items-center justify-between">
@@ -217,7 +217,7 @@ function UnifiedDashboardExample() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-4xl font-bold">{connections.filter(c => c.is_active).length}</p>
+            <p className="text-4xl font-bold">{connections.filter((c: any) => c.is_active).length}</p>
             <p className="text-sm text-gray-500">Active integrations</p>
           </CardContent>
         </Card>
@@ -231,7 +231,7 @@ function UnifiedDashboardExample() {
           </CardHeader>
           <CardContent>
             <p className="text-4xl font-bold">
-              {connections.every(c => c.last_sync) ? '✅' : '⏳'}
+              {connections.every((c: any) => c.last_sync) ? '✅' : '⏳'}
             </p>
             <p className="text-sm text-gray-500">
               Last synced: {connections[0]?.last_sync 
@@ -305,7 +305,7 @@ function TasksIntegrationExample() {
       </Button>
 
       <div className="space-y-2">
-        {tasks.map(task => (
+        {tasks.map((task: any) => (
           <Card key={task.id}>
             <CardContent className="pt-4">
               <p className="font-medium">{task.title}</p>

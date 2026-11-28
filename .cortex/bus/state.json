@@ -1,1 +1,1 @@
-{"state":"idle","level":0,"text":"Done: Review Git Working Tree Drift","agentName":"CORTEX","channel":"voice","phi":0.8,"emotion":"neutral","missionProgress":-1,"missionTitle":"","ts":1795828961799,"queueDepth":0}
+{"state":"idle","level":0,"text":"GPU context suspended","agentName":"CORTEX","channel":"voice","phi":0.8,"emotion":"neutral","missionProgress":-1,"missionTitle":"","ts":1795829649558,"queueDepth":0,"eventSeq":1,"event":"webgl:contextlost"}

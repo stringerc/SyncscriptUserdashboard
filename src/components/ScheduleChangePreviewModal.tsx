@@ -489,7 +489,7 @@ function buildTimelineSlots(
         items.push({
           type: 'proposed',
           title: task.title,
-          duration: parseEstimatedTime(task.estimatedTime),
+          duration: parseEstimatedTime(task.estimatedTime ?? ''),
           color: 'bg-teal-400',
         });
       }
@@ -507,7 +507,7 @@ function buildTimelineSlots(
           items.push({
             type: 'task',
             title: t.title,
-            duration: parseEstimatedTime(t.estimatedTime),
+            duration: parseEstimatedTime(t.estimatedTime ?? ''),
             color: 'bg-blue-400',
           });
         }
@@ -585,7 +585,7 @@ function detectConflicts(
   allEvents: CalendarEvent[]
 ): string[] {
   const conflicts: string[] = [];
-  const taskDuration = parseEstimatedTime(task.estimatedTime);
+  const taskDuration = parseEstimatedTime(task.estimatedTime ?? '');
   
   // Create proposed date for TODAY at the proposed time
   const proposedDate = new Date();
@@ -601,7 +601,7 @@ function detectConflicts(
     
     const taskTime = new Date(t.scheduledTime);
     const taskStart = taskTime.getTime();
-    const taskEnd = taskStart + (parseEstimatedTime(t.estimatedTime) * 60 * 1000);
+    const taskEnd = taskStart + (parseEstimatedTime(t.estimatedTime ?? '') * 60 * 1000);
     
     // Only check conflicts if both tasks are on the same day
     if (isSameDay(proposedDate, taskTime)) {
@@ -675,7 +675,7 @@ function findAlternativeTimeSlots(task: Task, allTasks: Task[], allEvents: Calen
           items.push({
             type: 'task',
             title: t.title,
-            duration: parseEstimatedTime(t.estimatedTime),
+            duration: parseEstimatedTime(t.estimatedTime ?? ''),
             color: 'bg-blue-400',
           });
         }

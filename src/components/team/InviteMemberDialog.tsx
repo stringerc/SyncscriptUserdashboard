@@ -97,7 +97,7 @@ export function InviteMemberDialog({ open, onClose, teamId }: InviteMemberDialog
             <Label htmlFor="member-role" className="text-sm text-gray-300">
               Role
             </Label>
-            <Select value={role} onValueChange={(value) => setRole(value as TeamRole)} disabled={isInviting}>
+            <Select value={role} onValueChange={(value: any) => setRole(value as TeamRole)} disabled={isInviting}>
               <SelectTrigger className="bg-gray-900 border-gray-700 text-white">
                 <SelectValue />
               </SelectTrigger>

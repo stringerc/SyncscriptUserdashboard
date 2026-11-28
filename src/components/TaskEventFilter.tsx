@@ -35,7 +35,7 @@ export function TaskEventFilter({
 }: TaskEventFilterProps) {
   return (
     <div className={`inline-flex items-center gap-2 ${className}`}>
-      <Tabs value={value} onValueChange={(v) => onChange(v as TaskEventFilterType)}>
+      <Tabs value={value} onValueChange={(v: any) => onChange(v as TaskEventFilterType)}>
         <TabsList>
           <TabsTrigger value="all" className="gap-2">
             <Layers className="h-4 w-4" />

@@ -320,7 +320,7 @@ export function useScrambleText(
 // ============================================
 
 export interface TypewriterOptions {
-  text: string;
+  text?: string;
   speed?: number; // ms per character
   startDelay?: number;
   cursor?: boolean;
@@ -754,7 +754,7 @@ export function StaggerReveal({
             initial: variantConfig.hidden,
             animate: variantConfig.visible(index),
             transition: variantConfig.visible(index).transition,
-          })
+          } as any)
         ) : child
       )}
     </motion.div>

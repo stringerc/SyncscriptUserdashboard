@@ -247,7 +247,7 @@ export interface PhoneCallConfig {
 
 export interface PhoneCallStatus {
   callId: string;
-  status: 'ringing' | 'connected' | 'ended' | 'failed';
+  status: 'ringing' | 'connected' | 'in-progress' | 'completed' | 'ended' | 'failed';
   duration?: number;
   startedAt?: number;
   endedAt?: number;

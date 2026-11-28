@@ -316,6 +316,9 @@ export interface TaskTemplate {
   color?: string;
   defaultPriority?: Priority | string;
   defaultDurationDays?: number;
+  defaultTitle?: string;
+  defaultDescription?: string;
+  defaultEnergyLevel?: string;
   tags?: string[];
   
   // Structure
@@ -528,6 +531,9 @@ export interface Task {
   progress?: number;
   tags?: string[];
   resonanceScore?: number;
+  assignee?: string;
+  estimatedDuration?: number;
+  category?: string;
   location?: string;
   aiSuggestion?: AIScheduleSuggestion;
   collaborators?: TaskCollaborator[];

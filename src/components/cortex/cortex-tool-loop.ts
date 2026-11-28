@@ -385,7 +385,7 @@ export async function runCortexToolLoop(ctx: CortexToolLoopContext): Promise<{ a
             }
 
             // Update Stream of Consciousness & Shared Attention Beacon
-            ctx.setStreamOfConsciousness(prev => [
+            ctx.setStreamOfConsciousness((prev: any) => [
               {
                 id: `trace-step-${Date.now()}-${stepIndex}`,
                 phase: 'actuation',
@@ -576,10 +576,11 @@ export async function runCortexToolLoop(ctx: CortexToolLoopContext): Promise<{ a
               agent.volition.computeAgency(
                 intention,
                 {
-                  actualOutcome: toolResult?.ok ? 'success' : 'failure',
-                  sensoryConsequences: toolResult?.stdout ? toolResult.stdout.slice(0, 100) : (toolResult?.ok ? 'success' : 'error'),
-                  success: Boolean(toolResult?.ok),
-                  latencyMs: toolResult?.durationMs || 50,
+                  actionId: `tool-${Date.now()}`,
+                  skillName: currentToolCall?.tool,
+                  sensoryConsequences: toolResult?.stdout ? String(toolResult.stdout).slice(0, 100) : (toolResult?.ok ? 'success' : 'error'),
+                  status: toolResult?.ok ? 'completed' : 'failed',
+                  executedAt: Date.now(),
                 },
                 agent.stateContainer.get()
               );
@@ -687,7 +688,7 @@ export async function runCortexToolLoop(ctx: CortexToolLoopContext): Promise<{ a
                   ctx.setCanvasTab(target);
                 }
                 ctx.setPreviewVisible(true);
-                ctx.setStreamOfConsciousness(prev => [
+                ctx.setStreamOfConsciousness((prev: any) => [
                   {
                     id: `trace-gaze-${Date.now()}`,
                     phase: 'attention',
@@ -701,7 +702,7 @@ export async function runCortexToolLoop(ctx: CortexToolLoopContext): Promise<{ a
                 if (toolResult.somatic_state) {
                   ctx.setSomaticState(toolResult.somatic_state);
                 }
-                ctx.setStreamOfConsciousness(prev => [
+                ctx.setStreamOfConsciousness((prev: any) => [
                   {
                     id: `trace-somatic-${Date.now()}`,
                     phase: 'homeostasis',
@@ -713,7 +714,7 @@ export async function runCortexToolLoop(ctx: CortexToolLoopContext): Promise<{ a
                 ]);
               } else if (currentToolCall.tool === 'cortex_dream_consolidate') {
                 ctx.setIsDreaming(false);
-                ctx.setStreamOfConsciousness(prev => [
+                ctx.setStreamOfConsciousness((prev: any) => [
                   {
                     id: `trace-dream-${Date.now()}`,
                     phase: 'dreaming',

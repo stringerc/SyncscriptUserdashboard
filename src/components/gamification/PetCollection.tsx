@@ -69,7 +69,7 @@ export function PetCollection({ className }: PetCollectionProps) {
         </Badge>
       </div>
       
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+      <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="w-full">
         <TabsList className="grid w-full max-w-md grid-cols-2 mb-6">
           <TabsTrigger value="active">
             Active Pet
@@ -331,7 +331,7 @@ export function PetCollection({ className }: PetCollectionProps) {
                       <Button 
                         size="sm" 
                         className="w-full mt-3"
-                        onClick={(e) => {
+                        onClick={(e: any) => {
                           e.stopPropagation();
                           setActivePet(pet.id);
                         }}

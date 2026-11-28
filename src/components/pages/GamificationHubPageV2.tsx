@@ -124,7 +124,8 @@ export function GamificationHubPageV2() {
               <div className="flex items-center gap-4 mb-4">
                 <div className="relative">
                   <AnimatedAvatar
-                    src={CURRENT_USER.avatar}
+                    name={CURRENT_USER.name}
+                    image={CURRENT_USER.avatar ?? ''}
                     fallback={CURRENT_USER.name.split(' ').map(n => n[0]).join('')}
                     progress={85}
                     animationType="glow"
@@ -201,7 +202,7 @@ export function GamificationHubPageV2() {
         </div>
         
         {/* Main Content Tabs */}
-        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+        <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="w-full">
           <TabsList className="grid w-full grid-cols-16 overflow-x-auto gap-1">
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="quests">Quests</TabsTrigger>

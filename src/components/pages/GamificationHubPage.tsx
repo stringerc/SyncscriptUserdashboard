@@ -252,7 +252,7 @@ export function GamificationHubPage() {
         </div>
         
         {/* Main Content Tabs */}
-        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+        <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="w-full">
           <TabsList className="w-full flex flex-wrap gap-1">
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="quests">Quests</TabsTrigger>

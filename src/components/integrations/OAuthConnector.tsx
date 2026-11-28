@@ -495,7 +495,7 @@ export function OAuthConnector({ provider, onConnectionChange }: OAuthConnectorP
               </div>
               <Switch
                 checked={autoSync}
-                onCheckedChange={(checked) => handleSettingsChange('autoSync', checked)}
+                onCheckedChange={(checked: any) => handleSettingsChange('autoSync', checked)}
               />
             </div>
 

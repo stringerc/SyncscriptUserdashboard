@@ -389,7 +389,7 @@ export function DocumentUploadModal({ open, onOpenChange }: DocumentUploadModalP
                       <Button
                         variant="outline"
                         size="sm"
-                        onClick={(e) => {
+                        onClick={(e: any) => {
                           e.stopPropagation();
                           resetState();
                         }}

@@ -207,7 +207,7 @@ export function LeagueStandings({ className }: LeagueStandingsProps) {
       </div>
       
       {/* Tabs */}
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+      <Tabs value={activeTab} onValueChange={(v: any) => setActiveTab(v as any)} className="w-full">
         <TabsList className="grid w-full max-w-md grid-cols-2 mb-6">
           <TabsTrigger value="current">Current Week</TabsTrigger>
           <TabsTrigger value="history">League History</TabsTrigger>

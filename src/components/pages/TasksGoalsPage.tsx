@@ -1748,7 +1748,7 @@ interface Task {
   progress?: number;
   tags?: string[];
   dueDate?: string;
-  team?: string;
+  team?: string | { id?: string; name: string; color?: string };
   archived?: boolean;
   archivedAt?: string;
   aiSuggestion?: string | { day: string; time: string; reason: string };
@@ -3344,7 +3344,7 @@ function TaskManagementSection({
                 endDate: task.dueDate || new Date().toISOString(),
                 duration: 14,
                 progress: task.progress || 0,
-                priority: task.priority,
+                priority: task.priority as Priority,
                 completed: task.completed,
                 dependencies: [],
                 assignedTo: task.collaborators || [],
@@ -3462,6 +3462,7 @@ function TaskManagementSection({
                 createdBy: currentUserId,
                 createdAt: new Date().toISOString(),
                 nextOccurrenceDate: new Date().toISOString(),
+                totalOccurrences: 0,
               };
               setRecurringConfigs(prev => [...prev, newConfig]);
               toast.success('Recurring task created!');

@@ -883,7 +883,7 @@ export function ScriptsTemplatesPage() {
                     {/* Quick Action */}
                     <Button
                       className="w-full gap-2 bg-gradient-to-r from-teal-600 to-blue-600 hover:scale-[1.02] transition-transform"
-                      onClick={(e) => {
+                      onClick={(e: any) => {
                         e.stopPropagation();
                         handleScriptClick(script);
                       }}
@@ -1234,7 +1234,7 @@ export function ScriptsTemplatesPage() {
               </div>
               <Slider
                 value={[minRating]}
-                onValueChange={(value) => setMinRating(value[0])}
+                onValueChange={(value: any) => setMinRating(value[0])}
                 min={0}
                 max={5}
                 step={0.1}

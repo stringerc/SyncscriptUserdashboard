@@ -215,7 +215,7 @@ function PolicySection() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <Label className="text-xs text-gray-400">Trust tier</Label>
-          <Select value={tier} onValueChange={(v) => update.mutate({ tier: v })}>
+          <Select value={tier} onValueChange={(v: any) => update.mutate({ tier: v })}>
             <SelectTrigger className="bg-[#11131a] border-gray-700 text-white">
               <SelectValue />
             </SelectTrigger>
@@ -233,7 +233,7 @@ function PolicySection() {
           <div className="flex items-center gap-3 rounded-md border border-gray-700 bg-[#11131a] px-3 py-2">
             <Switch
               checked={paused}
-              onCheckedChange={(v) => update.mutate({ agent_paused: v, paused_reason: v ? 'manual_pause' : null })}
+              onCheckedChange={(v: any) => update.mutate({ agent_paused: v, paused_reason: v ? 'manual_pause' : null })}
             />
             <span className="text-xs text-gray-300">
               {paused ? 'Paused — no new agent runs accepted.' : 'Active'}

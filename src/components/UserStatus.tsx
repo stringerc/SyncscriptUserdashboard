@@ -227,7 +227,7 @@ export function UserStatusPicker({
     <div className={`space-y-4 ${className}`}>
       <div>
         <Label className="text-white mb-3 block">Set your status</Label>
-        <RadioGroup value={selectedStatus} onValueChange={(value) => setSelectedStatus(value as UserStatusType)}>
+        <RadioGroup value={selectedStatus} onValueChange={(value: any) => setSelectedStatus(value as UserStatusType)}>
           <div className="space-y-2">
             {statusOptions.map((option) => (
               <div key={option.value} className="flex items-center space-x-3">

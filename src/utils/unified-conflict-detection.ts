@@ -349,7 +349,7 @@ export function detectTeamConflicts(tasks: Task[]): UnifiedConflict[] {
   const tasksByCollaborator = new Map<string, Task[]>();
   
   tasks.forEach(task => {
-    task.collaborators?.forEach(collab => {
+    task.collaborators?.forEach((collab: any) => {
       const existing = tasksByCollaborator.get(collab.name) || [];
       tasksByCollaborator.set(collab.name, [...existing, task]);
     });
@@ -399,7 +399,7 @@ export function detectTeamConflicts(tasks: Task[]): UnifiedConflict[] {
     
     const deadlineStr = new Date(task.dueDate).toDateString();
     
-    task.collaborators?.forEach(collab => {
+    task.collaborators?.forEach((collab: any) => {
       if (!collaboratorDeadlines.has(collab.name)) {
         collaboratorDeadlines.set(collab.name, new Map());
       }

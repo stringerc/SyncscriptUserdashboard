@@ -23,6 +23,7 @@ import { useUserProfile } from '../utils/user-profile';
 import { useTasks } from '../hooks/useTasks';
 import { getTopPriorityTasks } from '../utils/intelligent-task-selector';
 import { useEnergy } from '../contexts/EnergyContext';
+import { COLOR_LEVELS } from '../utils/energy-system';
 import { motion } from 'motion/react';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -127,7 +128,7 @@ function CalmWeatherSummaryCard(props: {
       onClick={onOpenWeek}
       role="button"
       tabIndex={0}
-      onKeyDown={(e) => {
+      onKeyDown={(e: any) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onOpenWeek();
@@ -206,8 +207,9 @@ export function AIFocusSection() {
   
   // Get status color from energy system
   const statusColor = energy.currentColor?.color || '#10b981';
-  const statusGradientFrom = energy.currentColor?.gradientFrom || '#10b981';
-  const statusGradientTo = energy.currentColor?.gradientTo || '#06b6d4';
+  const colorIdx = COLOR_LEVELS.findIndex(c => c.name === energy.currentColor?.name);
+  const statusGradientFrom = energy.currentColor?.color || '#10b981';
+  const statusGradientTo = COLOR_LEVELS[Math.min(colorIdx + 1, COLOR_LEVELS.length - 1)]?.color || '#06b6d4';
 
   // RESEARCH: Oura Ring (2023) - "Contextual recommendations based on readiness"
   const getEnergyRecommendation = () => {
@@ -276,7 +278,7 @@ export function AIFocusSection() {
                       role="button"
                       tabIndex={0}
                       onClick={() => setSelectedTaskId(task.id)}
-                      onKeyDown={(e) => {
+                      onKeyDown={(e: any) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           setSelectedTaskId(task.id);
@@ -549,7 +551,7 @@ export function AIFocusSection() {
                   onClick={() => setShowWeekOutlook(true)}
                   role="button"
                   tabIndex={0}
-                  onKeyDown={(e) => {
+                  onKeyDown={(e: any) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       setShowWeekOutlook(true);
@@ -608,7 +610,7 @@ export function AIFocusSection() {
                         size="sm"
                         variant="outline"
                         className="h-auto min-h-11 w-full max-w-sm justify-center whitespace-normal px-4 py-2.5 text-xs leading-snug border-blue-500/30 text-blue-200 hover:bg-blue-500/20 hover:border-blue-400/50 sm:min-h-10"
-                        onClick={(e) => {
+                        onClick={(e: any) => {
                           e.stopPropagation();
                           console.log('Weather action:', alert.suggestion);
                         }}
@@ -721,7 +723,7 @@ export function AIFocusSection() {
                           size="sm"
                           variant="outline"
                           className="h-auto min-h-11 min-w-0 justify-center whitespace-normal px-2 py-2.5 text-[11px] leading-tight border-orange-500/30 text-orange-100 hover:bg-orange-500/20 hover:border-orange-400/50 sm:min-h-10 sm:px-3 sm:text-xs"
-                          onClick={(e) => {
+                          onClick={(e: any) => {
                             e.stopPropagation();
                             console.log('Set departure alert');
                           }}
@@ -734,7 +736,7 @@ export function AIFocusSection() {
                           size="sm"
                           variant="outline"
                           className="h-auto min-h-11 min-w-0 justify-center whitespace-normal px-2 py-2.5 text-[11px] leading-tight border-purple-400/50 text-purple-100 hover:bg-purple-500/20 hover:border-purple-300/60 sm:min-h-10 sm:px-3 sm:text-xs"
-                          onClick={(e) => {
+                          onClick={(e: any) => {
                             e.stopPropagation();
                             console.log('Show alternate routes');
                           }}
@@ -776,7 +778,7 @@ export function AIFocusSection() {
       />
 
       <TaskDetailModal
-        task={(tasks || []).find((t) => t.id === selectedTaskId) ?? null}
+        task={((tasks || []).find((t) => t.id === selectedTaskId) ?? null) as any}
         open={selectedTaskId !== null}
         onOpenChange={(open) => {
           if (!open) setSelectedTaskId(null);

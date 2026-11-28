@@ -80,7 +80,7 @@ export function EventAdminManager({
 
     const updatedEvent: Event = {
       ...event,
-      teamMembers: [...(event.teamMembers || []), { id: newMember.id, name: newMember.name, email: newMember.email, avatar: newMember.avatar }],
+      teamMembers: [...(event.teamMembers || []), { id: newMember.id, name: newMember.name, email: newMember.email, avatar: newMember.avatar, role: newMember.role === 'editor' ? 'member' : newMember.role === 'admin' ? 'admin' : 'viewer' }],
       permissionOverrides: [...(event.permissionOverrides || []), { userId: newMember.id, role: newMember.role }],
     };
 
@@ -253,7 +253,7 @@ export function EventAdminManager({
               {isCurrentUserAdmin && member.id !== currentUserId ? (
                 <Select
                   value={member.role}
-                  onValueChange={(value) => handleRoleChange(member.id, value as EventRole)}
+                  onValueChange={(value: any) => handleRoleChange(member.id, value as EventRole)}
                 >
                   <SelectTrigger className="w-28 h-8 bg-gray-800/50 border-gray-700 text-xs">
                     <SelectValue />
@@ -332,7 +332,7 @@ export function EventAdminManager({
 
             <div className="space-y-2">
               <Label htmlFor="invite-role">Role</Label>
-              <Select value={inviteRole} onValueChange={(v) => setInviteRole(v as EventRole)}>
+              <Select value={inviteRole} onValueChange={(v: any) => setInviteRole(v as EventRole)}>
                 <SelectTrigger className="bg-gray-800/50 border-gray-700 text-white">
                   <SelectValue />
                 </SelectTrigger>

@@ -73,6 +73,7 @@ interface ChatMessage {
   agentId?: string
   agentName?: string
   agentColor?: string
+  delegationHints?: import('../../../types/voice-engine').VoiceDelegationHint[]
 }
 
 interface Chat {

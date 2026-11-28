@@ -128,7 +128,7 @@ export function TeamEnergyScheduler({
         </div>
         <Slider
           value={[selectedDuration]}
-          onValueChange={(value) => setSelectedDuration(value[0])}
+          onValueChange={(value: any) => setSelectedDuration(value[0])}
           min={15}
           max={240}
           step={15}

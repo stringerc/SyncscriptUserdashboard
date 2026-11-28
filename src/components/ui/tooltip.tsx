@@ -95,7 +95,7 @@ const TooltipContent = React.forwardRef<
         exit={{ opacity: 0, scale: 0.95 }}
         transition={{ duration: 0.15 }}
         className={`absolute ${sideClasses[side]} z-[9999] overflow-hidden rounded-md bg-gray-900 px-3 py-1.5 text-xs text-white border border-gray-700 shadow-xl pointer-events-none ${className}`}
-        {...props}
+        {...(props as any)}
       >
         {children}
       </motion.div>
@@ -115,7 +115,7 @@ interface SimpleTooltipProps {
 
 function SimpleTooltip({ content, children, delay = 300, position = 'top' }: SimpleTooltipProps) {
   const [isVisible, setIsVisible] = useState(false);
-  const timeoutRef = useRef<NodeJS.Timeout>();
+  const timeoutRef = useRef<NodeJS.Timeout | undefined>(undefined);
 
   const handleMouseEnter = () => {
     timeoutRef.current = setTimeout(() => {

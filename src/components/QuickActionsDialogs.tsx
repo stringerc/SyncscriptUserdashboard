@@ -167,7 +167,7 @@ export function NewTaskDialog({ open, onOpenChange, onSubmit }: NewTaskDialogPro
             {/* Priority */}
             <div className="space-y-2">
               <Label htmlFor="priority" className="text-white">Priority</Label>
-              <Select value={taskPriority} onValueChange={(v) => setTaskPriority(v as any)}>
+              <Select value={taskPriority} onValueChange={(v: any) => setTaskPriority(v as any)}>
                 <SelectTrigger className="bg-[#2a2d35] border-gray-700 text-white">
                   <SelectValue />
                 </SelectTrigger>
@@ -469,7 +469,7 @@ export function NewGoalDialog({ open, onOpenChange, onSubmit }: NewGoalDialogPro
   };
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => {
+    <Dialog open={open} onOpenChange={(isOpen: any) => {
       if (!isOpen) {
         // Reset on close
         setStep('template');
@@ -618,7 +618,7 @@ export function NewGoalDialog({ open, onOpenChange, onSubmit }: NewGoalDialogPro
             {/* Category */}
             <div className="space-y-2">
               <Label htmlFor="category" className="text-white">Category</Label>
-              <Select value={goalCategory} onValueChange={(v) => setGoalCategory(v as any)}>
+              <Select value={goalCategory} onValueChange={(v: any) => setGoalCategory(v as any)}>
                 <SelectTrigger className="bg-[#2a2d35] border-gray-700 text-white">
                   <SelectValue />
                 </SelectTrigger>
@@ -1079,7 +1079,7 @@ export function ScheduleEventDialog({ open, onOpenChange }: ScheduleEventDialogP
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label htmlFor="event-type" className="text-white">Event Type</Label>
-              <Select value={eventType} onValueChange={(v) => setEventType(v as any)}>
+              <Select value={eventType} onValueChange={(v: any) => setEventType(v as any)}>
                 <SelectTrigger className="bg-[#2a2d35] border-gray-700 text-white">
                   <SelectValue />
                 </SelectTrigger>
@@ -1221,7 +1221,7 @@ export function AITaskGenerationDialog({ open, onOpenChange, existingTasks = [],
 
     setTimeout(() => {
       // Analyze existing tasks to find patterns
-      const allTags = existingTasks.flatMap(t => t.tags);
+      const allTags = existingTasks.flatMap(t => t.tags ?? []).filter((tag): tag is string => Boolean(tag));
       const tagFrequency: Record<string, number> = {};
       allTags.forEach(tag => {
         tagFrequency[tag] = (tagFrequency[tag] || 0) + 1;

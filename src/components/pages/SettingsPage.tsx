@@ -668,7 +668,7 @@ export function SettingsPage() {
           <p className="text-gray-400">Customize your SyncScript experience</p>
         </div>
 
-        <Tabs defaultValue={initialTab} className="space-y-6" onValueChange={(v) => setSearchParams({ tab: v }, { replace: true })}>
+        <Tabs defaultValue={initialTab} className="space-y-6" onValueChange={(v: any) => setSearchParams({ tab: v }, { replace: true })}>
           <TabsList className="bg-[#1e2128] border border-gray-800 flex-wrap">
             <TabsTrigger value="general">
               <Settings className="w-4 h-4 mr-2" />
@@ -750,7 +750,7 @@ export function SettingsPage() {
                   </div>
                   <Switch 
                     checked={darkMode} 
-                    onCheckedChange={(checked) => {
+                    onCheckedChange={(checked: any) => {
                       setDarkMode(checked);
                       toast.success(checked ? 'Dark mode enabled' : 'Light mode enabled');
                     }}
@@ -805,7 +805,7 @@ export function SettingsPage() {
                 </p>
                 <Select
                   value={nexusPersonaMode}
-                  onValueChange={(v) =>
+                  onValueChange={(v: any) =>
                     updateSetting('nexusPersonaMode', v === 'standard' ? 'standard' : 'halo_inspired')
                   }
                 >

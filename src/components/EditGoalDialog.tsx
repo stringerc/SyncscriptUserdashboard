@@ -108,7 +108,7 @@ export function EditGoalDialog({ goal, open, onOpenChange, onSave }: EditGoalDia
               <Label htmlFor="category" className="text-gray-300">Category *</Label>
               <Select
                 value={formData.category}
-                onValueChange={(value) => setFormData({ ...formData, category: value })}
+                onValueChange={(value: any) => setFormData({ ...formData, category: value })}
               >
                 <SelectTrigger className="bg-gray-900 border-gray-700 text-white">
                   <SelectValue />
@@ -128,7 +128,7 @@ export function EditGoalDialog({ goal, open, onOpenChange, onSave }: EditGoalDia
               <Label htmlFor="timeHorizon" className="text-gray-300">Time Horizon *</Label>
               <Select
                 value={formData.timeHorizon}
-                onValueChange={(value) => setFormData({ ...formData, timeHorizon: value })}
+                onValueChange={(value: any) => setFormData({ ...formData, timeHorizon: value })}
               >
                 <SelectTrigger className="bg-gray-900 border-gray-700 text-white">
                   <SelectValue />
@@ -149,7 +149,7 @@ export function EditGoalDialog({ goal, open, onOpenChange, onSave }: EditGoalDia
               <Label htmlFor="status" className="text-gray-300">Status *</Label>
               <Select
                 value={formData.status}
-                onValueChange={(value) => setFormData({ ...formData, status: value })}
+                onValueChange={(value: any) => setFormData({ ...formData, status: value })}
               >
                 <SelectTrigger className="bg-gray-900 border-gray-700 text-white">
                   <SelectValue />

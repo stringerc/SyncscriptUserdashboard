@@ -97,7 +97,7 @@ export function ImportSelector({ type, onImport }: ImportSelectorProps) {
     // Mock import delay
     await new Promise(resolve => setTimeout(resolve, 1500));
 
-    const source = INTEGRATIONS_DATA.find(i => i.id === selectedSource);
+    const source = INTEGRATIONS_DATA.find((i: any) => i.id === selectedSource);
     const items = getImportItems(selectedSource || '').filter(item => 
       selectedItems.includes(item.id)
     );

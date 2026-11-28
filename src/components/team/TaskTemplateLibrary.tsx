@@ -319,7 +319,7 @@ const MOCK_TEMPLATES: TaskTemplate[] = [
 interface TaskTemplateLibraryProps {
   teamId: string;
   onCreateFromTemplate: (template: TaskTemplate) => void;
-  onClose: () => void;
+  onClose?: () => void;
 }
 
 export function TaskTemplateLibrary({
@@ -348,7 +348,7 @@ export function TaskTemplateLibrary({
     toast.success('Template applied!', {
       description: `Creating task from "${template.name}"`,
     });
-    onClose();
+    onClose?.();
   };
   
   const handlePreview = (template: TaskTemplate) => {

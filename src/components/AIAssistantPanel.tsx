@@ -276,7 +276,7 @@ export function AIAssistantPanel({
         const merged = parsed.length > 0 ? parsed : fallback;
         if (!cancelled) {
           setEnterpriseWorkspaces(merged);
-          if (!merged.some((w) => w.id === enterpriseWorkspaceId)) {
+          if (!merged.some((w: any) => w.id === enterpriseWorkspaceId)) {
             setEnterpriseWorkspaceId(merged[0].id);
           }
         }
@@ -848,7 +848,7 @@ export function AIAssistantPanel({
               
               <DropdownMenuCheckboxItem
                 checked={autoRefresh}
-                onCheckedChange={(checked) => {
+                onCheckedChange={(checked: any) => {
                   setAutoRefresh(checked);
                   toast.success(checked ? 'Auto-refresh enabled' : 'Auto-refresh disabled');
                 }}
@@ -860,7 +860,7 @@ export function AIAssistantPanel({
               
               <DropdownMenuCheckboxItem
                 checked={notifications}
-                onCheckedChange={(checked) => {
+                onCheckedChange={(checked: any) => {
                   setNotifications(checked);
                   toast.success(checked ? 'Notifications enabled' : 'Notifications disabled');
                 }}

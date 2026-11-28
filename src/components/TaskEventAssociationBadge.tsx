@@ -59,7 +59,7 @@ export function TaskEventAssociationBadge({
             <Badge
               variant={isPrimary ? 'secondary' : 'outline'}
               className={`gap-1 cursor-pointer hover:bg-accent transition-colors ${className}`}
-              onClick={(e) => {
+              onClick={(e: any) => {
                 e.stopPropagation();
                 onNavigateToEvent?.(displayEvent.id);
               }}

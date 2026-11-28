@@ -776,7 +776,7 @@ export function TeamTasksTab({ teamId }: TeamTasksTabProps) {
                                 <DropdownMenuSeparator className="bg-gray-700" />
                                 <DropdownMenuItem
                                   className="text-red-400 hover:text-red-300 cursor-pointer"
-                                  onClick={(e) => {
+                                  onClick={(e: any) => {
                                     e.stopPropagation();
                                     setTaskToDelete(task);
                                     setShowDeleteDialog(true);

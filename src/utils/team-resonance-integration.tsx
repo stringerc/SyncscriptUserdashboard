@@ -155,7 +155,7 @@ export function calculateTeamResonance(
   team: Team,
   memberResonanceScores: Map<string, number>
 ): TeamResonanceScore {
-  const activeMembers = team.members.filter(m => m.status === 'active');
+  const activeMembers = team.members.filter(m => m.status === 'online');
   
   // Calculate overall resonance (weighted average)
   const totalResonance = activeMembers.reduce((sum, member) => {
@@ -350,7 +350,7 @@ export function calculateEventResonance(
   memberResonanceScores: Map<string, number>
 ): EventResonance {
   const assignedMembers = team.members.filter(m => 
-    event.assignedTo?.includes(m.userId)
+    event.assignedTo?.some(a => a.id === m.userId)
   );
   
   if (assignedMembers.length === 0) {
@@ -581,7 +581,7 @@ export function generateResonanceWaves(
     const variation = (Math.random() - 0.5) * 20;
     
     const memberResonances = team.members
-      .filter(m => m.status === 'active')
+      .filter(m => m.status === 'online')
       .map(m => ({
         userId: m.userId,
         resonance: Math.max(0, Math.min(100, 
@@ -636,7 +636,7 @@ function calculateEngagementScore(member: TeamMember, resonance: number): number
   let score = resonance;
   
   // Adjust for activity status
-  if (member.status === 'active') {
+  if (member.status === 'online') {
     score += 10;
   } else if (member.status === 'away') {
     score -= 20;

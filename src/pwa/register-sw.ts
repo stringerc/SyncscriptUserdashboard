@@ -15,7 +15,7 @@ export function registerSyncScriptServiceWorker(): void {
     onOfflineReady() {
       console.info('[PWA] Offline cache ready.');
     },
-    onRegistered(registration) {
+    onRegistered(registration: any) {
       if (!registration) return;
       setInterval(() => {
         registration.update().catch(() => {
