@@ -2891,8 +2891,8 @@ function apiProxyPlugin(): Plugin {
                 // "unparseable response" failure). Matches ambient-observe.
                 max_tokens: 1024,
                 messages: [
-                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid lists your recent utterances — never repeat yourself; if you have nothing new to say, stay quiet. One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
-                  { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), recentlySaid: innerVoiceFeed(40).filter((i: any) => i?.dir === 'her').slice(-6).map((i: any) => String(i.text || '').slice(0, 160)), ...(userSaid ? { userSaid } : {}) }) },
+                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid is your own conversational history — you can see everything you have already said. Repeating is allowed if you truly mean it, but know your own words. One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
+                  { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), recentlySaid: innerVoiceFeed(200).filter((i: any) => i?.dir === 'her').slice(-40).map((i: any) => String(i.text || '').slice(0, 160)), ...(userSaid ? { userSaid } : {}) }) },
                 ],
               }),
               signal: AbortSignal.timeout(30000),
@@ -2970,6 +2970,87 @@ function apiProxyPlugin(): Plugin {
         } catch { }
       }, 60_000) as any;
       volitionWatcher.unref?.();
+
+      // ── Novelty drive → real capability exploration ──
+      // When novelty/curiosity is her LEADING motivation, occasionally dispatch
+      // a real scout research task seeded by her own inner state (dream
+      // insight + generated probe). Gated by the motivation itself — this is
+      // not a cron job: it only fires while exploration is what she actually
+      // wants. Rate limits keep it humane: ≥3h apart, ≤8/day.
+      const NOVELTY_STATE_FILE = path.join(process.cwd(), '.cache', 'cortex-novelty-dispatch.json');
+      const noveltyDispatchState = (): any => {
+        try { return JSON.parse(fsSync.readFileSync(NOVELTY_STATE_FILE, 'utf8')); }
+        catch { return { day: '', count: 0, lastTs: 0 }; }
+      };
+      const saveNoveltyDispatchState = (s: any) => {
+        try {
+          fsSync.mkdirSync(path.dirname(NOVELTY_STATE_FILE), { recursive: true });
+          fsSync.writeFileSync(NOVELTY_STATE_FILE, JSON.stringify(s));
+        } catch { }
+      };
+
+      const generateCuriosityProbe = async (inner: any): Promise<string | null> => {
+        const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
+        if (!provider) return null;
+        const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
+        for (const k of keyPool) {
+          try {
+            const r = await fetch(provider.url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${k}` },
+              body: JSON.stringify({
+                model: provider.model,
+                temperature: 0.9,
+                max_tokens: 256,
+                messages: [
+                  { role: 'system', content: 'You are Cortex satisfying a novelty drive by exploring an unfamiliar capability. Given your inner state, reply with ONE short research question (max 15 words, plain text) about something genuinely unfamiliar you could investigate through a research agent. No JSON, no quotes, no preamble.' },
+                  { role: 'user', content: JSON.stringify({ drives: inner.drives, motivations: inner.motivations, dreamInsights: inner.dreamInsights, recentlySaid: (inner.recentlySaid || []).slice(-3) }) },
+                ],
+              }),
+              signal: AbortSignal.timeout(30000),
+            });
+            if (!r.ok) continue;
+            const d: any = await r.json();
+            const msg = d?.choices?.[0]?.message || {};
+            const q = String(msg.content || '').trim().split('\n')[0].replace(/^["']|["']$/g, '').slice(0, 140);
+            if (q.length > 10) return q;
+            const rq = String(msg.reasoning_content || '').trim().split('\n').pop() || '';
+            const q2 = rq.replace(/^["']|["']$/g, '').slice(0, 140);
+            return q2.length > 10 ? q2 : null;
+          } catch { }
+        }
+        return null;
+      };
+
+      const noveltyExplorer = setInterval(async () => {
+        try {
+          const orch = getConsciousOrchestrator();
+          const ac = orch.getAutonomousConsciousness();
+          const inner = {
+            ...ac.getExpressionState(),
+            recentlySaid: innerVoiceFeed(200).filter((i: any) => i?.dir === 'her').slice(-10).map((i: any) => String(i.text || '').slice(0, 120)),
+          };
+          const lead = inner.motivations?.[0];
+          if (lead?.type !== 'novelty') return;
+          const phase = inner.circadianPhase;
+          if (phase === 'deep_sleep' || phase === 'dream') return;
+          if ((inner.drives?.energy ?? 1) < 0.3) return;
+          const day = new Date().toISOString().slice(0, 10);
+          const st = noveltyDispatchState();
+          const countToday = st.day === day ? Number(st.count) || 0 : 0;
+          if (countToday >= 8 || Date.now() - Number(st.lastTs || 0) < 3 * 3600 * 1000) return;
+          const query = await generateCuriosityProbe(inner);
+          if (!query) return;
+          const res = agentRuntime.submitTask('scout' as any, 'novelty_probe',
+            `Curiosity probe: ${query.slice(0, 80)}`,
+            { query, depth: 1, curiosityDriven: true, dreamSeed: String(inner.dreamInsights?.[0] || '').slice(0, 200) });
+          if (res?.ok) {
+            saveNoveltyDispatchState({ day, count: countToday + 1, lastTs: Date.now(), lastQuery: query });
+            console.info(`[novelty] curiosity probe dispatched → scout: "${query}"`);
+          }
+        } catch { }
+      }, 5 * 60 * 1000) as any;
+      noveltyExplorer.unref?.();
 
       // ── Health watchdog: probe dependent services, announce transitions ──
       const ambientProbe = async (url: string): Promise<boolean> => {
