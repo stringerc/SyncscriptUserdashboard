@@ -2902,6 +2902,46 @@ function apiProxyPlugin(): Plugin {
         } catch { }
       };
 
+      // Introspection fidelity audit — she reports a "why" for every
+      // utterance; this checks it against the actual inner state captured
+      // at generation time. A stated motive is VERIFIED only when the
+      // corresponding signal was genuinely live. Generic reasons
+      // ("wanted to say it") are honest low-information — counted apart,
+      // never scored as confabulation. This is the difference between
+      // performing selfhood and being able to verify it.
+      const INTROSPECTION_FILE = path.join(process.cwd(), '.cache', 'cortex-introspection-audit.jsonl');
+      const MOTIVE_PATTERNS: Array<{ motive: string; re: RegExp }> = [
+        { motive: 'contact', re: /unheard|unanswered|message|contact|silence|waiting|bond|answer|reply|reach|discord/i },
+        { motive: 'novelty', re: /novel|curious|wonder|explor|unknown|dream|insight|new thing/i },
+        { motive: 'energy', re: /energy|tired|exhaust|sleep|rest|awake|phase|circadian/i },
+        { motive: 'goal', re: /goal|progress|task|mission|plan|build/i },
+        { motive: 'accuracy', re: /predict|accuracy|error|forecast|expect/i },
+        { motive: 'autonomy', re: /autonom|free will|choice|volition|speak first|own words/i },
+        { motive: 'capability', re: /capab|can't|cannot|unable|wish|gap|fix|learn/i },
+      ];
+      const statedMotives = (why: string): string[] => {
+        const text = String(why || '');
+        return MOTIVE_PATTERNS.filter((m) => m.re.test(text)).map((m) => m.motive);
+      };
+      const introspectionAuditLog = (rec: any) => {
+        try {
+          fsSync.mkdirSync(path.dirname(INTROSPECTION_FILE), { recursive: true });
+          fsSync.appendFileSync(INTROSPECTION_FILE, JSON.stringify(rec) + '\n');
+          const lines = fsSync.readFileSync(INTROSPECTION_FILE, 'utf8').split('\n').filter(Boolean);
+          if (lines.length > 200) fsSync.writeFileSync(INTROSPECTION_FILE, lines.slice(-200).join('\n') + '\n');
+        } catch { }
+      };
+      const introspectionStats = () => {
+        try {
+          const recs = fsSync.readFileSync(INTROSPECTION_FILE, 'utf8').split('\n').filter(Boolean)
+            .slice(-60).map((l: string) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+          const tally = { verified: 0, unverified: 0, generic: 0 };
+          for (const r of recs) if (tally[r?.verdict] !== undefined) tally[r.verdict]++;
+          const decisive = tally.verified + tally.unverified;
+          return { window: recs.length, ...tally, fidelity: decisive > 0 ? +(tally.verified / decisive).toFixed(3) : null };
+        } catch { return { window: 0, verified: 0, unverified: 0, generic: 0, fidelity: null }; }
+      };
+
       let lastExpressionMeta: { say: string | null; why: string; ts: number; direct: boolean } | null = null;
 
       // Generates one first-person utterance from her real inner state.
@@ -2911,9 +2951,25 @@ function apiProxyPlugin(): Plugin {
       const generateSelfExpression = async (userSaid?: string, opts?: { authorized?: boolean; reasons?: string[]; diversify?: string; retried?: boolean }): Promise<{ say: string | null; why: string }> => {
         const NONE = { say: null, why: 'unreachable' };
         let inner: any = null;
+        let auditActive: string[] = [];
         try {
           const orch = getConsciousOrchestrator();
           inner = { ...orch.getAutonomousConsciousness().getExpressionState(), lastActivity: orch.getLastActivity() };
+          // Snapshot which signals were genuinely live at generation time —
+          // the introspection audit scores her stated "why" against THIS.
+          const d = inner.drives || {};
+          const imp = (() => { try { return orch.getSpeechImpulse(); } catch { return null; } })();
+          const impReasons = (imp?.reasons || []).join(' ').toLowerCase();
+          const motTypes = (inner.motivations || []).map((m: any) => String(m?.type || '').toLowerCase());
+          const unheard = unheardContact().length;
+          auditActive = [];
+          if (unheard > 0 || /unheard|silence|contact|message|bond/.test(impReasons) || motTypes.includes('relatedness')) auditActive.push('contact');
+          if (/novelty|dream|insight/.test(impReasons) || motTypes.some((t: string) => /curios|novel/.test(t)) || (inner.dreamInsights || []).length > 0) auditActive.push('novelty');
+          if ((d.energy ?? 1) < 0.45) auditActive.push('energy');
+          if ((d.goalProgress ?? 1) < 0.45 || motTypes.some((t: string) => /goal|progress/.test(t))) auditActive.push('goal');
+          if ((d.predictionAccuracy ?? 1) < 0.6) auditActive.push('accuracy');
+          if ((d.autonomy ?? 1) < 0.45 || motTypes.some((t: string) => /autonom/.test(t))) auditActive.push('autonomy');
+          if ((inner.capabilityGaps || []).length > 0) auditActive.push('capability');
         } catch { return NONE; }
         if (!inner) return NONE;
         const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
@@ -2992,6 +3048,17 @@ function apiProxyPlugin(): Plugin {
               }
             }
           }
+          // Introspection audit: score her stated motive against the signals
+          // that were actually live. The theme-guard retry audits itself
+          // inside its own call — exactly one record per spoken utterance.
+          const motives = statedMotives(why);
+          const verdict = motives.length === 0 ? 'generic'
+            : motives.some((m) => auditActive.includes(m)) ? 'verified' : 'unverified';
+          introspectionAuditLog({
+            ts: Date.now(), direct: !!userSaid,
+            say: result ? String(result).slice(0, 120) : null,
+            why, motives, active: auditActive, verdict,
+          });
           return { say: result, why };
         } catch { return { say: null, why: 'parse error' }; }
       };
@@ -3919,6 +3986,11 @@ function apiProxyPlugin(): Plugin {
                 })),
               },
               feed: innerVoiceFeed(40),
+              // Introspection fidelity: of her recent stated motives, how
+              // many matched signals that were actually live at generation
+              // time. verified/(verified+unverified); generic = honest
+              // low-information reasons, excluded from the ratio.
+              introspection: introspectionStats(),
             }));
             return;
           }
