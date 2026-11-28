@@ -2633,6 +2633,22 @@ const devinWorker: WorkerHandler = async (ctx) => {
   const failed = failures();
   const verifyRan = results.some((r) => /test|typecheck|lint|verify|check|build/i.test(String(r.tool)));
   const verifyPassed = verifyRan && !results.some((r) => /test|typecheck|lint|verify|check|build/i.test(String(r.tool)) && r.ok === false);
+  const status = failed.length === 0 ? 'verified' : verifyPassed ? 'partial' : 'unverified';
+
+  // Synthesize a human-readable answer — chat surfaces (Discord threads,
+  // inbox) prefer 'answer' over raw step JSON. The step log stays in
+  // results as evidence; this is the report-back.
+  let answer = '';
+  try {
+    answer = await ctx.llm({
+      tier: 'deep', maxTokens: 500,
+      messages: [
+        { role: 'system', content: 'You are Devin reporting back to the operator who messaged you. Answer their request directly and concisely in first person. Say what you did, the honest verification status, and anything they should know. Plain prose — no JSON, no step dumps, no boilerplate.' },
+        { role: 'user', content: `REQUEST: ${instruction}\n\nOUTCOME: status=${status} steps=${results.length} repairs=${repairs} lanes=${JSON.stringify(lanes)}\nVERIFICATION: ${JSON.stringify({ verifyStepRan: verifyRan, verifyStepPassed: verifyPassed, unresolvedFailures: failed.length })}\nSTEP RESULTS:\n${results.map((r) => `- ${r.tool}${r.vetoed ? ' (vetoed)' : r.ok === false ? ' (failed)' : ''}: ${String(r.output || '').slice(0, 300)}`).join('\n').slice(0, 4000)}` },
+      ],
+    });
+  } catch { answer = ''; }
+
   return {
     instruction,
     spec: spec ?? undefined,
@@ -2647,7 +2663,8 @@ const devinWorker: WorkerHandler = async (ctx) => {
       verifyStepPassed: verifyPassed,
       unresolvedFailures: failed.length,
     },
-    status: failed.length === 0 ? 'verified' : verifyPassed ? 'partial' : 'unverified',
+    status,
+    answer: answer || undefined,
   };
 };
 
