@@ -6,7 +6,7 @@ export interface UserProfile {
   name: string;
   email: string;
   avatar: string;
-  status: 'online' | 'away' | 'offline';
+  status: UserStatus;
   level: number;
   xp: number;
   dailyStreak: number;
@@ -20,6 +20,7 @@ interface UserProfileContextType {
   profile: UserProfile;
   updateProfile: (updates: Partial<UserProfile>) => void;
   setEnergyReadiness: (readiness: number | null) => void;
+  setStatus: (status: UserStatus) => void;
 }
 
 const UserProfileContext = createContext<UserProfileContextType | undefined>(undefined);
@@ -168,8 +169,12 @@ export function UserProfileProvider({ children }: { children: ReactNode }) {
     setProfile(prev => ({ ...prev, energyReadinessOverride: readiness }));
   };
 
+  const setStatus = (status: UserStatus) => {
+    setProfile(prev => ({ ...prev, status }));
+  };
+
   return (
-    <UserProfileContext.Provider value={{ profile, updateProfile, setEnergyReadiness }}>
+    <UserProfileContext.Provider value={{ profile, updateProfile, setEnergyReadiness, setStatus }}>
       {children}
     </UserProfileContext.Provider>
   );
@@ -187,7 +192,7 @@ export function useUserProfile() {
 // UTILITY FUNCTIONS
 // ══════════════════════════════════════════════════════════════════════════════
 
-export type UserStatus = 'online' | 'away' | 'offline' | 'busy' | 'dnd';
+export type UserStatus = 'online' | 'away' | 'offline' | 'busy' | 'dnd' | 'available' | 'in-meeting' | 'deep-focus' | 'custom';
 
 /**
  * Get user initials from name
@@ -213,6 +218,10 @@ export function getStatusColor(status: UserStatus): string {
     offline: 'bg-gray-500',
     busy: 'bg-red-500',
     dnd: 'bg-red-600',
+    available: 'bg-green-500',
+    'in-meeting': 'bg-blue-500',
+    'deep-focus': 'bg-purple-500',
+    custom: 'bg-teal-500',
   };
   return statusColors[status] || statusColors.offline;
 }
@@ -229,6 +238,9 @@ export function getStatusLabel(status: UserStatus | string, customStatus?: strin
     offline: 'Offline',
     busy: 'Busy',
     dnd: 'Do Not Disturb',
+    available: 'Available',
+    'in-meeting': 'In a meeting',
+    'deep-focus': 'Deep focus',
     custom: 'Custom',
   };
   return labels[status] || status;

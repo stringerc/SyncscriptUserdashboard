@@ -65,11 +65,12 @@ export interface STTResult {
 export type TTSModel = 'cartesia' | 'kokoro' | 'google-ai-studio' | 'voicestudio' | 'orpheus' | 'sesame-csm' | 'web-speech-api';
 
 export interface TTSConfig {
-  model: TTSModel;
+  model?: TTSModel;
   voice?: string;
   speed?: number;
   pitch?: number;
   emotionTags?: string[];
+  preferCartesia?: boolean;
 }
 
 export interface TTSRequest {

@@ -198,7 +198,7 @@ export function TasksProvider({ children }: TasksProviderProps) {
         if (user?.id && (allTasks?.length || 0) > 0) {
           markDashboardSawRealTasksForUser(user.id);
         }
-        void syncShadowTaskProjection(allTasks as Array<Record<string, unknown>>).catch(() => {
+        void syncShadowTaskProjection(allTasks as unknown as Array<Record<string, unknown>>).catch(() => {
           // Shadow reads are non-authoritative in Batch 1; never block task refresh.
         });
       }
@@ -569,7 +569,7 @@ export function TasksProvider({ children }: TasksProviderProps) {
         console.log(`✅ Task completed: "${currentTask.title}" | +${pointsEarned} pts | +${readinessBoost}% readiness`);
         
         // Pass resonance if task has it
-        awardTaskEnergy(currentTask.id, currentTask.title, energyPriority, currentTask.resonance);
+        awardTaskEnergy(currentTask.id, currentTask.title, energyPriority, currentTask.resonanceScore);
         // WAS north-star metric: track task completion
         import('../observability/analytics').then((m) => {
           m.Events.taskCompleted({ source: 'manual', priority: currentTask.priority });
@@ -581,7 +581,7 @@ export function TasksProvider({ children }: TasksProviderProps) {
               taskId: currentTask.id,
               taskTitle: currentTask.title,
               priority: currentTask.priority,
-              resonance: currentTask.resonance,
+              resonance: currentTask.resonanceScore,
               completedAt: updatedTask.completedAt ?? new Date().toISOString(),
               dueDate: currentTask.dueDate,
               assignees: Array.isArray((currentTask as any)?.assignees) ? (currentTask as any).assignees : [],
@@ -757,7 +757,7 @@ export function TasksProvider({ children }: TasksProviderProps) {
   }, [tasks]);
   
   const getTasksByTag = useCallback((tag: string): Task[] => {
-    return tasks.filter(t => t.tags.includes(tag));
+    return tasks.filter(t => (t.tags ?? []).includes(tag));
   }, [tasks]);
   
   // ==================== PHASE 1.1: TEAM TASK CREATION ====================

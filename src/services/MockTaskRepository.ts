@@ -190,7 +190,7 @@ export class MockTaskRepository implements ITaskRepository {
     }
     
     if (filters.tag && filters.tag !== 'all') {
-      filtered = filtered.filter(t => t.tags.includes(filters.tag));
+      filtered = filtered.filter(t => (t.tags ?? []).includes(filters.tag as string));
     }
     
     if (filters.scheduled !== undefined) {
@@ -219,7 +219,7 @@ export class MockTaskRepository implements ITaskRepository {
       id: this.generateId(),
       title: input.title,
       description: input.description,
-      priority: input.priority,
+      priority: input.priority ?? 'medium',
       status: 'todo',
       completed: false,
       energyLevel: input.energyLevel,
@@ -295,7 +295,7 @@ export class MockTaskRepository implements ITaskRepository {
       throw new Error(`Task with id ${id} not found`);
     }
     
-    const updates = {
+    const updates: UpdateTaskInput = {
       completed: !task.completed,
       status: !task.completed ? 'completed' : 'todo',
       progress: !task.completed ? 100 : task.progress,
@@ -371,7 +371,7 @@ export class MockTaskRepository implements ITaskRepository {
       if (priorityDiff !== 0) return priorityDiff;
       
       // If same priority, sort by due date
-      return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+      return new Date(a.dueDate || 0).getTime() - new Date(b.dueDate || 0).getTime();
     });
   }
   
@@ -388,6 +388,7 @@ export class MockTaskRepository implements ITaskRepository {
     
     return this.tasks.filter(task => {
       if (task.completed) return false;
+      if (!task.dueDate) return false;
       const dueDate = new Date(task.dueDate);
       return dueDate >= now && dueDate <= sevenDaysFromNow;
     });
@@ -454,7 +455,7 @@ export class MockTaskRepository implements ITaskRepository {
     await this.delay();
     const tagsSet = new Set<string>();
     this.tasks.forEach(task => {
-      task.tags.forEach(tag => tagsSet.add(tag));
+      (task.tags ?? []).forEach(tag => tagsSet.add(tag));
     });
     return Array.from(tagsSet).sort();
   }
@@ -533,7 +534,7 @@ export class MockTaskRepository implements ITaskRepository {
       description: input.description,
       completed: false,
       energyAwarded: false,
-      priority: input.priority,
+      priority: input.priority ?? 'medium',
       dueDate: input.dueDate,
       estimatedTime: input.estimatedTime,
       energyLevel: input.energyLevel,

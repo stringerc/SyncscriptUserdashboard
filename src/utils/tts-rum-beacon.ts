@@ -8,6 +8,8 @@ import { analytics } from './analytics';
 import { getCortexObservabilityHUD } from '../lib/cortex-observability-hud';
 
 export type TtsRumPath =
+  | 'kokoro_progressive'
+  | 'kokoro_local'
   | 'landing'
   | 'proxy'
   | 'direct_0'

@@ -230,8 +230,8 @@ export function EventTaskSystemDemo() {
 
                 <div className="flex items-center justify-between text-xs text-gray-500">
                   <span>Used {script.timesUsed} times</span>
-                  {script.rating > 0 && (
-                    <span>⭐ {script.rating.toFixed(1)}</span>
+                  {(script.rating ?? 0) > 0 && (
+                    <span>⭐ {(script.rating ?? 0).toFixed(1)}</span>
                   )}
                 </div>
 
@@ -356,12 +356,12 @@ export function EventTaskSystemDemo() {
         <ResourceManager
           open={resourceManagerOpen}
           onOpenChange={setResourceManagerOpen}
-          resources={selectedItem.resources}
-          linksNotes={selectedItem.linksNotes}
-          onResourcesChange={(resources) => {
+          resources={selectedItem.resources as any}
+          linksNotes={selectedItem.linksNotes as any}
+          onResourcesChange={(resources: any) => {
             setSelectedItem({ ...selectedItem, resources });
           }}
-          onLinksNotesChange={(linksNotes) => {
+          onLinksNotesChange={(linksNotes: any) => {
             setSelectedItem({ ...selectedItem, linksNotes });
           }}
           currentUserId={CURRENT_USER.name}

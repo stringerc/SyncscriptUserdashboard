@@ -113,11 +113,11 @@ export function calculateEventColumns(events: Event[]): EventPosition[] {
   // Calculate final widths and offsets
   return positions.map(pos => {
     // If event has custom tackboard position, use that
-    if (pos.event.tackboardPosition !== undefined) {
+    if (pos.event.xPosition !== undefined) {
       return {
         ...pos,
-        xOffset: pos.event.tackboardPosition,
-        width: pos.event.tackboardWidth || DEFAULT_CARD_WIDTH,
+        xOffset: pos.event.xPosition,
+        width: pos.event.width || DEFAULT_CARD_WIDTH,
       };
     }
     
@@ -180,8 +180,8 @@ export function setEventTackboardPosition(
 ): Event {
   return {
     ...event,
-    tackboardPosition: xOffset,
-    tackboardWidth: width,
+    xPosition: xOffset,
+    width: width,
   };
 }
 
@@ -193,8 +193,8 @@ export function setEventTackboardPosition(
  */
 export function resetEventPosition(event: Event): Event {
   const updated = { ...event };
-  delete updated.tackboardPosition;
-  delete updated.tackboardWidth;
+  delete updated.xPosition;
+  delete updated.width;
   return updated;
 }
 
@@ -205,7 +205,7 @@ export function resetEventPosition(event: Event): Event {
  * @returns true if event has custom position
  */
 export function hasCustomPosition(event: Event): boolean {
-  return event.tackboardPosition !== undefined;
+  return event.xPosition !== undefined;
 }
 
 /**
@@ -252,4 +252,3 @@ export function snapHorizontalPosition(
  * ═══════════════════════════════════════════════════════════════
  */
 
-export type { EventPosition };

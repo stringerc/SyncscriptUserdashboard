@@ -1,1 +1,1 @@
-{"state":"idle","level":0,"text":"GPU context suspended","agentName":"CORTEX","channel":"voice","phi":0.8,"emotion":"neutral","missionProgress":-1,"missionTitle":"","ts":1795828039446,"queueDepth":0,"eventSeq":4,"event":"webgl:contextlost"}
+{"state":"idle","level":0,"text":"","agentName":"CORTEX","channel":"voice","phi":0.8,"emotion":"neutral","missionProgress":-1,"missionTitle":"","ts":1795828443803,"queueDepth":0}

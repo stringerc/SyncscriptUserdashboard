@@ -64,6 +64,9 @@ export interface Task {
   title: string;
   description?: string;
   completed: boolean;
+  priority?: 'urgent' | 'high' | 'medium' | 'low' | string;
+  resonanceScore?: number;
+  progress?: number;
   dueDate?: Date;
   estimatedTime?: string;
   

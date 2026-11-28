@@ -203,7 +203,7 @@ export function CapabilitiesShowcase() {
                   <div className="bg-black/30 rounded-xl p-4 overflow-hidden">
                     {selectedCapability.demo.type === 'chat' && (
                       <div className="space-y-3">
-                        {selectedCapability.demo.messages.map((msg, i) => (
+                        {selectedCapability.demo?.messages.map((msg, i) => (
                           <motion.div
                             key={i}
                             initial={{ opacity: 0, y: 10 }}
@@ -227,7 +227,7 @@ export function CapabilitiesShowcase() {
 
                     {selectedCapability.demo.type === 'calendar' && (
                       <div className="space-y-2">
-                        {selectedCapability.demo.events.map((event, i) => (
+                        {selectedCapability.demo?.events.map((event, i) => (
                           <motion.div
                             key={i}
                             initial={{ opacity: 0, x: -20 }}
@@ -269,7 +269,7 @@ export function CapabilitiesShowcase() {
                           />
                         </div>
                         <div className="space-y-2">
-                          {selectedCapability.demo.milestones.map((milestone, i) => (
+                          {selectedCapability.demo?.milestones.map((milestone, i) => (
                             <motion.div
                               key={i}
                               initial={{ opacity: 0 }}
@@ -314,7 +314,7 @@ export function CapabilitiesShowcase() {
                               strokeDasharray={`${2 * Math.PI * 56}`}
                               initial={{ strokeDashoffset: `${2 * Math.PI * 56}` }}
                               animate={{ 
-                                strokeDashoffset: `${2 * Math.PI * 56 * (1 - selectedCapability.demo.currentLevel / 100)}` 
+                                strokeDashoffset: `${2 * Math.PI * 56 * (1 - selectedCapability.demo?.currentLevel / 100)}` 
                               }}
                               transition={{ duration: 1, delay: 0.3 }}
                             />
@@ -327,14 +327,14 @@ export function CapabilitiesShowcase() {
                           </svg>
                           <div className="absolute inset-0 flex items-center justify-center">
                             <span className="text-3xl font-bold text-white">
-                              {selectedCapability.demo.currentLevel}%
+                              {selectedCapability.demo?.currentLevel}%
                             </span>
                           </div>
                         </div>
                         <p className="text-sm text-gray-400 mb-4">Current Energy Level</p>
                         <div className="text-left">
                           <p className="text-xs text-gray-500 mb-2">Optimal work times:</p>
-                          {selectedCapability.demo.optimalTimes.map((time, i) => (
+                          {selectedCapability.demo?.optimalTimes.map((time, i) => (
                             <div key={i} className="flex items-center gap-2 text-sm text-white mb-1">
                               <Clock className="w-4 h-4 text-pink-400" />
                               {time}
@@ -346,7 +346,7 @@ export function CapabilitiesShowcase() {
 
                     {selectedCapability.demo.type === 'team' && (
                       <div className="space-y-3">
-                        {selectedCapability.demo.members.map((member, i) => (
+                        {selectedCapability.demo?.members.map((member, i) => (
                           <motion.div
                             key={i}
                             initial={{ opacity: 0, x: -20 }}
@@ -377,7 +377,7 @@ export function CapabilitiesShowcase() {
 
                     {selectedCapability.demo.type === 'insights' && (
                       <div className="grid grid-cols-1 gap-3">
-                        {selectedCapability.demo.stats.map((stat, i) => (
+                        {selectedCapability.demo?.stats.map((stat, i) => (
                           <motion.div
                             key={i}
                             initial={{ opacity: 0, scale: 0.9 }}

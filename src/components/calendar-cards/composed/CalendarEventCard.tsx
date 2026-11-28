@@ -266,7 +266,7 @@ export function CalendarEventCard({
       resonanceScore={resonanceScore}
       energyLevel={energyLevel}
       hasBufferWarning={bufferWarning}
-      hasCustomPosition={event.tackboardPosition !== undefined}
+      hasCustomPosition={event.xPosition !== undefined}
       
       // Privacy
       allowTeamEdits={event.allowTeamEdits}

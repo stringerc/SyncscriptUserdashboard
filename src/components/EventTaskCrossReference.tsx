@@ -163,7 +163,7 @@ export function EventTaskCrossReference({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={(e) => {
+                      onClick={(e: any) => {
                         e.stopPropagation();
                         onNavigateToEvent?.(eventId);
                       }}

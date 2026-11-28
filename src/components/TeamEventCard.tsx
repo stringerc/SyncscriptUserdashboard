@@ -137,7 +137,7 @@ export function TeamEventCard({
           {/* Actions Menu */}
           {(canEdit || canDelete) && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+              <DropdownMenuTrigger asChild onClick={(e: any) => e.stopPropagation()}>
                 <Button variant="ghost" size="sm" className="h-8 w-8 p-0">
                   <MoreVertical className="h-4 w-4" />
                 </Button>
@@ -145,15 +145,15 @@ export function TeamEventCard({
               <DropdownMenuContent align="end" className="w-48">
                 {canEdit && (
                   <>
-                    <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onEdit?.(); }}>
+                    <DropdownMenuItem onClick={(e: any) => { e.stopPropagation(); onEdit?.(); }}>
                       <Edit className="mr-2 h-4 w-4" />
                       Edit Event
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onDuplicate?.(); }}>
+                    <DropdownMenuItem onClick={(e: any) => { e.stopPropagation(); onDuplicate?.(); }}>
                       <Copy className="mr-2 h-4 w-4" />
                       Duplicate
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onShare?.(); }}>
+                    <DropdownMenuItem onClick={(e: any) => { e.stopPropagation(); onShare?.(); }}>
                       <Share2 className="mr-2 h-4 w-4" />
                       Share
                     </DropdownMenuItem>
@@ -161,14 +161,14 @@ export function TeamEventCard({
                 )}
                 {canEdit && canDelete && <DropdownMenuSeparator />}
                 {canEdit && !isArchived && (
-                  <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onArchive?.(); }}>
+                  <DropdownMenuItem onClick={(e: any) => { e.stopPropagation(); onArchive?.(); }}>
                     <Archive className="mr-2 h-4 w-4" />
                     Archive
                   </DropdownMenuItem>
                 )}
                 {canDelete && (
                   <DropdownMenuItem 
-                    onClick={(e) => { e.stopPropagation(); onDelete?.(); }}
+                    onClick={(e: any) => { e.stopPropagation(); onDelete?.(); }}
                     className="text-red-400 focus:text-red-400"
                   >
                     <Trash2 className="mr-2 h-4 w-4" />
@@ -269,7 +269,7 @@ export function TeamEventCard({
               variant="ghost"
               size="sm"
               className="ml-auto text-xs text-blue-400 hover:text-blue-300"
-              onClick={(e) => {
+              onClick={(e: any) => {
                 e.stopPropagation();
                 onViewDetails();
               }}

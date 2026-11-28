@@ -35,12 +35,20 @@ import { Badge } from './ui/badge';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from './ui/dialog';
 import { toast } from 'sonner';
 import { useOpenClaw } from '../contexts/OpenClawContext';
-import type { CalendarOptimization } from '../types/openclaw';
+
 
 interface CalendarOptimizeButtonProps {
   events: any[];
   onOptimize?: (optimizedEvents: any[]) => void;
   className?: string;
+}
+
+interface LocalOptimization {
+  suggestions: OptimizationSuggestion[];
+  totalConflicts: number;
+  totalSavings: number;
+  confidence: number;
+  optimizedEvents: any[];
 }
 
 interface OptimizationSuggestion {
@@ -58,7 +66,7 @@ interface OptimizationSuggestion {
  * Generate mock optimization suggestions
  * Research: Google Calendar - Conflict detection + buffer time most valuable
  */
-function generateMockOptimization(events: any[]): CalendarOptimization {
+function generateMockOptimization(events: any[]): LocalOptimization {
   const suggestions: OptimizationSuggestion[] = [];
 
   // 1. Detect conflicts (highest priority)
@@ -165,7 +173,7 @@ function generateMockOptimization(events: any[]): CalendarOptimization {
 export function CalendarOptimizeButton({ events, onOptimize, className = '' }: CalendarOptimizeButtonProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [isOptimizing, setIsOptimizing] = useState(false);
-  const [optimization, setOptimization] = useState<CalendarOptimization | null>(null);
+  const [optimization, setOptimization] = useState<LocalOptimization | null>(null);
   const [error, setError] = useState<string | null>(null);
   
   const { optimizeCalendar, isInitialized } = useOpenClaw();

@@ -60,8 +60,8 @@ export function EnergyAnalyticsDashboard({ className }: EnergyAnalyticsDashboard
     
     return last7Days.map((day, index) => ({
       day: new Date(day.date || Date.now()).toLocaleDateString('en-US', { weekday: 'short' }),
-      energy: day.totalEnergy || 0,
-      color: getColorForEnergy(day.totalEnergy || 0),
+      energy: day.finalEnergy || 0,
+      color: getColorForEnergy(day.finalEnergy || 0),
     }));
   }, [energy.dailyHistory]);
   
@@ -80,7 +80,7 @@ export function EnergyAnalyticsDashboard({ className }: EnergyAnalyticsDashboard
     if (history.length === 0) return null;
     
     return history.reduce((best, day) => {
-      return (day.totalEnergy || 0) > (best.totalEnergy || 0) ? day : best;
+      return (day.finalEnergy || 0) > (best.finalEnergy || 0) ? day : best;
     });
   }, [energy.dailyHistory]);
   
@@ -240,12 +240,12 @@ export function EnergyAnalyticsDashboard({ className }: EnergyAnalyticsDashboard
               </div>
               <div>
                 <p className="text-sm text-gray-400">Energy Reached</p>
-                <p className="text-2xl font-bold text-green-400">{bestDay.totalEnergy}</p>
+                <p className="text-2xl font-bold text-green-400">{bestDay.finalEnergy}</p>
               </div>
               <div>
                 <p className="text-sm text-gray-400">Color Achieved</p>
-                <Badge style={{ backgroundColor: getColorForEnergy(bestDay.totalEnergy || 0) }}>
-                  {getColorNameForEnergy(bestDay.totalEnergy || 0)}
+                <Badge style={{ backgroundColor: getColorForEnergy(bestDay.finalEnergy || 0) }}>
+                  {getColorNameForEnergy(bestDay.finalEnergy || 0)}
                 </Badge>
               </div>
             </div>

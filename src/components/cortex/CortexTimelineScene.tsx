@@ -448,7 +448,7 @@ export function CortexTimelineScene() {
   }, [strands, forks, nodePos, size, reduced]);
 
   // ── Hit testing ──
-  const pickNode = (mx: number, my: number) => {
+  const pickNode = (mx: number, my: number): { strand: number; ev: StrandEvent; x: number; y: number } | null => {
     const el = wrapRef.current;
     if (!el || strands.length === 0) return null;
     let best: { strand: number; ev: StrandEvent; d: number; x: number; y: number } | null = null;
@@ -479,7 +479,7 @@ export function CortexTimelineScene() {
     const r = wrapRef.current?.getBoundingClientRect();
     if (!r) return;
     const hit = pickNode(e.clientX - r.left, e.clientY - r.top);
-    e.currentTarget.style.cursor = hit ? 'pointer' : 'default';
+    (e.currentTarget as HTMLElement).style.cursor = hit ? 'pointer' : 'default';
   };
 
   const selEv = selected ? selected.ev.ev : null;
