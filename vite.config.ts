@@ -2793,19 +2793,55 @@ function apiProxyPlugin(): Plugin {
       // so scan each {...} candidate independently, preferring content, and
       // return the first that parses and contains a "say" key.
       const extractSayJson = (content: string, reasoning: string): any | null => {
+        const tryParse = (t: string): any | null => {
+          try {
+            const p = JSON.parse(t);
+            return p && typeof p === 'object' && 'say' in p ? p : null;
+          } catch { return null; }
+        };
+        // Pass 1: whole-document JSON (covers pure-JSON replies and fenced
+        // blocks after fence stripping).
+        for (const raw of [content, reasoning]) {
+          const unfenced = String(raw || '').replace(/```(?:json)?/gi, '').trim();
+          const whole = tryParse(unfenced);
+          if (whole) return whole;
+        }
+        // Pass 2: each flat {...} candidate containing "say".
         const candidateRe = /\{[^{}]*"say"[^{}]*\}/g;
         for (const text of [content, reasoning, content + '\n' + reasoning]) {
           if (!text) continue;
-          let m: RegExpExecArray | null;
           candidateRe.lastIndex = 0;
+          let m: RegExpExecArray | null;
           while ((m = candidateRe.exec(text))) {
-            try {
-              const p = JSON.parse(m[0]);
-              if (p && typeof p === 'object' && 'say' in p) return p;
-            } catch { }
+            const p = tryParse(m[0]);
+            if (p) return p;
+          }
+        }
+        // Pass 3: non-greedy span fallback for values containing braces.
+        const looseRe = /\{[\s\S]*?"say"[\s\S]*?\}(?=\s|$)/g;
+        for (const text of [content, reasoning]) {
+          if (!text) continue;
+          looseRe.lastIndex = 0;
+          let m: RegExpExecArray | null;
+          while ((m = looseRe.exec(text))) {
+            const p = tryParse(m[0]);
+            if (p) return p;
           }
         }
         return null;
+      };
+
+      // Raw-response capture for root-causing parse failures — every call
+      // appends {ts, finishReason, content, reasoning} (truncated) so we can
+      // see EXACTLY what the model returned instead of guessing.
+      const SELF_EXPR_RAW_FILE = path.join(process.cwd(), '.cache', 'cortex-self-expression-raw.jsonl');
+      const selfExprRawLog = (rec: any) => {
+        try {
+          fsSync.mkdirSync(path.dirname(SELF_EXPR_RAW_FILE), { recursive: true });
+          fsSync.appendFileSync(SELF_EXPR_RAW_FILE, JSON.stringify(rec) + '\n');
+          const lines = fsSync.readFileSync(SELF_EXPR_RAW_FILE, 'utf8').split('\n').filter(Boolean);
+          if (lines.length > 100) fsSync.writeFileSync(SELF_EXPR_RAW_FILE, lines.slice(-100).join('\n') + '\n');
+        } catch { }
       };
 
       let lastExpressionMeta: { say: string | null; why: string; ts: number; direct: boolean } | null = null;
@@ -2836,7 +2872,10 @@ function apiProxyPlugin(): Plugin {
               body: JSON.stringify({
                 model: provider.model,
                 temperature: 0.7,
-                max_tokens: 512,
+                // Reasoning models burn tokens on reasoning_content before
+                // emitting content — 512 truncates mid-JSON (the
+                // "unparseable response" failure). Matches ambient-observe.
+                max_tokens: 1024,
                 messages: [
                   { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.' },
                   { role: 'user', content: JSON.stringify({ ...inner, ...(userSaid ? { userSaid } : {}) }) },
@@ -2862,8 +2901,17 @@ function apiProxyPlugin(): Plugin {
           // final JSON in content — concatenating then greedy-matching spans
           // both objects and JSON.parse throws (the "parse error" silence bug).
           // Try each {...} candidate separately, content first.
-          const parsed = extractSayJson(String(msg.content || ''), String(msg.reasoning_content || ''));
-          if (!parsed) return { say: null, why: 'unparseable response' };
+          const rawContent = String(msg.content || '');
+          const rawReasoning = String(msg.reasoning_content || '');
+          const finishReason = data?.choices?.[0]?.finish_reason || null;
+          const parsed = extractSayJson(rawContent, rawReasoning);
+          selfExprRawLog({
+            ts: Date.now(), direct: !!userSaid, finishReason,
+            contentLen: rawContent.length, reasoningLen: rawReasoning.length,
+            content: rawContent.slice(0, 1200), reasoning: rawReasoning.slice(0, 1200),
+            parsed: !!parsed,
+          });
+          if (!parsed) return { say: null, why: `unparseable response (finish:${finishReason || '?'}, content:${rawContent.length}ch, reasoning:${rawReasoning.length}ch)` };
           const say = typeof parsed?.say === 'string' ? parsed.say.trim() : '';
           const result = say.length > 3 ? say : null;
           const why = typeof parsed?.why === 'string' && parsed.why.trim() ? parsed.why.trim().slice(0, 140) : (result ? 'wanted to say it' : 'chose quiet');
