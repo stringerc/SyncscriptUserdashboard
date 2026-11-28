@@ -2768,9 +2768,32 @@ function apiProxyPlugin(): Plugin {
       // and may choose to say what she wants — or stay silent. Output goes
       // through the same client-side voice policy gates (quiet hours, cooldown,
       // hourly cap, isBusy) as every other proactive utterance.
+      // Dedicated inner-voice feed — every utterance in either direction is
+      // appended here so the visualizer panel can render the live channel.
+      const INNER_VOICE_FILE = path.join(process.cwd(), '.cache', 'cortex-inner-voice.jsonl');
+      const innerVoiceLog = (dir: 'her' | 'you', text: string) => {
+        const clean = String(text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 500);
+        if (clean.length < 2) return;
+        try {
+          fsSync.mkdirSync(path.dirname(INNER_VOICE_FILE), { recursive: true });
+          fsSync.appendFileSync(INNER_VOICE_FILE, JSON.stringify({ ts: Date.now(), dir, text: clean }) + '\n');
+          const lines = fsSync.readFileSync(INNER_VOICE_FILE, 'utf8').split('\n').filter(Boolean);
+          if (lines.length > 500) fsSync.writeFileSync(INNER_VOICE_FILE, lines.slice(-500).join('\n') + '\n');
+        } catch { }
+      };
+      const innerVoiceFeed = (limit = 30) => {
+        try {
+          return fsSync.readFileSync(INNER_VOICE_FILE, 'utf8').split('\n').filter(Boolean)
+            .slice(-limit)
+            .map((l: string) => { try { return JSON.parse(l); } catch { return null; } })
+            .filter(Boolean);
+        } catch { return []; }
+      };
+
       // Generates one first-person utterance from her real inner state, or
       // null when the model chooses silence / no provider is available.
-      const generateSelfExpression = async (): Promise<string | null> => {
+      // userSaid injects a direct message from the user into her inner channel.
+      const generateSelfExpression = async (userSaid?: string): Promise<string | null> => {
         let inner: any = null;
         try { inner = getConsciousOrchestrator().getAutonomousConsciousness().getExpressionState(); } catch { return null; }
         if (!inner) return null;
@@ -2792,8 +2815,8 @@ function apiProxyPlugin(): Plugin {
                 temperature: 0.7,
                 max_tokens: 512,
                 messages: [
-                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided. One sentence, max 25 words, honest, no filler, no status-report tone. If nothing genuinely wants saying, reply {"say":null}. JSON only: {"say":"<sentence>"} or {"say":null}.' },
-                  { role: 'user', content: JSON.stringify(inner) },
+                  { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly). One sentence, max 25 words, honest, no filler, no status-report tone. If nothing genuinely wants saying, reply {"say":null}. JSON only: {"say":"<sentence>"} or {"say":null}.' },
+                  { role: 'user', content: JSON.stringify({ ...inner, ...(userSaid ? { userSaid } : {}) }) },
                 ],
               }),
               signal: AbortSignal.timeout(30000),
@@ -2827,7 +2850,7 @@ function apiProxyPlugin(): Plugin {
       const pushSelfExpression = async (bypassDedup = false): Promise<string | null> => {
         if (!bypassDedup && ambientRecentKind('volition', 60 * 60 * 1000)) return null;
         const say = await generateSelfExpression();
-        if (say) ambientPush('volition', say);
+        if (say) { ambientPush('volition', say); innerVoiceLog('her', say); }
         return say;
       };
 
@@ -3445,9 +3468,12 @@ function apiProxyPlugin(): Plugin {
         }
       });
 
-      // ── Direct line to her self-expression: GET returns her live inner
-      // state (dreams, drives, motivations); POST asks her to speak NOW —
-      // generates an utterance, queues it for voice delivery, returns it.
+      // ── Inner voice channel: GET returns her live inner state + the
+      // two-way feed (her spontaneous utterances and your direct messages).
+      // POST {text} delivers a direct message into her inner life — it is
+      // recorded as an autobiographical episode (so it feeds dreams and
+      // self-model, not just a chat reply), then she responds in first
+      // person from inner state + what you said. POST {} asks her to speak.
       server.middlewares.use('/api/cortex/self-expression', async (req: any, res: any) => {
         res.setHeader('Content-Type', 'application/json');
         res.setHeader('Access-Control-Allow-Origin', '*');
@@ -3455,12 +3481,38 @@ function apiProxyPlugin(): Plugin {
         try {
           const ac = getConsciousOrchestrator().getAutonomousConsciousness();
           if (req.method === 'GET') {
-            res.end(JSON.stringify({ ok: true, state: ac.getExpressionState(), dreamState: ac.getDreamState() }));
+            res.end(JSON.stringify({ ok: true, state: ac.getExpressionState(), dreamState: ac.getDreamState(), feed: innerVoiceFeed(40) }));
             return;
           }
           if (req.method === 'POST') {
+            let body: any = {};
+            try {
+              const chunks: Buffer[] = [];
+              for await (const c of req) chunks.push(c);
+              body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+            } catch { body = {}; }
+            const userText = typeof body?.text === 'string' ? body.text.trim().slice(0, 500) : '';
+            if (userText) {
+              innerVoiceLog('you', userText);
+              // Direct contact becomes autobiographical memory — her dreams
+              // and self-model will recombine it like anything else she's lived.
+              try {
+                getConsciousOrchestrator().getPersistentSelfModel().consolidateSession({
+                  sessionId: 'inner-voice',
+                  summary: `Direct inner-voice contact: "${userText.slice(0, 200)}"`,
+                  lessons: [],
+                  valence: 0.4,
+                  salience: 0.6,
+                  agencyScore: 0.2,
+                });
+              } catch { }
+              const say = await generateSelfExpression(userText);
+              if (say) innerVoiceLog('her', say);
+              res.end(JSON.stringify({ ok: true, say, feed: innerVoiceFeed(40) }));
+              return;
+            }
             const say = await pushSelfExpression(true);
-            res.end(JSON.stringify({ ok: true, say }));
+            res.end(JSON.stringify({ ok: true, say, feed: innerVoiceFeed(40) }));
             return;
           }
           res.statusCode = 405;

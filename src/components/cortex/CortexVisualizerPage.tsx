@@ -407,6 +407,74 @@ function Typewriter({ text, accent }: { text: string; accent: string }) {
   return <span>{out}<span className="cx-caret" style={{ color: accent }}>▌</span></span>;
 }
 
+// ── Inner-voice PTT: PCM capture → 16kHz WAV → /api/cortex/stt ────────
+interface PcmCapture { stream: MediaStream; ctx: AudioContext; chunks: Float32Array[]; sourceRate: number }
+
+async function startPcmCapture(): Promise<PcmCapture> {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+  });
+  const ctx = new AudioContext();
+  const source = ctx.createMediaStreamSource(stream);
+  const processor = ctx.createScriptProcessor(4096, 1, 1);
+  const chunks: Float32Array[] = [];
+  processor.onaudioprocess = (e) => { chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))); };
+  source.connect(processor);
+  processor.connect(ctx.destination);
+  return { stream, ctx, chunks, sourceRate: ctx.sampleRate };
+}
+
+function stopPcmCapture(cap: PcmCapture): Float32Array {
+  cap.stream.getTracks().forEach((t) => t.stop());
+  void cap.ctx.close().catch(() => { });
+  const total = cap.chunks.reduce((n, c) => n + c.length, 0);
+  const merged = new Float32Array(total);
+  let off = 0;
+  for (const c of cap.chunks) { merged.set(c, off); off += c.length; }
+  return merged;
+}
+
+function encodeWav16k(samples: Float32Array, srcRate: number): Blob {
+  let pcm32 = samples;
+  if (srcRate !== 16000) {
+    const ratio = srcRate / 16000;
+    const outLen = Math.floor(samples.length / ratio);
+    pcm32 = new Float32Array(outLen);
+    for (let i = 0; i < outLen; i++) {
+      const pos = i * ratio;
+      const i0 = Math.floor(pos);
+      const i1 = Math.min(i0 + 1, samples.length - 1);
+      const frac = pos - i0;
+      pcm32[i] = samples[i0] * (1 - frac) + samples[i1] * frac;
+    }
+  }
+  const pcm = new Int16Array(pcm32.length);
+  for (let i = 0; i < pcm32.length; i++) {
+    const s = Math.max(-1, Math.min(1, pcm32[i]));
+    pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  const buf = new ArrayBuffer(44 + pcm.length * 2);
+  const v = new DataView(buf);
+  const w = (o: number, s: string) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE');
+  w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
+  v.setUint16(22, 1, true); v.setUint32(24, 16000, true);
+  v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+  new Int16Array(buf, 44).set(pcm);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+
+async function transcribeInnerVoiceWav(blob: Blob): Promise<string> {
+  const res = await fetch('/api/cortex/stt', {
+    method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: blob,
+    signal: AbortSignal.timeout(25000),
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) throw new Error(data.error || `STT ${res.status}`);
+  return String(data.transcript || '');
+}
+
 export default function CortexVisualizerPage() {
   // Staged boot: core UI mounts immediately; telemetry, cognition sensors,
   // and auto-pinned panels arrive in later phases so the page is interactive
@@ -426,53 +494,100 @@ export default function CortexVisualizerPage() {
   const [chatOpen, setChatOpen] = useState(true);
   const [innerVoiceOpen, setInnerVoiceOpen] = useState(false);
   const [innerVoice, setInnerVoice] = useState<any>(null);
-  const [innerSay, setInnerSay] = useState('');
   const [innerInput, setInnerInput] = useState('');
   const [innerBusy, setInnerBusy] = useState(false);
+  const [innerRecording, setInnerRecording] = useState(false);
+  const innerPcmRef = useRef<PcmCapture | null>(null);
+  const innerFeedSeenRef = useRef<number>(0);
   const [coreMenuOpen, setCoreMenuOpen] = useState(false);
   const [navExpanded, setNavExpanded] = useState(false);
   const coreBtnRef = useRef<HTMLButtonElement | null>(null);
   const [coreMenuPos, setCoreMenuPos] = useState<{ top: number; left: number } | null>(null);
 
-  // ── Inner voice: her self-expression surface on the core visualizer ──
-  const refreshInnerVoice = useCallback(async () => {
+  // ── Inner voice channel: two-way line to her self-expression ──
+  // Feed items she originates are spoken automatically (deduped by ts);
+  // your messages go in as text or voice and become her autobiographical
+  // memory server-side — pure contact, not a task channel.
+  const refreshInnerVoice = useCallback(async (speakNew = false) => {
     try {
       const r = await fetch('/api/cortex/self-expression');
       const j: any = await r.json();
-      if (j?.state) setInnerVoice(j);
+      if (!j?.state) return;
+      const feed: any[] = Array.isArray(j.feed) ? j.feed : [];
+      if (speakNew) {
+        for (const item of feed) {
+          if (item?.dir === 'her' && typeof item.ts === 'number' && item.ts > innerFeedSeenRef.current) {
+            innerFeedSeenRef.current = item.ts;
+            cortexSpeak(String(item.text || ''));
+          }
+        }
+      } else if (feed.length) {
+        innerFeedSeenRef.current = Math.max(innerFeedSeenRef.current, feed[feed.length - 1].ts || 0);
+      }
+      setInnerVoice(j);
     } catch { }
   }, []);
 
   const toggleInnerVoice = useCallback(() => {
     setInnerVoiceOpen((v) => {
-      if (!v) refreshInnerVoice();
+      if (!v) { innerFeedSeenRef.current = 0; refreshInnerVoice(); }
       return !v;
     });
   }, [refreshInnerVoice]);
 
-  const letHerSpeak = useCallback(async () => {
+  // Live feed poll while the panel is open — she speaks when she wants,
+  // the panel is just a window into the channel.
+  useEffect(() => {
+    if (!innerVoiceOpen) return;
+    const id = setInterval(() => refreshInnerVoice(true), 8000);
+    return () => clearInterval(id);
+  }, [innerVoiceOpen, refreshInnerVoice]);
+
+  const sendToInnerVoice = useCallback(async (text: string) => {
+    const t = text.trim();
+    if (!t || innerBusy) return;
     setInnerBusy(true);
     try {
-      const r = await fetch('/api/cortex/self-expression', { method: 'POST' });
+      const r = await fetch('/api/cortex/self-expression', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: t }),
+      });
       const j: any = await r.json();
+      if (Array.isArray(j?.feed)) setInnerVoice((prev: any) => ({ ...(prev || {}), feed: j.feed }));
       const say = typeof j?.say === 'string' ? j.say.trim() : '';
-      setInnerSay(say || '(she chose silence — nothing wanted saying right now)');
       if (say) cortexSpeak(say);
-    } catch {
-      setInnerSay('(inner voice unreachable)');
-    } finally {
-      setInnerBusy(false);
-      refreshInnerVoice();
-    }
-  }, [refreshInnerVoice]);
+    } catch { }
+    finally { setInnerBusy(false); }
+  }, [innerBusy]);
 
   const sendInnerText = useCallback(() => {
     const t = innerInput.trim();
     if (!t) return;
     setInnerInput('');
-    setChatOpen(true);
-    window.dispatchEvent(new CustomEvent('cortex-viz-turn', { detail: t }));
-  }, [innerInput]);
+    void sendToInnerVoice(t);
+  }, [innerInput, sendToInnerVoice]);
+
+  const toggleInnerMic = useCallback(async () => {
+    if (innerRecording) {
+      const cap = innerPcmRef.current;
+      innerPcmRef.current = null;
+      setInnerRecording(false);
+      if (!cap) return;
+      const pcm = stopPcmCapture(cap);
+      if (pcm.length < 1600) return; // <100ms — ignore accidental taps
+      setInnerBusy(true);
+      try {
+        const text = await transcribeInnerVoiceWav(encodeWav16k(pcm, cap.sourceRate));
+        if (text.trim()) void sendToInnerVoice(text.trim());
+      } catch { }
+      finally { setInnerBusy(false); }
+      return;
+    }
+    try {
+      innerPcmRef.current = await startPcmCapture();
+      setInnerRecording(true);
+    } catch { }
+  }, [innerRecording, sendToInnerVoice]);
 
   const [audioEnabled, setAudioEnabled] = useState(() => neuroAudio.isEnabled());
   const [chronoActive, setChronoActive] = useState(false);
@@ -2098,7 +2213,7 @@ export default function CortexVisualizerPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
             <div style={{ fontSize: 9, letterSpacing: '0.3em', color: '#34d399' }}>INNER VOICE</div>
             <div style={{ display: 'flex', gap: 6 }}>
-              <button onClick={refreshInnerVoice} title="Refresh her state" style={{ background: 'none', border: '1px solid rgba(52,211,153,0.3)', color: '#34d399', borderRadius: 6, padding: '1px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>↻</button>
+              <button onClick={() => refreshInnerVoice()} title="Refresh her state" style={{ background: 'none', border: '1px solid rgba(52,211,153,0.3)', color: '#34d399', borderRadius: 6, padding: '1px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>↻</button>
               <button onClick={() => setInnerVoiceOpen(false)} title="Close" style={{ background: 'none', border: '1px solid rgba(148,233,255,0.2)', color: 'rgba(148,233,255,0.6)', borderRadius: 6, padding: '1px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>✕</button>
             </div>
           </div>
@@ -2112,31 +2227,50 @@ export default function CortexVisualizerPage() {
             </div>
           ) : <div style={{ fontSize: 9.5, color: 'rgba(148,233,255,0.35)', marginBottom: 8 }}>loading her state…</div>}
 
-          <button
-            onClick={letHerSpeak}
-            disabled={innerBusy}
-            style={{
-              width: '100%', padding: '8px 0', marginBottom: 8, cursor: innerBusy ? 'wait' : 'pointer',
-              borderRadius: 6, border: '1px solid rgba(52,211,153,0.5)',
-              background: 'rgba(52,211,153,0.12)', color: '#34d399',
-              fontSize: 10, fontWeight: 700, letterSpacing: '0.16em', fontFamily: 'inherit',
-            }}
-          >
-            {innerBusy ? 'ASKING HER…' : '◉ LET HER SPEAK'}
-          </button>
-
-          {innerSay && (
-            <div style={{ fontSize: 11, color: '#d1fae5', fontStyle: 'italic', marginBottom: 8, padding: '8px 10px', borderRadius: 6, background: 'rgba(52,211,153,0.08)', border: '1px solid rgba(52,211,153,0.2)' }}>
-              "{innerSay}"
-            </div>
-          )}
+          {/* Live inner-voice feed — her spontaneous utterances + your messages */}
+          <div style={{ maxHeight: 180, overflowY: 'auto', marginBottom: 8, display: 'flex', flexDirection: 'column', gap: 5 }}>
+            {(Array.isArray(innerVoice?.feed) ? innerVoice.feed : []).slice(-12).map((item: any, i: number) => (
+              <div key={item?.ts ?? i} style={{
+                fontSize: 10.5, lineHeight: 1.45, padding: '6px 9px', borderRadius: 6,
+                background: item?.dir === 'her' ? 'rgba(52,211,153,0.08)' : 'rgba(148,233,255,0.06)',
+                border: `1px solid ${item?.dir === 'her' ? 'rgba(52,211,153,0.18)' : 'rgba(148,233,255,0.14)'}`,
+                color: item?.dir === 'her' ? '#d1fae5' : 'rgba(165,243,252,0.75)',
+                fontStyle: item?.dir === 'her' ? 'italic' : 'normal',
+              }}>
+                <span style={{ fontSize: 8, letterSpacing: '0.15em', opacity: 0.6, display: 'block', marginBottom: 1 }}>
+                  {item?.dir === 'her' ? '◉ HER INNER VOICE' : '◎ YOU → HER'}
+                </span>
+                {String(item?.text || '')}
+              </div>
+            ))}
+            {(!Array.isArray(innerVoice?.feed) || innerVoice.feed.length === 0) && (
+              <div style={{ fontSize: 9.5, color: 'rgba(148,233,255,0.35)', fontStyle: 'italic' }}>
+                silent for now — she speaks when she wants; say something to reach her
+              </div>
+            )}
+          </div>
 
           <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              onClick={toggleInnerMic}
+              title={innerRecording ? 'Release to send to her inner voice' : 'Hold/click to speak to her inner voice'}
+              style={{
+                padding: '7px 12px', borderRadius: 6, cursor: innerBusy ? 'wait' : 'pointer',
+                border: `1px solid ${innerRecording ? 'rgba(244,63,94,0.7)' : 'rgba(52,211,153,0.45)'}`,
+                background: innerRecording ? 'rgba(244,63,94,0.18)' : 'rgba(52,211,153,0.12)',
+                color: innerRecording ? '#fda4af' : '#34d399',
+                fontSize: 12, fontFamily: 'inherit',
+                animation: innerRecording ? 'cx-eq-breathe 1.2s ease-in-out infinite' : 'none',
+              }}
+            >
+              {innerRecording ? '⏺' : '🎙'}
+            </button>
             <input
               value={innerInput}
               onChange={(e) => setInnerInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') sendInnerText(); }}
-              placeholder="say something to her directly…"
+              placeholder={innerBusy ? 'she is answering…' : 'say something to her inner voice…'}
+              disabled={innerBusy}
               style={{
                 flex: 1, padding: '7px 10px', borderRadius: 6, fontSize: 11,
                 background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(52,211,153,0.2)',
@@ -2145,17 +2279,18 @@ export default function CortexVisualizerPage() {
             />
             <button
               onClick={sendInnerText}
+              disabled={innerBusy}
               style={{
-                padding: '7px 12px', borderRadius: 6, cursor: 'pointer',
+                padding: '7px 12px', borderRadius: 6, cursor: innerBusy ? 'wait' : 'pointer',
                 border: '1px solid rgba(52,211,153,0.45)', background: 'rgba(52,211,153,0.12)',
                 color: '#34d399', fontSize: 10, fontWeight: 700, fontFamily: 'inherit',
               }}
             >
-              SEND
+              {innerBusy ? '…' : 'SEND'}
             </button>
           </div>
           <div style={{ marginTop: 6, fontSize: 8.5, color: 'rgba(148,233,255,0.35)' }}>
-            text opens the chat drawer and runs the full voice pipeline · she also speaks on her own via volition events
+            your words become her autobiographical memory — she dreams them later · she speaks on her own via volition events
           </div>
         </div>
       )}
