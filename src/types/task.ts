@@ -523,6 +523,7 @@ export interface Task {
   energyLevel?: EnergyLevel;
   estimatedTime?: string;
   dueDate?: string;
+  dueTime?: string;
   scheduledTime?: string | null;
   progress?: number;
   tags?: string[];

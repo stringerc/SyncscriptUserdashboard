@@ -273,7 +273,7 @@ export function MasteryTrees({ className }: MasteryTreesProps) {
       )}
       
       {/* Mastery Category Tabs */}
-      <Tabs value={selectedCategory} onValueChange={(v) => setSelectedCategory(v as MasteryCategory)}>
+      <Tabs value={selectedCategory} onValueChange={(v: string) => setSelectedCategory(v as MasteryCategory)}>
         <TabsList className="grid w-full grid-cols-6 mb-6">
           {(Object.keys(MASTERY_TREE_INFO) as MasteryCategory[]).map((category) => {
             const Icon = categoryIcon[category];

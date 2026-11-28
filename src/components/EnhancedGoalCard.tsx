@@ -182,7 +182,7 @@ export function EnhancedGoalCard({
               variant="ghost" 
               size="sm"
               className="text-gray-400 hover:text-gray-200 hover:bg-gray-800 focus-visible:ring-2 focus-visible:ring-purple-500"
-              onClick={(e) => e.stopPropagation()}
+              onClick={(e: any) => e.stopPropagation()}
             >
               <MoreVertical className="w-4 h-4" />
             </Button>
@@ -192,7 +192,7 @@ export function EnhancedGoalCard({
             {permissions.canEdit && (
               <DropdownMenuItem 
                 className="text-gray-300 hover:text-white hover:bg-gray-800 cursor-pointer"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   onEditGoal(goal.id);
                 }}
@@ -203,7 +203,7 @@ export function EnhancedGoalCard({
             )}
             <DropdownMenuItem 
               className="text-gray-300 hover:text-white hover:bg-gray-800 cursor-pointer"
-              onClick={(e) => {
+              onClick={(e: any) => {
                 e.stopPropagation();
                 onDuplicateGoal(goal.id);
               }}
@@ -213,7 +213,7 @@ export function EnhancedGoalCard({
             </DropdownMenuItem>
             <DropdownMenuItem 
               className="text-gray-300 hover:text-white hover:bg-gray-800 cursor-pointer"
-              onClick={(e) => {
+              onClick={(e: any) => {
                 e.stopPropagation();
                 onShareGoal(goal.id);
               }}
@@ -227,7 +227,7 @@ export function EnhancedGoalCard({
                 <DropdownMenuSeparator className="bg-gray-700" />
                 <DropdownMenuItem 
                   className="text-orange-400 hover:text-orange-300 hover:bg-orange-900/20 cursor-pointer"
-                  onClick={(e) => {
+                  onClick={(e: any) => {
                     e.stopPropagation();
                     onDeleteGoal(goal.id);
                   }}
@@ -269,7 +269,7 @@ export function EnhancedGoalCard({
         <div className="mb-3">
           <div 
             className="flex items-center justify-between cursor-pointer hover:bg-gray-800/30 p-2 -mx-2 rounded-lg transition-colors"
-            onClick={(e) => {
+            onClick={(e: any) => {
               e.stopPropagation();
               setExpandedKeyResults(!expandedKeyResults);
             }}
@@ -339,7 +339,7 @@ export function EnhancedGoalCard({
                 variant="outline"
                 size="sm"
                 className="w-full text-teal-400 border-teal-500/30 hover:bg-teal-500/10 hover:border-teal-500/50"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   toast.info('AI Suggestions', { description: 'AI will suggest additional Key Results based on your goal' });
                 }}
@@ -357,7 +357,7 @@ export function EnhancedGoalCard({
         <div className="mb-4">
           <div 
             className="flex items-center justify-between cursor-pointer hover:bg-gray-800/30 p-2 -mx-2 rounded-lg transition-colors"
-            onClick={(e) => {
+            onClick={(e: any) => {
               e.stopPropagation();
               setExpandedMilestones(!expandedMilestones);
             }}
@@ -456,7 +456,7 @@ export function EnhancedGoalCard({
                 variant="outline"
                 size="sm"
                 className="w-full text-purple-400 border-purple-500/30 hover:bg-purple-500/10 hover:border-purple-500/50"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   toast.info('AI Suggestions', { description: 'AI will suggest milestones based on your goal timeline' });
                 }}
@@ -496,7 +496,7 @@ export function EnhancedGoalCard({
         <div className="mb-4">
           <div 
             className="flex items-center justify-between cursor-pointer hover:bg-gray-800/30 p-2 -mx-2 rounded-lg transition-colors"
-            onClick={(e) => {
+            onClick={(e: any) => {
               e.stopPropagation();
               setExpandedContributors(!expandedContributors);
             }}
@@ -580,7 +580,7 @@ export function EnhancedGoalCard({
                   variant="outline"
                   size="sm"
                   className="text-blue-400 border-blue-500/30 hover:bg-blue-500/10 hover:border-blue-500/50"
-                  onClick={(e) => {
+                  onClick={(e: any) => {
                     e.stopPropagation();
                     handleInviteCollaborator();
                   }}
@@ -592,7 +592,7 @@ export function EnhancedGoalCard({
                   variant="outline"
                   size="sm"
                   className="text-gray-400 border-gray-500/30 hover:bg-gray-500/10 hover:border-gray-500/50"
-                  onClick={(e) => {
+                  onClick={(e: any) => {
                     e.stopPropagation();
                     setRoleManagementOpen(true);
                   }}
@@ -644,7 +644,7 @@ export function EnhancedGoalCard({
         <div className="mb-4">
           <div 
             className="flex items-center justify-between cursor-pointer hover:bg-gray-800/30 p-2 -mx-2 rounded-lg transition-colors"
-            onClick={(e) => {
+            onClick={(e: any) => {
               e.stopPropagation();
               setExpandedActivity(!expandedActivity);
             }}
@@ -693,7 +693,7 @@ export function EnhancedGoalCard({
         <div className="mb-4">
           <div 
             className="flex items-center justify-between cursor-pointer hover:bg-gray-800/30 p-2 -mx-2 rounded-lg transition-colors"
-            onClick={(e) => {
+            onClick={(e: any) => {
               e.stopPropagation();
               setExpandedCheckIns(!expandedCheckIns);
             }}
@@ -780,7 +780,7 @@ export function EnhancedGoalCard({
                 variant="outline"
                 size="sm"
                 className="w-full text-indigo-400 border-indigo-500/30 hover:bg-indigo-500/10 hover:border-indigo-500/50"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   toast.info('Add Check-in', { description: 'Log progress update for this goal' });
                 }}
@@ -798,7 +798,7 @@ export function EnhancedGoalCard({
         <div className="mb-4">
           <div 
             className="flex items-center justify-between cursor-pointer hover:bg-gray-800/30 p-2 -mx-2 rounded-lg transition-colors"
-            onClick={(e) => {
+            onClick={(e: any) => {
               e.stopPropagation();
               setExpandedRisks(!expandedRisks);
             }}
@@ -869,7 +869,7 @@ export function EnhancedGoalCard({
                 variant="outline"
                 size="sm"
                 className="w-full text-orange-400 border-orange-500/30 hover:bg-orange-500/10 hover:border-orange-500/50"
-                onClick={(e) => {
+                onClick={(e: any) => {
                   e.stopPropagation();
                   toast.info('Add Risk', { description: 'Track new blocker or risk for this goal' });
                 }}
@@ -887,7 +887,7 @@ export function EnhancedGoalCard({
         <div className="mb-4">
           <div 
             className="flex items-center justify-between cursor-pointer hover:bg-gray-800/30 p-2 -mx-2 rounded-lg transition-colors"
-            onClick={(e) => {
+            onClick={(e: any) => {
               e.stopPropagation();
               setExpandedAlignment(!expandedAlignment);
             }}
@@ -985,7 +985,7 @@ export function EnhancedGoalCard({
       <div className="mt-4 space-y-3">
         <GoalHealthBadge health={health.overallHealth} score={health.healthScore} compact />
         {quickActions.length > 0 && (
-          <div onClick={(e) => e.stopPropagation()}>
+          <div onClick={(e: any) => e.stopPropagation()}>
             <GoalQuickActions actions={quickActions} onAction={handleQuickAction} />
           </div>
         )}

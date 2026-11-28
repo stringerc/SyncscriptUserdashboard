@@ -70,6 +70,8 @@ export interface ChatContext {
   recentActions?: string[];
   userPreferences?: Record<string, any>;
   memoryContext?: MemoryItem[];
+  conversationHistory?: any[];
+  userData?: Record<string, any>;
 }
 
 /**

@@ -28,6 +28,7 @@ export interface MissionPolicy {
 export interface MissionNode {
   id: string;
   title: string;
+  kind?: 'plan' | 'code' | 'test' | 'review' | 'deploy' | 'camera' | 'notify' | 'optimize' | 'custom' | string;
   status: string;
   riskClass: 'low' | 'medium' | 'high';
   executionRail: 'safe_auto' | 'guarded';

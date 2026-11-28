@@ -100,8 +100,8 @@ export function GoalPreviewCard({
     <BaseCard
       // Core content
       title={goal.title}
-      startTime={showTimeline ? startTime : undefined}
-      endTime={showTimeline ? endTime : undefined}
+      startTime={startTime}
+      endTime={endTime}
       location={goal.location}
       
       // Variant - Always 'goal'

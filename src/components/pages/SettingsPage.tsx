@@ -105,6 +105,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   dateFormat: 'mdy',
   optimizationMode: 'balanced',
   phaseAnchorTime: '9:00',
+  nexusPersonaMode: 'halo_inspired',
 };
 
 function loadSettings(): AppSettings {

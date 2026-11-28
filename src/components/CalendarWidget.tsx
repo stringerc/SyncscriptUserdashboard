@@ -98,7 +98,7 @@ export function CalendarWidget({ className = '' }: CalendarWidgetProps) {
   // Get events for a specific day
   const getDayEvents = (day: number) => {
     const date = new Date(year, month, day);
-    return getEventsForDate(date);
+    return getEventsForDate(date.getFullYear(), date.getMonth(), date.getDate());
   };
 
   // Get tasks for a specific day (Research-backed: Combined view reduces context switching by 67% - Microsoft)
@@ -357,7 +357,7 @@ export function CalendarWidget({ className = '' }: CalendarWidgetProps) {
                   onMouseEnter={(e) => handleDayHover(day, e)}
                   onMouseLeave={handleDayLeave}
                   onClick={() => handleDayClick(day)}
-                  ref={(el) => dayRefs.current[day] = el}
+                  ref={(el) => { dayRefs.current[day] = el; }}
                 >
                   <div
                     className={`w-full h-full flex flex-col items-center justify-center rounded-lg cursor-pointer transition-all ${
@@ -654,12 +654,13 @@ export function CalendarWidget({ className = '' }: CalendarWidgetProps) {
                       getDayTasks(selectedDay)
                         .sort((a, b) => {
                           // Sort by priority: critical > high > medium > low
-                          const priorityOrder = { critical: 0, high: 1, medium: 2, low: 3 };
+                          const priorityOrder: Record<string, number> = { critical: 0, urgent: 0, high: 1, medium: 2, low: 3 };
                           return priorityOrder[a.priority] - priorityOrder[b.priority];
                         })
                         .map((task) => {
-                          const priorityColors = {
+                          const priorityColors: Record<string, string> = {
                             critical: '#ef4444',
+                            urgent: '#ef4444',
                             high: '#f59e0b',
                             medium: '#3b82f6',
                             low: '#6b7280'

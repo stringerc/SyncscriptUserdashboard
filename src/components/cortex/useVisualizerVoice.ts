@@ -524,6 +524,7 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
         draft.minimalSelf.agencySelf.lastAttributedAction = tool;
         draft.minimalSelf.agencySelf.agencyScore = 0.95;
         draft.minimalSelf.agencySelf.intentionalityIndex = 0.92;
+        return draft;
       });
       cortexSignalBus.publish({ phi: agent.kernel.state.currentPhi || 1.15 });
     } catch (volitionErr) {
@@ -2061,6 +2062,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         if (aborted()) return;
         if (res === null) {
           await speakWhole('Camera control didn\'t get through — give it a moment and try again.');
+          return;
         } else if (res.ok === false) {
           await speakWhole(`Couldn't do that — ${String(res.error || 'no matching camera')}.`);
         } else if (cmd.action === 'nearest') {
@@ -2318,7 +2320,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       const TURN_DEADLINE_MS = 90000;
       const MAX_TURN_MS = 200000;
       const turnStartAt = Date.now();
-      let turnDeadline: ReturnType<typeof setTimeout>;
+      let turnDeadline: ReturnType<typeof setTimeout> | undefined;
       const armDeadline = () => {
       turnDeadline = setTimeout(() => {
         // Progress-aware deadline: if tokens are still flowing or tools are

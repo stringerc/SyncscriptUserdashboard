@@ -106,7 +106,7 @@ interface AuthContextType {
   requestEmailChange: (email: string) => Promise<{ success: boolean; error?: string }>;
   /** Resend signup confirmation for accounts not yet verified (Supabase Auth). */
   resendVerificationEmail: () => Promise<{ success: boolean; error?: string }>;
-  uploadPhoto: (file: File) => Promise<{ success: boolean; photoUrl?: string; error?: string }>;
+  uploadPhoto: (file: File) => Promise<{ success: boolean; photoUrl?: string; mode?: string; message?: string; error?: string }>;
   completeOnboarding: () => Promise<void>;
   // Guest mode functions
   continueAsGuest: () => Promise<{ success: boolean; error?: string }>;

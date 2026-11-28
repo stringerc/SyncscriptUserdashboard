@@ -137,7 +137,7 @@ const InfiniteDayContentComponent = ({
     snapInterval: SNAP_INTERVAL,
     allEvents: sortedEvents,
     onMoveEvent,
-  });
+  }) as { dragState: { event: Event; currentDeltaX: number; currentDeltaY: number } | null; isDragging: boolean; handleEventMouseDown: (e: any, event: Event) => void };
   
   // PHASE 2A: Track hovered column for visual feedback
   const [hoveredColumn, setHoveredColumn] = useState<number | null>(null);
@@ -1015,7 +1015,7 @@ const InfiniteDayContentComponent = ({
                     console.log('🎯 CalendarEventCard onMouseDown - forwarding to hook');
                     eventDragDrop.handleEventMouseDown(e, evt);
                   }}
-                  onDragStart={dragHook ? (e, type) => dragHook.startDrag(e, type) : undefined}
+                  onDragStart={dragHook ? (item: any) => dragHook.startDrag(item, 'event') : undefined}
                   onDragEnd={dragHook ? () => dragHook.endDrag() : undefined}
                   onResizeStart={dragHook ? (e, edge) => dragHook.startResize(e, edge) : undefined}
                   onUnschedule={onUnschedule ? () => onUnschedule(event, 'event') : undefined}

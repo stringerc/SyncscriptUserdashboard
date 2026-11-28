@@ -25,12 +25,12 @@
  */
 
 import React from 'react';
-import { Event, Task } from '../../../utils/event-task-types';
+import { Event } from '../../../utils/event-task-types';
 import { BaseCard } from '../core/BaseCard';
 
 export interface ReadOnlyEventCardProps {
   // Data
-  event: Event | Task;
+  event: Event;
   itemType: 'event' | 'task' | 'goal';
   
   // Display options

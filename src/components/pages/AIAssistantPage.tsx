@@ -121,7 +121,7 @@ export function AIAssistantPage() {
                     <Label htmlFor="response-style" className="text-white">Response Style</Label>
                     <Select 
                       value={aiSettings.responseStyle} 
-                      onValueChange={(value) => {
+                      onValueChange={(value: string) => {
                         setAiSettings({ ...aiSettings, responseStyle: value });
                         toast.success('Setting updated', { description: `Response style set to ${value}` });
                       }}
@@ -146,7 +146,7 @@ export function AIAssistantPage() {
                     <Slider 
                       id="response-speed"
                       value={[aiSettings.responseSpeed]} 
-                      onValueChange={(value) => setAiSettings({ ...aiSettings, responseSpeed: value[0] })}
+                      onValueChange={(value: string) => setAiSettings({ ...aiSettings, responseSpeed: value[0] })}
                       max={100}
                       step={10}
                       className="w-full"
@@ -163,7 +163,7 @@ export function AIAssistantPage() {
                     <Slider 
                       id="detail-level"
                       value={[aiSettings.detailLevel]} 
-                      onValueChange={(value) => setAiSettings({ ...aiSettings, detailLevel: value[0] })}
+                      onValueChange={(value: string) => setAiSettings({ ...aiSettings, detailLevel: value[0] })}
                       max={100}
                       step={10}
                       className="w-full"
@@ -180,7 +180,7 @@ export function AIAssistantPage() {
                     <Switch
                       id="context-awareness"
                       checked={aiSettings.contextAwareness}
-                      onCheckedChange={(checked) => {
+                      onCheckedChange={(checked: boolean) => {
                         setAiSettings({ ...aiSettings, contextAwareness: checked });
                         toast.success(checked ? 'Context awareness enabled' : 'Context awareness disabled');
                       }}
@@ -196,7 +196,7 @@ export function AIAssistantPage() {
                     <Switch
                       id="proactive-insights"
                       checked={aiSettings.proactiveInsights}
-                      onCheckedChange={(checked) => {
+                      onCheckedChange={(checked: boolean) => {
                         setAiSettings({ ...aiSettings, proactiveInsights: checked });
                         toast.success(checked ? 'Proactive insights enabled' : 'Proactive insights disabled');
                       }}
@@ -212,7 +212,7 @@ export function AIAssistantPage() {
                     <Switch
                       id="voice-input"
                       checked={aiSettings.voiceInput}
-                      onCheckedChange={(checked) => {
+                      onCheckedChange={(checked: boolean) => {
                         setAiSettings({ ...aiSettings, voiceInput: checked });
                         toast.success(checked ? 'Voice input enabled' : 'Voice input disabled');
                       }}
@@ -257,7 +257,7 @@ export function AIAssistantPage() {
         </div>
 
         {/* Main Tabs */}
-        <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as any)} className="w-full">
+        <Tabs value={activeTab} onValueChange={(v: string) => setActiveTab(v as any)} className="w-full">
           <TabsList className="grid w-full max-w-full sm:max-w-2xl grid-cols-4">
             <TabsTrigger value="chat" className="text-xs sm:text-sm">
               <MessageSquare className="w-3 h-3 sm:w-4 sm:h-4 sm:mr-2" />
@@ -463,12 +463,11 @@ function ConversationalInterface({ message, setMessage, aiSettings, onOpenVoiceE
             // Pass real user data so AI has context to work with
             userData: {
               tasks: tasks.map(t => ({ title: t.title, priority: t.priority, status: t.status, dueDate: t.dueDate })),
-              calendarEvents: calendarEvents.map(e => ({ title: e.title, time: e.time, type: e.type, duration: e.duration })),
+              calendarEvents: calendarEvents.map(e => ({ title: e.title, time: e.start, type: e.type, duration: Math.round((new Date(e.end).getTime() - new Date(e.start).getTime()) / 60000) })),
               goals: goals.map(g => ({ title: g.title, progress: g.progress, target: g.target })),
               energyData: {
-                currentLevel: energyData.currentLevel,
+                currentLevel: energyData.current,
                 peakHours: energyData.peakHours,
-                trend: energyData.trend,
               },
             },
           },

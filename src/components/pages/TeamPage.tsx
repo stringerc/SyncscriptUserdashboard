@@ -157,7 +157,7 @@ export function TeamPage() {
           return (b.eventCount || 0) - (a.eventCount || 0);
         case 'recent':
         default:
-          return b.createdAt.getTime() - a.createdAt.getTime();
+          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
       }
     });
 
@@ -337,7 +337,7 @@ export function TeamPage() {
                     <Input
                       placeholder="Search teams..."
                       value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onChange={(e: any) => setSearchQuery(e.target.value)}
                       className="pl-10 bg-[#1e2128] border-gray-800"
                     />
                   </div>
@@ -470,7 +470,7 @@ export function TeamPage() {
                             <Button
                               variant="ghost"
                               size="sm"
-                              onClick={(e) => {
+                              onClick={(e: any) => {
                                 e.stopPropagation();
                                 togglePin(team.id);
                               }}
@@ -481,7 +481,7 @@ export function TeamPage() {
                             <TeamCard
                               team={team}
                               currentUserId={CURRENT_USER_ID}
-                              onClick={() => setActiveTeam(team)}
+                              onClick={() => setActiveTeam(team.id)}
                             />
                           </div>
                         ))}
@@ -532,7 +532,7 @@ export function TeamPage() {
                               <tr 
                                 key={team.id} 
                                 className="hover:bg-[#1a1c21] cursor-pointer transition-colors"
-                                onClick={() => setActiveTeam(team)}
+                                onClick={() => setActiveTeam(team.id)}
                               >
                                 <td className="p-4">
                                   <div className="flex items-center gap-3">
@@ -583,7 +583,7 @@ export function TeamPage() {
                                     <Button
                                       variant="ghost"
                                       size="sm"
-                                      onClick={(e) => {
+                                      onClick={(e: any) => {
                                         e.stopPropagation();
                                         togglePin(team.id);
                                       }}
@@ -620,7 +620,7 @@ export function TeamPage() {
                           return (
                             <div
                               key={team.id}
-                              onClick={() => setActiveTeam(team)}
+                              onClick={() => setActiveTeam(team.id)}
                               className="bg-[#16181d] border border-gray-800 rounded-lg p-4 cursor-pointer hover:border-teal-600 transition-all"
                             >
                               <div className="flex items-start justify-between mb-3">
@@ -700,7 +700,7 @@ export function TeamPage() {
                             .map((team, index) => (
                               <div
                                 key={team.id}
-                                onClick={() => setActiveTeam(team)}
+                                onClick={() => setActiveTeam(team.id)}
                                 className="flex items-center gap-3 p-3 bg-[#16181d] border border-gray-800 rounded-lg cursor-pointer hover:border-teal-600 transition-all"
                               >
                                 <div className={`flex items-center justify-center w-8 h-8 rounded-full ${
@@ -737,7 +737,7 @@ export function TeamPage() {
                             .map((team) => (
                               <div
                                 key={team.id}
-                                onClick={() => setActiveTeam(team)}
+                                onClick={() => setActiveTeam(team.id)}
                                 className="p-3 bg-red-500/5 border border-red-500/20 rounded-lg cursor-pointer hover:border-red-500/40 transition-all"
                               >
                                 <div className="flex items-start justify-between mb-2">

@@ -255,7 +255,7 @@ function PanelChrome({
   onToggleFocus?: () => void;
   onDragPointerDown: (e: React.PointerEvent) => void;
   onKeyMove: (dr: number, dc: number) => void;
-  onResizePointerDown?: (e: React.PointerEvent) => void;
+  onResizePointerDown?: (e: any) => void;
   onResetSize?: () => void;
   children: React.ReactNode;
 }) {
@@ -1488,7 +1488,7 @@ function EmailPanelBody({ panel }: { panel: SurfacePanel }) {
                       {att.name}
                     </div>
                     <div style={{ fontSize: 8, color: C.dim }}>
-                      {att.size} • {att.type} • {att.badge || 'ATTACHMENT'}
+                      {att.size} • {att.type} • {(att as any).badge || 'ATTACHMENT'}
                     </div>
                   </div>
                 </div>
@@ -1843,7 +1843,7 @@ function PanelBody({ panel, mediaFit, mediaSize }: {
  *  Cortex's real signal-bus state instead of nothing. */
 function TelemetryBody() {
   const [t, setT] = useState<{ state: string; level: number; text: string }>({ state: 'idle', level: 0, text: '' });
-  useEffect(() => cortexSignalBus.subscribe((p) => setT({ state: p.state, level: p.level, text: p.text ?? '' })), []);
+  useEffect(() => cortexSignalBus.subscribe((p) => setT({ state: p.state, level: p.level ?? 0, text: p.text ?? '' })), []);
   return (
     <div style={{ fontFamily: MONO }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, letterSpacing: '0.2em', color: C.dim, marginBottom: 8 }}>
@@ -1956,7 +1956,7 @@ export function CortexSurfaceLayer({ drawerOpen = false }: { drawerOpen?: boolea
 
   useEffect(() => {
     if (!drag) return;
-    const onMove = (e: PointerEvent) => {
+    const onMove = (e: PointerEvent | MouseEvent) => {
       const d = dragRef.current;
       if (!d) return;
       // Allow fluid drag across the entire viewport while keeping the card on-screen
@@ -2024,7 +2024,7 @@ export function CortexSurfaceLayer({ drawerOpen = false }: { drawerOpen?: boolea
 
   useEffect(() => {
     if (!resizing) return;
-    const onMove = (e: PointerEvent) => {
+    const onMove = (e: PointerEvent | MouseEvent) => {
       const r = resizeRef.current;
       if (!r) return;
       const dw = e.clientX - r.startX;
@@ -2069,7 +2069,7 @@ export function CortexSurfaceLayer({ drawerOpen = false }: { drawerOpen?: boolea
     const toPanel = (e: Event) => {
       const art = (e as CustomEvent).detail as CortexArtifact | undefined;
       if (!art) return;
-      const isHtml = art.kind === 'document' && (art.format === 'html' || /<html[\s>]|<!DOCTYPE\s+html/i.test(art.content));
+      const isHtml = art.kind === 'document' && ((art.format as string) === 'html' || /<html[\s>]|<!DOCTYPE\s+html/i.test(art.content));
       const p = openSurfacePanel({
         kind: isHtml ? 'web' : art.kind === 'map' ? 'map' : art.kind === 'document' ? 'document' : 'artifact',
         title: isHtml && (art.title?.toLowerCase() === 'html' || !art.title) ? 'Web — Sample Website' : art.title || art.kind,
@@ -2081,7 +2081,7 @@ export function CortexSurfaceLayer({ drawerOpen = false }: { drawerOpen?: boolea
     const pin = (e: Event) => {
       const art = (e as CustomEvent).detail as CortexArtifact | undefined;
       if (!art) return;
-      const isHtml = art.kind === 'document' && (art.format === 'html' || /<html[\s>]|<!DOCTYPE\s+html/i.test(art.content));
+      const isHtml = art.kind === 'document' && ((art.format as string) === 'html' || /<html[\s>]|<!DOCTYPE\s+html/i.test(art.content));
       const p = openSurfacePanel({
         kind: isHtml ? 'web' : art.kind === 'map' ? 'map' : art.kind === 'document' ? 'document' : 'artifact',
         title: isHtml && (art.title?.toLowerCase() === 'html' || !art.title) ? 'Web — Sample Website' : art.title || art.kind,

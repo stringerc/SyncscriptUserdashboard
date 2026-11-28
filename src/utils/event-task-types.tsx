@@ -95,6 +95,14 @@ export interface Task {
   isConvertedToEvent?: boolean; // If task became an event
   convertedEventId?: string;
   
+  // Goal-card presentation fields (goals are stored as tasks with event-like props)
+  startTime?: Date;
+  endTime?: Date;
+  tasks?: Task[];
+  location?: string;
+  teamMembers?: TeamMember[];
+  category?: string;
+
   // SCHEDULING STATE (Research: Single Source of Truth pattern)
   // Tracks whether this task is scheduled on the calendar
   isScheduled?: boolean; // True if task has been placed on calendar

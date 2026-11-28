@@ -762,8 +762,8 @@ export function EnergyFocusPage() {
                     {COLOR_LEVELS.map((level, idx) => (
                       <ReferenceArea
                         key={level.name}
-                        y1={level.min}
-                        y2={level.max === Infinity ? Math.max(...graphData.map((d: any) => d.energy)) + 50 : level.max}
+                        y1={idx === 0 ? 0 : COLOR_LEVELS[idx - 1].energyRequired}
+                        y2={idx === COLOR_LEVELS.length - 1 ? Math.max(...graphData.map((d: any) => d.energy)) + 50 : level.energyRequired}
                         fill={level.color}
                         fillOpacity={0.03}
                         strokeOpacity={0}
@@ -866,8 +866,8 @@ export function EnergyFocusPage() {
                     {COLOR_LEVELS.map((level) => (
                       <ReferenceArea
                         key={level.name}
-                        y1={level.min}
-                        y2={level.max === Infinity ? Math.max(...graphData.map((d: any) => d.energy)) + 50 : level.max}
+                        y1={idx === 0 ? 0 : COLOR_LEVELS[idx - 1].energyRequired}
+                        y2={idx === COLOR_LEVELS.length - 1 ? Math.max(...graphData.map((d: any) => d.energy)) + 50 : level.energyRequired}
                         fill={level.color}
                         fillOpacity={0.04}
                         strokeOpacity={0}
@@ -961,7 +961,7 @@ export function EnergyFocusPage() {
                         content={(props: any) => {
                           const { x, y, width, value, index } = props;
                           const entry = graphData[index];
-                          if (!entry?.aura) return null;
+                          if (!(entry as any)?.aura) return null;
                           
                           return (
                             <g>
@@ -1007,8 +1007,8 @@ export function EnergyFocusPage() {
                     {COLOR_LEVELS.map((level) => (
                       <ReferenceArea
                         key={level.name}
-                        y1={level.min}
-                        y2={level.max === Infinity ? Math.max(...graphData.map((d: any) => d.energy)) + 50 : level.max}
+                        y1={idx === 0 ? 0 : COLOR_LEVELS[idx - 1].energyRequired}
+                        y2={idx === COLOR_LEVELS.length - 1 ? Math.max(...graphData.map((d: any) => d.energy)) + 50 : level.energyRequired}
                         fill={level.color}
                         fillOpacity={0.03}
                         strokeOpacity={0}
@@ -1241,7 +1241,7 @@ export function EnergyFocusPage() {
                     <div className="text-lg font-bold text-white">
                       {(() => {
                         const maxHour = graphData.reduce((max, h: any) => 
-                          h.activities > max.activities ? h : max, graphData[0]);
+                          (h as any).activities > (max as any).activities ? h : max, graphData[0]);
                         return maxHour.label;
                       })()}
                     </div>

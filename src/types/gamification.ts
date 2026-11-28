@@ -456,7 +456,8 @@ export interface GuildPerk {
 }
 
 export interface PerkEffect {
-  type: 'xp_boost' | 'energy_boost' | 'quest_bonus' | 'league_protection' | 'season_boost';
+  type: 'xp_boost' | 'energy_boost' | 'quest_bonus' | 'league_protection' | 'season_boost'
+    | 'task_bonus' | 'energy_regen' | 'team_bonus' | 'focus_bonus' | 'social_bonus';
   value: number;
   duration?: number; // Days, if temporary
 }

@@ -63,7 +63,7 @@ export interface AIMessage {
   metrics?: Array<{
     label: string;
     value: string;
-    status: 'success' | 'warning' | 'error' | 'neutral';
+    status: 'success' | 'warning' | 'error' | 'neutral' | 'highlight';
   }>;
   context?: string; // Which page/feature this relates to
   quickReplies?: string[]; // Quick reply suggestions
