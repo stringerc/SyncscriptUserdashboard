@@ -25,6 +25,7 @@ import { promptGuardCheck, screenUntrustedContent } from './src/lib/prompt-guard
 import { parseToolCallArgs } from './src/lib/cortex-tool-args';
 import { sentenceToNexusProsodySegment } from './src/utils/nexus-tts-prosody';
 import { getSelfCalibration, type CalibrationParam } from './src/lib/consciousness/self-calibration';
+import { getEpisodicFutureThinking } from './src/lib/consciousness/eft-rollouts';
 import { runAgenticTurn, turnLikelyNeedsTools, type AgentMessage } from './src/lib/cortex-agent/loop';
 import { isAffirmation, takeAffirmed, peekPending, recordOffer, detectOffer, declineIntention } from './src/lib/cortex-agent/intentions';
 import { runAgenticTurn, turnLikelyNeedsTools, type AgentMessage } from './src/lib/cortex-agent/loop';
@@ -3155,11 +3156,47 @@ function apiProxyPlugin(): Plugin {
           });
           if (!parsed) return { say: null, why: `unparseable response (finish:${finishReason || '?'}, content:${rawContent.length}ch, reasoning:${rawReasoning.length}ch)` };
           const say = typeof parsed?.say === 'string' ? parsed.say.trim() : '';
-          const result = say.length > 3 ? say : null;
+          let result = say.length > 3 ? say : null;
           const surface = typeof parsed?.surface === 'string' ? parsed.surface.trim().toLowerCase() : 'discord';
           const voice = parsed?.voice === false ? false : true;
           const emotion = typeof parsed?.emotion === 'string' ? parsed.emotion.trim().toLowerCase().slice(0, 20) : undefined;
-          const why = typeof parsed?.why === 'string' && parsed.why.trim() ? parsed.why.trim().slice(0, 140) : (result ? 'wanted to say it' : 'chose quiet');
+          let why = typeof parsed?.why === 'string' && parsed.why.trim() ? parsed.why.trim().slice(0, 140) : (result ? 'wanted to say it' : 'chose quiet');
+          // Episodic future thinking: before a guarded-stance utterance
+          // commits — or while a contested council motive is in play —
+          // roll the candidate branches forward and keep the one with
+          // the lowest expected free energy. Heuristic proxy scorer (no
+          // extra LLM latency); an LLM scorer can be injected later.
+          // Only silence may override the parsed utterance in v1 — a
+          // speak_alt win is logged as contested but keeps status quo.
+          // EFT failure must never cost her a voice.
+          if (stance || suppressedBids.length) {
+            try {
+              const verdict = await getEpisodicFutureThinking().decide({
+                context: {
+                  userLastSaid: userSaid,
+                  worldModel: inner?.worldModel ?? null,
+                  drives: inner?.drives ?? null,
+                  stance: stance ? 'guarded' : null,
+                  suppressedBids,
+                  recentUtterances: (() => { try { return herUtteranceHistory().recentlySaid; } catch { return []; } })(),
+                  speechImpulse: (() => { try { return getConsciousOrchestrator().getSpeechImpulse(); } catch { return null; } })(),
+                },
+                branches: [
+                  { id: 'llm-utterance', label: 'speak parsed response', action: result ? 'speak' : 'silent', text: result ?? undefined, emotion },
+                  { id: 'silence', label: 'stay quiet', action: 'silent' },
+                  ...suppressedBids.slice(0, 1).map((b: any, i: number) => ({
+                    id: `alt-${i}`, label: `voice ${b?.specialistId || b?.id || 'motive'}`, action: 'speak_alt' as const,
+                    text: String(b?.preview || b?.text || b?.summary || '').slice(0, 120),
+                  })),
+                ],
+              });
+              const chosen = verdict?.chosen;
+              if (chosen?.action === 'silent' && chosen.id === 'silence' && result) {
+                result = null;
+                why = `elected silence — rollout preferred quiet (${chosen.rationale?.slice(0, 60) || 'lower expected free energy'})`;
+              }
+            } catch { /* EFT is advisory — never block speech on it */ }
+          }
           // Chosen silence with a live impulse discharges the urge
           // partially — the exhale holds instead of the SSE stream
           // rebuilding tension from the undischarged accumulator.
