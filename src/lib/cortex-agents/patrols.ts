@@ -95,6 +95,7 @@ async function dispatchHeal(anomalies: string[], warnings: string[], subject: st
           instruction: `Peer review approved this anomaly report (${subject}). Analyze and resolve it. Verify with npm run verify:cortex before completing.`,
           autoHeal: true,
           patrolVerification: true,
+          anomalyClass: subject,
         },
       }),
     });
@@ -152,6 +153,7 @@ function onVerificationResolved(v: Verification) {
       // Spec-defined remediation task (patrol specs), not the warden heal path.
       activeRuntime.submitTask(pending.remediate.agentId as any, pending.remediate.kind, pending.remediate.title, {
         anomalies: pending.anomalies, warnings: pending.warnings, patrolVerification: v.id, autoHeal: true,
+        anomalyClass: pending.subject,
       });
       state.findings.push({ patrolId: pending.subject, verificationId: v.id, at: Date.now() });
       saveState(state);

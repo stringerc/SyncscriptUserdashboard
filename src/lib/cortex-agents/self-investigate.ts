@@ -56,7 +56,16 @@ interface InvestigationState {
   todayCount: number;
   open: OpenInvestigation[];
   findings: InvestigationFinding[];
+  /** Per-anomaly-class heal outcomes — remediation learning. */
+  remediation: Record<string, { attempts: number; successes: number; lastAt: number; lastSummary?: string }>;
+  /** Capability-gap → scout probe cooldowns (7d per gap key). */
+  gapProbes: Record<string, number>;
+  /** Vitals samples for precursor detection — {ts, load1, freePct} ring. */
+  vitalsHistory: Array<{ ts: number; load1: number; freePct: number }>;
 }
+
+const VITALS_HISTORY_MAX = 500; // ~7 days at 30-min cadence
+const GAP_PROBE_COOLDOWN_MS = 7 * 24 * 3600_000;
 
 function loadState(): InvestigationState {
   try {
@@ -67,9 +76,12 @@ function loadState(): InvestigationState {
       todayCount: Number(raw?.todayCount) || 0,
       open: Array.isArray(raw?.open) ? raw.open.slice(0, MAX_OPEN) : [],
       findings: Array.isArray(raw?.findings) ? raw.findings.slice(0, MAX_FINDINGS) : [],
+      remediation: raw?.remediation && typeof raw.remediation === 'object' ? raw.remediation : {},
+      gapProbes: raw?.gapProbes && typeof raw.gapProbes === 'object' ? raw.gapProbes : {},
+      vitalsHistory: [],
     };
   } catch {
-    return { dispatched: {}, dayStart: 0, todayCount: 0, open: [], findings: [] };
+    return { dispatched: {}, dayStart: 0, todayCount: 0, open: [], findings: [], remediation: {}, gapProbes: {}, vitalsHistory: [] };
   }
 }
 
@@ -88,6 +100,106 @@ function rollDay(s: InvestigationState): void {
     s.dayStart = now;
     s.todayCount = 0;
   }
+}
+
+// ── Vitals history + precursor detection ───────────────────────────
+// Threshold anomalies fire AFTER the host is already hurt. The precursor
+// pass samples vitals every tick and looks for the approach pattern:
+// load rising toward the ceiling, or free memory sliding toward the
+// floor — she investigates while there's still room to act.
+
+function recordVitalsSample(state: InvestigationState, v: any): void {
+  const host = v?.host || {};
+  const load1 = Number(host?.loadavg?.[0]);
+  const freePct = Number(host?.freePct);
+  if (!Number.isFinite(load1) || !Number.isFinite(freePct)) return;
+  state.vitalsHistory.push({ ts: Date.now(), load1, freePct });
+  if (state.vitalsHistory.length > VITALS_HISTORY_MAX) {
+    state.vitalsHistory = state.vitalsHistory.slice(-VITALS_HISTORY_MAX);
+  }
+}
+
+function precursorAnomaly(state: InvestigationState): Anomaly | null {
+  const h = state.vitalsHistory;
+  if (h.length < 4) return null;
+  const cpus = os.cpus().length || 1;
+  const last = h[h.length - 1];
+  const prev = h.slice(-4, -1);
+  // Rising load: each of the last 3 samples higher than the one before,
+  // and the latest is inside 75% of the hard threshold.
+  const risingLoad = prev.every((s, i) => s.load1 < prev[i + 1]?.load1 || i === prev.length - 1)
+    && prev[0].load1 < last.load1
+    && last.load1 > cpus * 0.75 && last.load1 <= cpus * 1.5;
+  // Sliding memory: freePct fell across the window and is under 25%.
+  const slidingMem = prev[0].freePct > last.freePct && last.freePct < 25 && last.freePct >= 15;
+  if (!risingLoad && !slidingMem) return null;
+  const why = risingLoad ? `load1 climbing ${prev.map((s) => s.load1).join('→')}` : `memFree sliding ${prev.map((s) => s.freePct).join('→')}%`;
+  return {
+    signature: 'host-pressure-precursor',
+    detail: `approaching threshold — ${why} (now load1=${last.load1}, free=${last.freePct}%)`,
+    dispatch: () => [{
+      agentId: 'runner',
+      kind: 'host_diagnostic',
+      title: 'Precursor check: rising host pressure',
+      input: {
+        command: HOST_DIAGNOSTIC_COMMAND,
+        timeout: 30,
+        investigation: 'host-pressure-precursor',
+        focus: why,
+      },
+    }],
+  };
+}
+
+// ── Remediation learning ───────────────────────────────────────────
+// Which anomaly classes heal successfully vs. keep failing. Three+ failed
+// attempts suppress further auto-heal dispatches for that class — evidence
+// beats repetition.
+
+export function recordRemediationOutcome(
+  anomalyClass: string,
+  agentId: string,
+  reward: number,
+  summary?: string,
+): void {
+  try {
+    const state = loadState();
+    const cls = anomalyClass || 'unclassified';
+    const cur = state.remediation[cls] ?? { attempts: 0, successes: 0, lastAt: 0 };
+    cur.attempts += 1;
+    if (reward >= 0.5) cur.successes += 1;
+    cur.lastAt = Date.now();
+    if (summary) cur.lastSummary = summary.slice(0, 300);
+    state.remediation[cls] = cur;
+    saveState(state);
+  } catch { /* ledger is best-effort */ }
+}
+
+export function remediationStats(): Record<string, { attempts: number; successes: number; lastAt: number; lastSummary?: string }> {
+  return loadState().remediation;
+}
+
+/** True while auto-heal is still earning its keep for this class.
+ *  attempts>=3 with zero successes → suppress (route to notice instead). */
+export function healClassSuppressed(anomalyClass: string): boolean {
+  const cur = loadState().remediation[anomalyClass];
+  return !!cur && cur.attempts >= 3 && cur.successes === 0;
+}
+
+/** Capability-gap → scout probe claim. 7-day cooldown per gap key so a
+ *  persistent want doesn't spam the research budget. Returns true when
+ *  the caller may dispatch. */
+export function claimGapProbe(gapKey: string): boolean {
+  const state = loadState();
+  const last = Number(state.gapProbes[gapKey]) || 0;
+  if (last && Date.now() - last < GAP_PROBE_COOLDOWN_MS) return false;
+  state.gapProbes[gapKey] = Date.now();
+  // Bound the map — drop entries older than the cooldown.
+  for (const [k, ts] of Object.entries(state.gapProbes)) {
+    if (Date.now() - Number(ts) > GAP_PROBE_COOLDOWN_MS) delete state.gapProbes[k];
+  }
+  saveState(state);
+  return true;
 }
 
 // ── Anomaly signatures ─────────────────────────────────────────────
@@ -196,6 +308,11 @@ export function selfInvestigationTick(
   const snap = runtime.snapshot();
   const byId = new Map(snap.tasks.map((t) => [t.id, t]));
 
+  // Sample vitals once per tick — feeds both threshold anomalies and the
+  // precursor detector (approach patterns fire before thresholds break).
+  const vitals = anomalies === undefined ? getSystemVitals() : undefined;
+  if (vitals) recordVitalsSample(state, vitals);
+
   // 1. Resolve open investigations against terminal task states.
   let resolved = 0;
   const newFindings: InvestigationFinding[] = [];
@@ -224,7 +341,13 @@ export function selfInvestigationTick(
 
   // 2. Dispatch for fresh anomalies within budget.
   const dispatched: Array<{ signature: string; taskId: string; agentId: string; kind: string }> = [];
-  const found = anomalies ?? collectAnomalies();
+  const found = anomalies ?? collectAnomalies(vitals);
+  // Precursor joins the queue only when the hard threshold hasn't already
+  // fired — investigating the same pressure twice is noise, not diligence.
+  if (anomalies === undefined) {
+    const pre = precursorAnomaly(state);
+    if (pre && !found.some((a) => a.signature === 'host-pressure')) found.push(pre);
+  }
   for (const a of found) {
     if (state.todayCount >= MAX_DISPATCHES_PER_DAY) break;
     if (state.open.length >= MAX_OPEN) break;

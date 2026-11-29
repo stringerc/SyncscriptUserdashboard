@@ -20,6 +20,7 @@
 import { wsRead, wsWrite, wsList } from './agent-workspace';
 import { recordFluxOutcome } from './flux';
 import { publishSignal } from './signals';
+import { recordRemediationOutcome } from './self-investigate';
 import type { AgentEvent } from './types';
 
 export interface PolicyArm {
@@ -132,6 +133,13 @@ export function startLearningLayer(runtime: { subscribe(fn: (e: AgentEvent) => v
         recordFluxOutcome(t.kind, String(t.agentId), reward);
         // Ambient field: success/strain traces peers sense without asking.
         publishSignal(String(t.agentId), reward >= 0.5 ? 'success' : 'strain');
+        // Remediation learning: heal tasks carry anomalyClass — per-class
+        // success rates decide whether auto-heal keeps earning dispatches.
+        const anomalyClass = String(t.input?.anomalyClass || '');
+        if (anomalyClass) {
+          recordRemediationOutcome(anomalyClass, String(t.agentId), reward,
+            typeof (t.result as any)?.summary === 'string' ? (t.result as any).summary : undefined);
+        }
       } else if (t.status === 'running') {
         publishSignal(String(t.agentId), 'activity');
       }

@@ -228,7 +228,7 @@ import { registerSkill, getSkill, listSkills, acquireSkill, releaseSkill, compos
 import { selectPolicy, policyStats, startLearningLayer, POLICY_ARMS } from './src/lib/cortex-agents/learning';
 import { fluxMap, fluxRank } from './src/lib/cortex-agents/flux';
 import { ambientField, signalMap } from './src/lib/cortex-agents/signals';
-import { selfInvestigationTick, getRecentInvestigations, getInvestigationState } from './src/lib/cortex-agents/self-investigate';
+import { selfInvestigationTick, getRecentInvestigations, getInvestigationState, healClassSuppressed, claimGapProbe, remediationStats } from './src/lib/cortex-agents/self-investigate';
 import { SocialToMLayer, registerActiveSocialToM } from './src/lib/consciousness/social-tom';
 import { planCoherence, planContextFor, planGate } from './src/lib/cortex-agent/plan-coherence';
 import { meshStats as meshBusStats } from './src/lib/cortex-agents/mesh';
@@ -3563,6 +3563,40 @@ function apiProxyPlugin(): Plugin {
         }
       };
 
+      // Eval-regression gate: once per sleep cycle, run the offline
+      // composite eval (tools/cortex-eval/run_eval.py — read-only
+      // telemetry, no agent self-report). A composite drop >0.05 below the
+      // previous measurement (floor 0.60) means the night's sleep-work —
+      // belief revision, calibration nudges, dataset builds — may have
+      // degraded her. She reports the regression herself via ambient push
+      // instead of it surfacing in a manual audit.
+      const runEvalGate = (sleepCycle: number) => {
+        try {
+          const marker = path.join(process.cwd(), '.cortex-runtime', 'eval-gate-last-cycle');
+          const last = Number(fsSync.existsSync(marker) ? fsSync.readFileSync(marker, 'utf8').trim() : 0) || 0;
+          if (sleepCycle <= last) return;
+          const evalScript = path.join('tools', 'cortex-eval', 'run_eval.py');
+          if (!fsSync.existsSync(evalScript)) return;
+          const evalJson = path.join('tools', 'cortex-eval', 'eval.json');
+          let baseline: number | null = null;
+          try { baseline = JSON.parse(fsSync.readFileSync(evalJson, 'utf8'))?.composite ?? null; } catch { }
+          const floor = baseline !== null && Number.isFinite(baseline)
+            ? Math.max(0.6, baseline - 0.05)
+            : 0.8;
+          const child = spawn('python3', [evalScript, '--fail-under', String(floor)], {
+            cwd: process.cwd(), stdio: 'ignore',
+          });
+          child.on('exit', (code) => {
+            try { fsSync.writeFileSync(marker, String(sleepCycle)); } catch { }
+            if (code === 1) {
+              ambientPush('system', `Self-eval regression: my composite capability score fell below ${floor} after last night's sleep cycle — the sleep-work may have degraded me. Worth a look.`);
+              console.warn(`[eval-gate] cycle ${sleepCycle}: composite below floor ${floor}`);
+            }
+          });
+          child.on('error', () => { });
+        } catch { /* eval gate is best-effort sleep work */ }
+      };
+
       // Sleep-time dataset build for parametric consolidation — the ONLY
       // automated step. Training, eval, approval, and adapter swaps stay
       // manual/host-gated (tools/cortex-lora/README.md). Runs once per
@@ -3590,6 +3624,7 @@ function apiProxyPlugin(): Plugin {
           void reviseBeliefs(ctx);
           void calibrateSelf(ctx);
           buildLoraDataset(ctx.sleepCycle);
+          runEvalGate(ctx.sleepCycle);
         });
       } catch { }
 
@@ -3825,6 +3860,19 @@ function apiProxyPlugin(): Plugin {
                   why: `capability-gap detected in inner voice: "${want}"`,
                 });
                 if (prop?.id) sm.markGapProposed(capabilityGapKey(want), String(prop.id));
+              }
+              // Auto-investigation: research-shaped wants get a scout probe
+              // through the evidence gate — read-only research needs no
+              // approval. Building the capability still does (proposal above).
+              // 7-day per-gap cooldown via claimGapProbe.
+              const gapKey = capabilityGapKey(want);
+              const researchShaped = /\?|^(how|what|why|can i|could i|is it|are there|learn|research|find out|understand|explore|study|read about)/i.test(want)
+                || /\b(learn|research|find out|understand|study|explore)\b/i.test(want);
+              if (researchShaped && claimGapProbe(`gap:${gapKey}`)) {
+                const probe = agentRuntime.submitTask('scout', 'novelty_probe',
+                  `Gap probe: ${want.slice(0, 80)}`,
+                  { query: want, investigation: 'capability-gap', gapKey });
+                if (probe.ok) console.info(`[capability-gap] auto-probe dispatched for "${want.slice(0, 60)}" (${probe.task?.id})`);
               }
             }
           } catch { }
@@ -4301,6 +4349,7 @@ function apiProxyPlugin(): Plugin {
       // ── Self-investigation drain: sensed anomalies → governed tasks ──
       // The notice→investigate arc. 30-min cadence; the module enforces
       // per-signature cooldowns and a hard daily dispatch cap internally.
+      let lastHealSuppressedNotice = 0;
       const runInvestigationTick = () => {
         try {
           const r = selfInvestigationTick(agentRuntime);
@@ -4316,6 +4365,14 @@ function apiProxyPlugin(): Plugin {
             ambientPush(f.ok ? 'ambient' : 'system', text);
             console.info(`[self-investigate] resolved ${f.signature}: ${f.summary.slice(0, 120)}`);
             if (f.signature === 'host-pressure' && f.ok && f.summary) {
+              // Remediation learning: a class that keeps failing earns a
+              // suppression — notice the human instead of repeating heals.
+              if (healClassSuppressed('self-investigate:host-pressure')) {
+                if (Date.now() - lastHealSuppressedNotice > 24 * 3600_000) {
+                  lastHealSuppressedNotice = Date.now();
+                  ambientPush('system', `Self-healing paused for host-pressure: ${remediationStats()['self-investigate:host-pressure']?.attempts ?? '?'} heal attempts, zero verified successes. Escalating to you instead of repeating.`);
+                }
+              } else {
               const heal = requestHealVerification({
                 subject: 'self-investigate:host-pressure',
                 claim: `Host pressure investigation returned an actionable diagnostic: ${f.summary.slice(0, 400)}`,
@@ -4329,6 +4386,7 @@ function apiProxyPlugin(): Plugin {
                 },
               });
               if (heal.ok) console.info(`[self-investigate] heal verification opened: ${heal.verificationId}`);
+              }
             }
           }
         } catch (e: any) {
@@ -19589,7 +19647,7 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             const tick = url.searchParams.get('tick') === '1';
             if (tick) return json(200, { ok: true, ...selfInvestigationTick(agentRuntime) });
             const limit = Math.min(Number(url.searchParams.get('limit')) || 10, 50);
-            return json(200, { ok: true, findings: getRecentInvestigations(limit), state: getInvestigationState() });
+            return json(200, { ok: true, findings: getRecentInvestigations(limit), state: getInvestigationState(), remediation: remediationStats() });
           } catch (e: any) { return json(500, { ok: false, error: e?.message || 'investigations read failed' }); }
         }
         next();

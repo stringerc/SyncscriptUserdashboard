@@ -7,7 +7,7 @@ import path from 'node:path';
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-investigate-'));
 process.env.CORTEX_AGENTS_STATE_DIR = tmp;
 
-const { selfInvestigationTick, getRecentInvestigations, getInvestigationState, collectAnomalies } = await import('./self-investigate');
+const { selfInvestigationTick, getRecentInvestigations, getInvestigationState, collectAnomalies, recordRemediationOutcome, healClassSuppressed, claimGapProbe } = await import('./self-investigate');
 
 const STATE_FILE = path.join(tmp, 'self-investigations.json');
 
@@ -83,5 +83,24 @@ describe('self-investigate (notice→investigate arc)', () => {
     expect(findings[0].ok).toBe(true);
     expect(findings[0].summary).toContain('node');
     expect(getInvestigationState().open.length).toBe(0);
+  });
+
+  it('remediation learning: 3 failed heals suppress the class, a success keeps it live', () => {
+    recordRemediationOutcome('test-class-fail', 'antigravity', 0);
+    recordRemediationOutcome('test-class-fail', 'antigravity', 0);
+    expect(healClassSuppressed('test-class-fail')).toBe(false);
+    recordRemediationOutcome('test-class-fail', 'antigravity', 0);
+    expect(healClassSuppressed('test-class-fail')).toBe(true);
+
+    recordRemediationOutcome('test-class-ok', 'antigravity', 1);
+    recordRemediationOutcome('test-class-ok', 'antigravity', 0);
+    recordRemediationOutcome('test-class-ok', 'antigravity', 0);
+    expect(healClassSuppressed('test-class-ok')).toBe(false); // 1 success ≠ suppression
+  });
+
+  it('gap probes claim once per 7-day cooldown per gap key', () => {
+    expect(claimGapProbe('gap:test-want')).toBe(true);
+    expect(claimGapProbe('gap:test-want')).toBe(false);
+    expect(claimGapProbe('gap:other-want')).toBe(true);
   });
 });
