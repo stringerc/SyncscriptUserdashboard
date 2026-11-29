@@ -26,8 +26,9 @@ import {
 import { cortexSignalBus } from '../components/cortex/CortexVisualizer';
 
 export interface ProactiveVoiceDeps {
-  /** Speak one utterance (page's TTS entry point). */
-  speak: (text: string, category: ProactiveCategory) => void;
+  /** Speak one utterance (page's TTS entry point). `emotion` selects her
+   *  cloned performance voice when the utterance carries one. */
+  speak: (text: string, category: ProactiveCategory, opts?: { emotion?: string }) => void;
   /** True while Cortex is speaking/thinking or the user is mid-utterance. */
   isBusy?: () => boolean;
 }
@@ -280,12 +281,13 @@ class CortexProactiveVoiceService {
     return true;
   }
 
-  /** Force-speak regardless of proactive policy (user-initiated context). */
-  announceUserInitiated(text: string): boolean {
+  /** Force-speak regardless of proactive policy (user-initiated context).
+   *  `emotion` rides through to her cloned performance voice. */
+  announceUserInitiated(text: string, emotion?: string): boolean {
     if (!this.deps) return false;
     const clean = text?.trim();
     if (!clean || this.deps.isBusy?.()) return false;
-    this.deps.speak(clean, 'wake-ack');
+    this.deps.speak(clean, 'wake-ack', emotion ? { emotion } : undefined);
     return true;
   }
 

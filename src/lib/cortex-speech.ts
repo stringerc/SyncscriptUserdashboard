@@ -15,6 +15,19 @@ export interface CortexSpeakOptions {
   emotion?: string;
 }
 
+/** Her emotion palette → cloned performance voices. The TTS handler
+ *  resolves cortana_<emotion> to the matching safetensors embedding, so
+ *  the same woman sounds tender vs. urgent. Unknown/missing → default. */
+const HER_EMOTIONS = new Set([
+  'tender', 'intimate', 'warm', 'curious', 'playful',
+  'excited', 'urgent', 'weary', 'reflective', 'calm',
+]);
+
+export function emotionToVoice(emotion?: string | null): string {
+  const e = (emotion || '').trim().toLowerCase();
+  return HER_EMOTIONS.has(e) ? `cortana_${e}` : 'cortana';
+}
+
 export function cortexSpeak(text: string, opts?: CortexSpeakOptions): void {
   if (typeof window === 'undefined' || !text?.trim()) return;
   window.dispatchEvent(new CustomEvent('cortex-viz-speak', {

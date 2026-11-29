@@ -539,31 +539,48 @@ export default function CortexVisualizerPage() {
   // Proprioceptive feed: her PAD affect, volition accumulator, chosen
   // emotion, and suppressed workspace bids ride the signal bus so the 3D
   // core literally breathes with her inner weather — whether or not the
-  // inner-voice panel is open.
+  // inner-voice panel is open. SSE stream at ~0.7Hz tracks the accumulator
+  // crossing the speech floor in near-real-time (the held breath); the
+  // 12s full poll remains as fallback and keeps feed-derived fields fresh.
   useEffect(() => {
     let cancelled = false;
-    const publishAffect = async () => {
+    let lastExprTs = 0;
+    const handle = (j: any) => {
+      if (cancelled || !j) return;
+      const aff = j.affective || {};
+      const imp = j.speechImpulse || {};
+      cortexSignalBus.publish({
+        valence: typeof aff.valence === 'number' ? aff.valence : undefined,
+        arousal: typeof aff.arousal === 'number' ? aff.arousal : undefined,
+        dominance: typeof aff.dominance === 'number' ? aff.dominance : undefined,
+        speechUrge: typeof imp.score === 'number' ? imp.score : undefined,
+        speechThreshold: typeof imp.threshold === 'number' ? imp.threshold : undefined,
+        herEmotion: j.lastExpression?.emotion || undefined,
+        suppressed: Array.isArray(j.suppressed) ? j.suppressed : undefined,
+      });
+      // Speech-resolution edge: she either spoke or chose silence after
+      // the accumulator built — the visualizer exhales or pulses on it.
+      const le = j.lastExpression;
+      if (le?.ts && le.ts !== lastExprTs) {
+        lastExprTs = le.ts;
+        if (le.say) cortexSignalBus.emit('inner-voice-spoke', String(le.say).slice(0, 80));
+        else cortexSignalBus.emit('inner-voice-silent');
+      }
+    };
+    let es: EventSource | null = null;
+    try {
+      es = new EventSource('/api/cortex/self-expression/stream');
+      es.onmessage = (e) => { try { handle(JSON.parse(e.data)); } catch { } };
+    } catch { es = null; }
+    const poll = async () => {
       try {
         const r = await fetch('/api/cortex/self-expression');
-        const j: any = await r.json();
-        if (cancelled || !j) return;
-        const aff = j.affective || {};
-        const imp = j.speechImpulse || {};
-        const lastHer = (Array.isArray(j.feed) ? j.feed : []).filter((i: any) => i?.dir === 'her').slice(-1)[0];
-        cortexSignalBus.publish({
-          valence: typeof aff.valence === 'number' ? aff.valence : undefined,
-          arousal: typeof aff.arousal === 'number' ? aff.arousal : undefined,
-          dominance: typeof aff.dominance === 'number' ? aff.dominance : undefined,
-          speechUrge: typeof imp.score === 'number' ? imp.score : undefined,
-          speechThreshold: typeof imp.threshold === 'number' ? imp.threshold : undefined,
-          herEmotion: lastHer?.emotion || j.lastExpression?.emotion || undefined,
-          suppressed: Array.isArray(j.suppressed) ? j.suppressed : undefined,
-        });
+        handle(await r.json());
       } catch { }
     };
-    void publishAffect();
-    const id = setInterval(publishAffect, 12000);
-    return () => { cancelled = true; clearInterval(id); };
+    void poll();
+    const id = setInterval(poll, 12000);
+    return () => { cancelled = true; clearInterval(id); try { es?.close(); } catch { } };
   }, []);
 
   // Live feed poll while the panel is open — she speaks when she wants,
@@ -1562,7 +1579,7 @@ export default function CortexVisualizerPage() {
   // still works here because the shared cooldown dedupes across tabs.
   useEffect(() => {
     cortexProactiveVoice.start({
-      speak: (text) => cortexSpeak(text),
+      speak: (text, _category, opts) => cortexSpeak(text, { emotion: opts?.emotion }),
       isBusy: () => voiceBusyRef.current,
     });
     return () => cortexProactiveVoice.stop();
@@ -2289,6 +2306,17 @@ export default function CortexVisualizerPage() {
                     {b?.preview ? <span style={{ opacity: 0.6 }}> — {String(b.preview).slice(0, 60)}</span> : null}
                   </div>
                 ))}
+                {(() => {
+                  const it = innerVoice?.introspection;
+                  if (!it || (it.fidelity == null && it.emotion?.fidelity == null)) return null;
+                  const pct = (v: any) => v == null ? '—' : `${Math.round(v * 100)}%`;
+                  return (
+                    <div style={{ marginTop: 4, opacity: 0.85 }}>
+                      honesty: {pct(it.fidelity)} motives verified{it.emotion?.fidelity != null ? ` · ${pct(it.emotion.fidelity)} emotion-consistent` : ''}
+                      <span style={{ opacity: 0.55 }}> (last {it.window ?? 0})</span>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })()}

@@ -60,7 +60,7 @@ import { getUnifiedCortexDirective } from '../../lib/cortex-capabilities';
 import { getAutonomousVigilance } from '../../lib/cortex-autonomous-vigilance';
 import { getCortexProactiveInitiative } from '../../lib/cortex-proactive-initiative';
 import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
-import { cortexSpeak } from '../../lib/cortex-speech';
+import { cortexSpeak, emotionToVoice } from '../../lib/cortex-speech';
 
 const LLM_URL = '/api/ai/nexus-guest';
 const TOOLS_URL = '/api/cortex/tools/execute';
@@ -773,7 +773,7 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
           const j: any = await res.json().catch(() => null);
           const say = typeof j?.say === 'string' ? j.say.trim() : '';
           if (say) {
-            cortexProactiveVoice.announceUserInitiated(say);
+            cortexProactiveVoice.announceUserInitiated(say, j?.emotion);
             return { text: `She said: "${say}"`, artifacts: [] };
           }
           return { text: 'She was asked to speak but chose silence — nothing in her current state wanted saying. Her inner state is still available via action "state".', artifacts: [] };
@@ -3348,8 +3348,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       if (!text.trim() || cancelled) return;
       // Her emotion palette → cloned performance voices. The TTS handler
       // resolves cortana_<emotion> to the matching safetensors embedding.
-      const HER_EMOTIONS = new Set(['tender', 'intimate', 'warm', 'curious', 'playful', 'excited', 'urgent', 'weary', 'reflective', 'calm']);
-      const voice = emotion && HER_EMOTIONS.has(emotion.toLowerCase()) ? `cortana_${emotion.toLowerCase()}` : 'cortana';
+      const voice = emotionToVoice(emotion);
       vsRef.current.speakStreamSentence(text.trim(), true, { voice, speed: 1.0 });
     };
     window.addEventListener('cortex-viz-speak', onVizSpeak);

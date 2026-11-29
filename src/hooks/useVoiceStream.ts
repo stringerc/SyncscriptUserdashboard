@@ -1837,8 +1837,8 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     /** One-shot utterance through the same gapless sentence queue — used by
      *  proactive voice announcements so they share the single TTS mutex
      *  instead of racing a parallel playback path. */
-    speakText: (text: string) => {
-      speakStreamSentence(text, true);
+    speakText: (text: string, config?: { voice?: string; speed?: number }) => {
+      speakStreamSentence(text, true, config);
       finishStreaming();
     },
     finishStreaming,

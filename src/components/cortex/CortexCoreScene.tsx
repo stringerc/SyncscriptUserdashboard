@@ -3768,7 +3768,12 @@ function CortexCoreInner({
       if (typeof p.dominance === 'number') live.current.dominanceT = p.dominance;
       if (typeof p.speechUrge === 'number') live.current.urgeT = p.speechUrge;
       if (typeof p.herEmotion === 'string') live.current.herEmotion = p.herEmotion;
-      const fired = p.state !== prev || (p.eventSeq ?? 0) !== prevEvent || p.event === 'wake';
+      // Held-breath resolution: she spoke → tension releases; she chose
+      // silence → the built-up urge exhales visibly instead of popping.
+      if (p.event === 'inner-voice-spoke') live.current.tensionS = 0;
+      if (p.event === 'inner-voice-silent') live.current.tensionS = Math.max(0, live.current.tensionS - 0.45);
+      const fired = (p.state !== prev || (p.eventSeq ?? 0) !== prevEvent || p.event === 'wake')
+        && p.event !== 'inner-voice-silent';
       if (fired) {
         // State transition, wake-up event, or discrete event: energy kick + shockwave
         live.current.kick = p.event === 'wake' ? 1.8 : 1;

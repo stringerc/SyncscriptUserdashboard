@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useVoiceStream } from '../../hooks/useVoiceStream';
 import { cortexSignalBus } from './CortexVisualizer';
 import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
+import { emotionToVoice } from '../../lib/cortex-speech';
 import { claimTurn } from '../../lib/cortex-turn-arbiter';
 import {
   getVoicePolicy,
@@ -617,8 +618,10 @@ export default function CortexFacePage() {
   // ── Proactive voice service + cross-tab policy sync ──
   useEffect(() => {
     cortexProactiveVoice.start({
-      speak: (text) => {
-        try { voiceStreamRef.current?.speakText(text); } catch {}
+      speak: (text, _category, opts) => {
+        try {
+          voiceStreamRef.current?.speakText(text, { voice: emotionToVoice(opts?.emotion) });
+        } catch {}
       },
       isBusy: () => Boolean(
         isPttActiveRef.current ||
@@ -691,7 +694,7 @@ export default function CortexFacePage() {
       const j: any = await r.json();
       const say = typeof j?.say === 'string' ? j.say.trim() : '';
       setInnerSay(say || '(she chose silence — nothing wanted saying right now)');
-      if (say) cortexProactiveVoice.announceUserInitiated(say);
+      if (say) cortexProactiveVoice.announceUserInitiated(say, j?.emotion);
     } catch {
       setInnerSay('(inner voice unreachable)');
     } finally {
