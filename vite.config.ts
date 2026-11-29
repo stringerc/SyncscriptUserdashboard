@@ -3063,12 +3063,18 @@ function apiProxyPlugin(): Plugin {
           const runtimeDir = process.env.CORTEX_RUNTIME_DIR || path.join(process.cwd(), '.cortex-runtime');
           const reg = JSON.parse(fsSync.readFileSync(path.join(runtimeDir, 'lora-registry.json'), 'utf8'));
           if (!reg?.active) return null;
+          // CORTEX_LORA_SERVE_URL overrides the endpoint entirely — e.g.
+          // point at `mlx_lm.server --adapter-path` (OpenAI-compatible)
+          // when the GGUF→Ollama export isn't available. Otherwise the
+          // adapted model is expected in Ollama under OLLAMA_ADAPTED_MODEL.
+          const serveUrl = String(process.env.CORTEX_LORA_SERVE_URL || '').trim().replace(/\/+$/, '');
           const ollamaUrl = String(process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
-          const adapted = String(process.env.OLLAMA_ADAPTED_MODEL || '').trim();
-          if (!adapted) return null;
+          const adapted = String(process.env.OLLAMA_ADAPTED_MODEL || (serveUrl ? 'cortex-adapted' : '')).trim();
+          if (!serveUrl && !adapted) return null;
           return {
-            name: 'ollama-lora', protocol: 'openai',
-            url: `${ollamaUrl}/v1/chat/completions`, model: adapted,
+            name: serveUrl ? 'mlx-lora' : 'ollama-lora', protocol: 'openai',
+            url: serveUrl ? `${serveUrl}/v1/chat/completions` : `${ollamaUrl}/v1/chat/completions`,
+            model: adapted || 'cortex-adapted',
             key: 'ollama', keys: ['ollama'], backupKey: null,
           };
         } catch { return null; }
