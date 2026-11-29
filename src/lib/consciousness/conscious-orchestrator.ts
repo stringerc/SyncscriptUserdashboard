@@ -386,8 +386,14 @@ export class ConsciousOrchestrator {
   }
 
   /** Diagnostics: current speech impulse without consuming anything. */
-  getSpeechImpulse(): { score: number; reasons: string[]; gain: number } {
+  getSpeechImpulse(): { score: number; threshold: number; reasons: string[]; gain: number } {
     return this.innerVoice.getImpulse();
+  }
+
+  /** The subconscious shadow — workspace bids that lost the floor on the
+   *  last competition cycle. */
+  getSuppressedBids(limit = 4) {
+    return this.workspace.getSuppressedBids(limit);
   }
 
   /** Feed the outcome of a granted floor back into the urge dynamics —

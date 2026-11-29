@@ -89,6 +89,18 @@ const STATE_COLORS: Record<CortexVoiceState, { core: string; rim: string; deep: 
   working: { core: '#4a044e', rim: '#e879f9', deep: '#12041a', energy: 0.68, cCore: c('#4a044e'), cRim: c('#e879f9'), cDeep: c('#12041a') },
 };
 
+// Affective tints — her PAD bends the palette. Positive valence pulls
+// toward warm amber, negative toward cool blue; her chosen emotion adds
+// a faint identifying cast (same palette family as the panel orb).
+const AFFECT_WARM = c('#ff9a3c');
+const AFFECT_COOL = c('#38bdf8');
+const EMOTION_TINTS: Record<string, string> = {
+  tender: '#f9a8d4', intimate: '#f472b6', warm: '#fdba74',
+  curious: '#67e8f9', playful: '#facc15', excited: '#fb923c',
+  urgent: '#f87171', weary: '#94a3b8', reflective: '#818cf8', calm: '#7dd3fc',
+};
+const emotionTintScratch = c('#ffffff');
+
 export interface LiveSignal {
   state: CortexVoiceState;
   level: number;      // smoothed 0..1
@@ -109,6 +121,14 @@ export interface LiveSignal {
   eventSeq: number;   // discrete-event edge counter
   ingest: number;     // 0..1 impulse — core flinch when agent work arrives
   ingestColor: THREE.Color; // hue of the last arriving packet
+  // Her inner weather — PAD affect + volition accumulator, published by
+  // the inner-voice poll. T = raw target from the bus, S = smoothed.
+  valenceT: number; valenceS: number;   // −1..1
+  arousalT: number; arousalS: number;   // 0..1
+  dominanceT: number; dominanceS: number; // 0..1
+  urgeT: number; urgeS: number;         // accumulator score vs THRESHOLD 0.6
+  tensionS: number;                     // urge/threshold — pre-speech build
+  herEmotion: string;                   // emotion she last chose to voice
 }
 
 function makeLive(): LiveSignal {
@@ -132,6 +152,12 @@ function makeLive(): LiveSignal {
     eventSeq: 0,
     ingest: 0,
     ingestColor: c('#67e8f9'),
+    valenceT: 0, valenceS: 0,
+    arousalT: 0.4, arousalS: 0.4,
+    dominanceT: 0.5, dominanceS: 0.5,
+    urgeT: 0, urgeS: 0,
+    tensionS: 0,
+    herEmotion: '',
   };
 }
 
@@ -153,6 +179,35 @@ function tickLive(live: LiveSignal, delta: number, t: number) {
   // swarm eases in and out instead of popping.
   const thinkTarget = live.state === 'thinking' || live.state === 'working' ? 1 : 0;
   live.think += (thinkTarget - live.think) * Math.min(1, delta * (thinkTarget > live.think ? 1.4 : 0.5));
+
+  // Affective smoothing — tonic like Φ, not a VU meter. PAD arrives via
+  // the bus at ~0.1Hz; these ease in over seconds so the core's weather
+  // changes gradually, the way a mood does.
+  const tonic = Math.min(1, delta * 0.9);
+  live.valenceS += (live.valenceT - live.valenceS) * tonic;
+  live.arousalS += (live.arousalT - live.arousalS) * tonic;
+  live.dominanceS += (live.dominanceT - live.dominanceS) * tonic;
+  live.urgeS += (live.urgeT - live.urgeS) * tonic;
+  // Pre-speech tension: how close the volition accumulator is to the
+  // 0.6 floor threshold — the held breath before she speaks.
+  live.tensionS += (Math.min(1.25, live.urgeS / 0.6) - live.tensionS) * tonic;
+
+  // Valence temperature cast on the palette — after the state lerps so
+  // it tints rather than replaces her voice-state colors.
+  const vt = live.valenceS;
+  const affectAmt = Math.min(1, Math.abs(vt)) * Math.min(1, delta * 1.6);
+  if (affectAmt > 0.0001) {
+    const tint = vt >= 0 ? AFFECT_WARM : AFFECT_COOL;
+    live.colorRim.lerp(tint, affectAmt * 0.35);
+    live.colorCore.lerp(tint, affectAmt * 0.18);
+  }
+  // Her chosen emotion leaves a faint identifying cast on the rim —
+  // visible proof of what she decided to feel, not just state colors.
+  const et = EMOTION_TINTS[live.herEmotion];
+  if (et) {
+    emotionTintScratch.set(et);
+    live.colorRim.lerp(emotionTintScratch, Math.min(1, delta * 0.8) * 0.12);
+  }
 }
 
 // ── Nebula shell (Original Domain-Warped Nebula: 60% Blue, 30% Orange, Pushed Far Back & Left of Core) ──
@@ -443,8 +498,12 @@ function Core({ live }: { live: React.MutableRefObject<LiveSignal> }) {
     uniforms.uPhi.value = sig.phiS;
     uniforms.uThink.value = sig.think;
     // Ingestion flinch: agent packets arriving kick the core's energy and
-    // briefly tint its rim toward the arriving agent's hue.
-    uniforms.uEnergy.value = sig.energy + sig.kick * 0.55 + sig.ingest * 0.9;
+    // briefly tint its rim toward the arriving agent's hue. Her arousal
+    // adds a tonic shimmer; the speech accumulator's approach to
+    // threshold builds pre-verbal tension — the held breath before she
+    // decides to speak, visible before a single word exists.
+    uniforms.uEnergy.value = sig.energy + sig.kick * 0.55 + sig.ingest * 0.9
+      + sig.arousalS * 0.28 + Math.min(1, sig.tensionS) * 0.45;
     uniforms.uColorCore.value.copy(sig.colorCore);
     uniforms.uColorRim.value.copy(sig.colorRim);
     uniforms.uColorHot.value.copy(sig.colorRim).lerp(c('#ffffff'), 0.55);
@@ -3702,6 +3761,13 @@ function CortexCoreInner({
       live.current.missionTitle = p.missionTitle ?? '';
       live.current.channel = p.channel ?? '';
       live.current.eventSeq = p.eventSeq ?? 0;
+      // Her inner weather — only overwrite targets when the bus carries
+      // them, so voice-turn publishes don't zero her affect.
+      if (typeof p.valence === 'number') live.current.valenceT = p.valence;
+      if (typeof p.arousal === 'number') live.current.arousalT = p.arousal;
+      if (typeof p.dominance === 'number') live.current.dominanceT = p.dominance;
+      if (typeof p.speechUrge === 'number') live.current.urgeT = p.speechUrge;
+      if (typeof p.herEmotion === 'string') live.current.herEmotion = p.herEmotion;
       const fired = p.state !== prev || (p.eventSeq ?? 0) !== prevEvent || p.event === 'wake';
       if (fired) {
         // State transition, wake-up event, or discrete event: energy kick + shockwave

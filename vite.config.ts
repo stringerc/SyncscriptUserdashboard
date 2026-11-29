@@ -3247,7 +3247,7 @@ function apiProxyPlugin(): Plugin {
         try { getConsciousOrchestrator().getAutonomousConsciousness().noteExpressionAttempt(); } catch { }
         if (out.say) {
           ambientPush('volition', out.say);
-          innerVoiceLog('her', out.say);
+          innerVoiceLog('her', out.say, undefined, out.emotion);
           // Surface volition: she chooses where it lands besides the feed.
           // 'discord' is the default (status quo); 'panel' stays local;
           // 'imessage' texts him; 'all'/'both' do every external surface.
@@ -4355,6 +4355,9 @@ function apiProxyPlugin(): Plugin {
               lastExpression: lastExpressionMeta,
               affective: (() => { try { return getConsciousOrchestrator().getAffectiveSystem().getAffectiveState(); } catch { return null; } })(),
               speechImpulse: orch.getSpeechImpulse(),
+              // The subconscious shadow — impulses that contested the
+              // workspace floor and lost. What she almost said.
+              suppressed: (() => { try { return orch.getSuppressedBids(4); } catch { return []; } })(),
               dreamState: {
                 ...(ac.getDreamState() || {}),
                 // What she's actually dreaming about — recent recombinations
@@ -4412,7 +4415,7 @@ function apiProxyPlugin(): Plugin {
               return;
             }
             const out = await pushSelfExpression(true);
-            res.end(JSON.stringify({ ok: true, say: out.say, why: out.why, feed: innerVoiceFeed(40) }));
+            res.end(JSON.stringify({ ok: true, say: out.say, why: out.why, emotion: out.emotion, feed: innerVoiceFeed(40) }));
             return;
           }
           res.statusCode = 405;
@@ -13274,6 +13277,10 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
             // emotion-conditioned voices use the LOCAL emotion instance
             // (:8912) so voice_url files on localhost are reachable.
             const CORTANA_EMOTION_VOICES = new Set(['cortana_tactical', 'cortana_curious', 'cortana_ce']);
+            // HER_EMOTION_PROSODY voice names (cortana_tender…) carry
+            // localhost voice_url embeddings — same locality requirement.
+            const isHerEmotionVoice = typeof voice === 'string'
+              && !!HER_EMOTION_PROSODY && Object.values(HER_EMOTION_PROSODY).some((p) => p.voice === voice);
             // voice_url conditioning only works when the pocket server can
             // reach the file — CORTANA_POCKET_URL may point at the remote
             // oracle tunnel, which can't see localhost:5173. Emotion voice
@@ -13281,7 +13288,7 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
             const hasLocalVoiceUrl = typeof parsed.voice_url === 'string'
               && /^http:\/\/127\.0\.0\.1:\d+\/api\/cortex\/voice-file\//.test(parsed.voice_url);
             const cortanaPocketTarget =
-              (hasLocalVoiceUrl || (typeof voice === 'string' && CORTANA_EMOTION_VOICES.has(voice))) && cortanaEmotionUrl
+              (hasLocalVoiceUrl || isHerEmotionVoice || (typeof voice === 'string' && CORTANA_EMOTION_VOICES.has(voice))) && cortanaEmotionUrl
                 ? cortanaEmotionUrl
                 : cortanaPocketUrl;
 
@@ -13311,6 +13318,17 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
                 const requestedVoiceUrl = typeof parsed.voice_url === 'string' ? parsed.voice_url : '';
                 if (/^http:\/\/127\.0\.0\.1:\d+\/api\/cortex\/voice-file\/[a-z0-9_-]+\.safetensors$/i.test(requestedVoiceUrl)) {
                   cfd.append('voice_url', requestedVoiceUrl);
+                } else {
+                  // Emotion voice names (cortana_tender etc.) auto-resolve
+                  // to their .safetensors embedding — panel/visualizer
+                  // speech paths only send {text, voice, speed}, so the
+                  // mapping lives here where every TTS client benefits.
+                  const emotionPros = HER_EMOTION_PROSODY && Object.values(HER_EMOTION_PROSODY)
+                    .find((p) => p.voice === voice);
+                  if (emotionPros?.voiceFile) {
+                    const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 5173;
+                    cfd.append('voice_url', `http://127.0.0.1:${port}/api/cortex/voice-file/${emotionPros.voiceFile}`);
+                  }
                 }
                 // Length-scaled timeout covers TIME-TO-HEADERS only.
                 // pocket-tts sends headers ~150ms in, then streams the WAV

@@ -176,8 +176,8 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
 
   /** Current urge level for diagnostics — the "how much does she want to
    *  speak" readout, accumulator not formula. */
-  getImpulse(): { score: number; reasons: string[]; gain: number } {
-    return { score: this.accumulator, reasons: [...this.impulseReasons], gain: this.gain };
+  getImpulse(): { score: number; threshold: number; reasons: string[]; gain: number } {
+    return { score: this.accumulator, threshold: InnerVoiceSpecialist.THRESHOLD, reasons: [...this.impulseReasons], gain: this.gain };
   }
 
   /**

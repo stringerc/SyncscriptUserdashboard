@@ -68,6 +68,18 @@ export interface CortexSignalBusPayload {
   emotion?: string;
   /** Whether wake-word gate is currently awake or asleep in standby */
   wakeState?: 'asleep' | 'waking' | 'awake';
+  /** Her live PAD affect — valence −1..1, arousal/dominance 0..1.
+   *  Published by the inner-voice poll; the 3D core breathes with it. */
+  valence?: number;
+  arousal?: number;
+  dominance?: number;
+  /** Volition accumulator — pre-speech urge score and its threshold. */
+  speechUrge?: number;
+  speechThreshold?: number;
+  /** Emotion she last chose for an utterance (tender|warm|urgent|…). */
+  herEmotion?: string;
+  /** Workspace bids that lost the floor — the subconscious shadow. */
+  suppressed?: Array<{ specialistId: string; topic: string; salience: number; preview: string }>;
 }
 
 export interface CortexSignalBusHistoryEntry {
@@ -111,6 +123,12 @@ function sanitizeSignalPayload(payload: Partial<CortexSignalBusPayload>): Partia
   }
   if (typeof clean.missionProgress === 'number') {
     clean.missionProgress = clean.missionProgress < 0 ? -1 : Math.max(0, Math.min(1, clean.missionProgress));
+  }
+  if (typeof clean.valence === 'number') {
+    clean.valence = Math.max(-1, Math.min(1, clean.valence));
+  }
+  for (const k of ['arousal', 'dominance', 'speechUrge', 'speechThreshold'] as const) {
+    if (typeof clean[k] === 'number') clean[k] = Math.max(0, Math.min(1.5, clean[k] as number));
   }
   return clean;
 }

@@ -169,6 +169,9 @@ export class GlobalWorkspace {
   private lesion: LesionMode = 'none';
   /** Retained so an access lesion can deliver content from a prior cycle. */
   private lastCoalition: WorkspaceBid[] = [];
+  /** Bids that contested but lost the floor last cycle — the subconscious
+   *  shadow. What she almost said, and what else wanted the floor. */
+  private lastSuppressed: Array<{ specialistId: string; topic: string; salience: number; preview: string }> = [];
   /**
    * Topic → salience multiplier for the next cycle(s). Set by the attention
    * schema so its model of attention can steer actual competition. Defaults
@@ -363,6 +366,22 @@ export class GlobalWorkspace {
       if (!coalition.includes(bid)) coalition.push(bid);
     }
 
+    // Record the losers — bids that cleared the salience floor but didn't
+    // make the coalition. This is the "subconscious shadow": what wanted
+    // the floor and didn't get it.
+    const coalitionSet = new Set(coalition);
+    this.lastSuppressed = eligible
+      .filter(({ bid }) => !coalitionSet.has(bid))
+      .slice(0, 4)
+      .map(({ bid, salience }) => ({
+        specialistId: bid.specialistId,
+        topic: bid.topic,
+        salience: Number(salience.toFixed(3)),
+        preview: typeof bid.content === 'string'
+          ? bid.content.slice(0, 120)
+          : JSON.stringify(bid.content ?? '').slice(0, 120),
+      }));
+
     if (this.lesion === 'off') {
       this.lastCoalition = coalition;
       return null;
@@ -497,6 +516,12 @@ export class GlobalWorkspace {
 
   getCycleCount(): number {
     return this.cycleCounter;
+  }
+
+  /** Bids that lost the floor on the most recent competition — what
+   *  wanted broadcast access and didn't get it. */
+  getSuppressedBids(limit = 4): Array<{ specialistId: string; topic: string; salience: number; preview: string }> {
+    return this.lastSuppressed.slice(0, limit);
   }
 
   // ── Integration proxy ────────────────────────────────────────────

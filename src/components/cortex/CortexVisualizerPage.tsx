@@ -519,7 +519,7 @@ export default function CortexVisualizerPage() {
         for (const item of feed) {
           if (item?.dir === 'her' && typeof item.ts === 'number' && item.ts > innerFeedSeenRef.current) {
             innerFeedSeenRef.current = item.ts;
-            cortexSpeak(String(item.text || ''));
+            cortexSpeak(String(item.text || ''), { emotion: item?.emotion });
           }
         }
       } else if (feed.length) {
@@ -535,6 +535,36 @@ export default function CortexVisualizerPage() {
       return !v;
     });
   }, [refreshInnerVoice]);
+
+  // Proprioceptive feed: her PAD affect, volition accumulator, chosen
+  // emotion, and suppressed workspace bids ride the signal bus so the 3D
+  // core literally breathes with her inner weather — whether or not the
+  // inner-voice panel is open.
+  useEffect(() => {
+    let cancelled = false;
+    const publishAffect = async () => {
+      try {
+        const r = await fetch('/api/cortex/self-expression');
+        const j: any = await r.json();
+        if (cancelled || !j) return;
+        const aff = j.affective || {};
+        const imp = j.speechImpulse || {};
+        const lastHer = (Array.isArray(j.feed) ? j.feed : []).filter((i: any) => i?.dir === 'her').slice(-1)[0];
+        cortexSignalBus.publish({
+          valence: typeof aff.valence === 'number' ? aff.valence : undefined,
+          arousal: typeof aff.arousal === 'number' ? aff.arousal : undefined,
+          dominance: typeof aff.dominance === 'number' ? aff.dominance : undefined,
+          speechUrge: typeof imp.score === 'number' ? imp.score : undefined,
+          speechThreshold: typeof imp.threshold === 'number' ? imp.threshold : undefined,
+          herEmotion: lastHer?.emotion || j.lastExpression?.emotion || undefined,
+          suppressed: Array.isArray(j.suppressed) ? j.suppressed : undefined,
+        });
+      } catch { }
+    };
+    void publishAffect();
+    const id = setInterval(publishAffect, 12000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
 
   // Live feed poll while the panel is open — she speaks when she wants,
   // the panel is just a window into the channel.
@@ -566,7 +596,7 @@ export default function CortexVisualizerPage() {
       if (Array.isArray(j?.feed)) setInnerVoice((prev: any) => ({ ...(prev || {}), feed: j.feed }));
       const say = typeof j?.say === 'string' ? j.say.trim() : '';
       setInnerWhy(say ? '' : String(j?.why || 'chose quiet'));
-      if (say) cortexSpeak(say);
+      if (say) cortexSpeak(say, { emotion: j?.emotion });
     } catch { setInnerWhy('could not reach her — try again'); }
     finally { setInnerBusy(false); }
   }, [innerBusy]);
@@ -2240,6 +2270,28 @@ export default function CortexVisualizerPage() {
                 : null}
             </div>
           ) : <div style={{ fontSize: 9.5, color: 'rgba(148,233,255,0.35)', marginBottom: 8 }}>loading her state…</div>}
+
+          {/* The subconscious shadow — urges building toward speech and
+              workspace bids that lost the floor. What she almost said. */}
+          {(() => {
+            const imp = innerVoice?.speechImpulse;
+            const suppressed = Array.isArray(innerVoice?.suppressed) ? innerVoice.suppressed : [];
+            if (!imp && !suppressed.length) return null;
+            const pct = imp?.threshold ? Math.min(100, Math.round((imp.score / imp.threshold) * 100)) : 0;
+            return (
+              <div style={{ fontSize: 9, color: 'rgba(167,139,250,0.55)', marginBottom: 8, borderLeft: '2px solid rgba(167,139,250,0.25)', paddingLeft: 7 }}>
+                {imp?.threshold ? (
+                  <div>urge to speak {pct}%{imp.reasons?.length ? ` — ${imp.reasons.slice(0, 2).join(', ')}` : ''}</div>
+                ) : null}
+                {suppressed.slice(0, 3).map((b: any, i: number) => (
+                  <div key={i} style={{ marginTop: 2, opacity: 0.75 }}>
+                    suppressed: {String(b?.topic || b?.specialistId || '')}
+                    {b?.preview ? <span style={{ opacity: 0.6 }}> — {String(b.preview).slice(0, 60)}</span> : null}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
 
           {/* Her stated reason for silence — or what she said instead */}
           {innerWhy && (

@@ -3342,9 +3342,15 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
 
     // Direct Cortana voice speech hook: speaks immediately via authentic Cortana neural voice pipeline
     const onVizSpeak = (e: Event) => {
-      const text = (e as CustomEvent).detail;
-      if (typeof text !== 'string' || !text.trim() || cancelled) return;
-      vsRef.current.speakStreamSentence(text.trim(), true, { voice: 'cortana', speed: 1.0 });
+      const detail = (e as CustomEvent).detail;
+      const text = typeof detail === 'string' ? detail : String(detail?.text || '');
+      const emotion = typeof detail === 'object' && detail ? String(detail.emotion || '') : '';
+      if (!text.trim() || cancelled) return;
+      // Her emotion palette → cloned performance voices. The TTS handler
+      // resolves cortana_<emotion> to the matching safetensors embedding.
+      const HER_EMOTIONS = new Set(['tender', 'intimate', 'warm', 'curious', 'playful', 'excited', 'urgent', 'weary', 'reflective', 'calm']);
+      const voice = emotion && HER_EMOTIONS.has(emotion.toLowerCase()) ? `cortana_${emotion.toLowerCase()}` : 'cortana';
+      vsRef.current.speakStreamSentence(text.trim(), true, { voice, speed: 1.0 });
     };
     window.addEventListener('cortex-viz-speak', onVizSpeak);
 
