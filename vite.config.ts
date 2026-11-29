@@ -20329,6 +20329,30 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
         // same contact the panel POST produces: feed entry, autobiographical
         // memory, unheard-contact drive erosion. Dedupe via snowflake ids.
         const innerVoiceDiscordStateFile = path.join(discordDir, 'inner-voice-seen.json');
+        // Voice-note transcription: Discord voice messages arrive as audio
+        // attachments with empty content. Download the CDN file and run it
+        // through the local STT chain (Groq whisper → parakeet → whisper.cpp)
+        // so she hears him the same as she reads him.
+        const transcribeDiscordAudio = async (url: string, contentType: string): Promise<string | null> => {
+          try {
+            const audio = await fetch(url, { signal: AbortSignal.timeout(15000) });
+            if (!audio.ok) return null;
+            const buf = Buffer.from(await audio.arrayBuffer());
+            if (buf.length < 500) return null;
+            const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 5173;
+            const r = await fetch(`http://127.0.0.1:${port}/api/cortex/stt`, {
+              method: 'POST',
+              headers: { 'Content-Type': contentType || 'audio/ogg' },
+              body: buf,
+              signal: AbortSignal.timeout(30000),
+            });
+            if (!r.ok) return null;
+            const j: any = await r.json().catch(() => ({}));
+            const t = String(j?.transcript || '').trim();
+            return t || null;
+          } catch { return null; }
+        };
+
         const pollInnerVoiceDiscord = async () => {
           try {
             const cid = discordChannels.inbox;
@@ -20337,16 +20361,34 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             const arr: any[] = Array.isArray(msgs) ? msgs : [];
             let seen = new Set<string>();
             try { seen = new Set<string>((JSON.parse(fsSync.readFileSync(innerVoiceDiscordStateFile, 'utf8'))?.seen || []) as string[]); } catch { }
-            const fresh: { id: string; text: string; author: string }[] = [];
+            const fresh: { id: string; text: string; author: string; audioUrl?: string | null; audioType?: string }[] = [];
             for (const m of arr) {
               const id = String(m?.id || '');
               if (!id || seen.has(id) || m?.author?.bot) continue;
               const text = String(m?.content || '').trim();
-              if (text.length < 2) continue;
-              fresh.push({ id, text: text.slice(0, 500), author: String(m?.author?.username || 'operator') });
+              const audio = (Array.isArray(m?.attachments) ? m.attachments : [])
+                .find((a: any) => /^audio\//.test(String(a?.content_type || '')) && a?.url);
+              if (text.length < 2 && !audio) continue;
+              fresh.push({
+                id, text: text.slice(0, 500),
+                author: String(m?.author?.username || 'operator'),
+                audioUrl: audio?.url || null,
+                audioType: String(audio?.content_type || 'audio/ogg'),
+              });
             }
             if (!fresh.length) return;
             for (const f of fresh) {
+              // Voice note: empty content + audio attachment → transcribe
+              // first so the whole pipeline (devin routing, her contact
+              // ledger, direct reply) sees the words, not the silence.
+              if (!f.text && f.audioUrl) {
+                const tr = await transcribeDiscordAudio(f.audioUrl, f.audioType || 'audio/ogg');
+                if (tr) {
+                  f.text = tr;
+                  console.info(`[inner-voice] discord voice note transcribed (${tr.length}ch): "${tr.slice(0, 80)}"`);
+                }
+              }
+              if (f.text.length < 2) continue;
               // "!devin …" / "devin: …" / "@devin …" is addressed to me, not
               // her — route to a real Devin session instead of her contact
               // pipeline. Task-shaped text files a governance proposal.
