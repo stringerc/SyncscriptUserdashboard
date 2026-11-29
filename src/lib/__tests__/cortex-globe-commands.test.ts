@@ -137,6 +137,18 @@ describe('parseMapCommand — hardening', () => {
     expect(cmd2?.type).toBe('place-details');
   });
 
+  it('bare "recommend" without a geo anchor is advice, not place intel', () => {
+    // Regression: "what would you recommend..." used to parse as
+    // place-details and dead-end on "globe isn't running".
+    expect(parseMapCommand('if i was to ask you what would you recommend to make yourself top tier elite .01% eons beyond eons ahead of its time, what would you say?')).toBeNull();
+    expect(parseMapCommand('what would you recommend for my resume')).toBeNull();
+    expect(parseMapCommand('can you recommend a good book')).toBeNull();
+    // With a geo anchor it IS place intent again.
+    const cmd = parseMapCommand('what do you recommend in austin');
+    expect(cmd?.type).toBe('place-details');
+    if (cmd?.type === 'place-details') expect(cmd.place?.toLowerCase()).toContain('austin');
+  });
+
   it('pin-verbed place nouns stay annotation intent', () => {
     expect(parseMapCommand('pin a restaurant in downtown')?.type).not.toBe('place-search');
     expect(parseMapCommand('drop a pin on the burger place')?.type).not.toBe('place-search');

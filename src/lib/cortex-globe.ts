@@ -549,8 +549,14 @@ const PLACE_SEARCH_RE =
 // Place details: "reviews for LR Burger", "is the diner in duluth any good",
 // "what do people say about that taco place". Keyword presence + subject
 // extraction; a trailing "in/near <place>" splits anchor from subject.
-const PLACE_REVIEW_HINT_RE =
-  /\b(?:reviews?|ratings?|rated|recommend(?:ed|ations?)?|any\s+good|worth\s+(?:it|a\s+visit|visiting|eating|trying)|how\s+(?:is|are)\s+\S+\s+(?:rated|reviewed)|what\s+do\s+people\s+say)\b/i;
+const PLACE_REVIEW_STRONG_RE =
+  /\b(?:reviews?|ratings?|rated|any\s+good|worth\s+(?:it|a\s+visit|visiting|eating|trying)|how\s+(?:is|are)\s+\S+\s+(?:rated|reviewed)|what\s+do\s+people\s+say)\b/i;
+// Bare "recommend" is advice-shaped, not place-shaped — "what would you
+// recommend to make yourself elite" must reach the LLM, not the globe.
+// It only counts as place-review intent with a geo anchor present
+// ("...in austin", "near me").
+const PLACE_REVIEW_RECOMMEND_RE = /\brecommend(?:ed|ations?)?\b/i;
+const PLACE_GEO_ANCHOR_RE = /\b(?:in|near|around|by|close\s+to)\s+\S/i;
 const PLACE_PIN_GUARD_RE =
   /^(?:(?:can|could|would|will)\s+you\s+|please\s+)?(?:drop|pin|mark|flag|stick|plant)\b|\b(?:drop|put|place|stick)\s+(?:a\s+|the\s+)?pin\b/i;
 
@@ -669,7 +675,7 @@ export function parseMapCommand(text: string): MapCommand | null {
   // Pin-verbed utterances are excluded — "pin a restaurant in downtown" is
   // annotation intent, not a search.
   if (!PLACE_PIN_GUARD_RE.test(t)) {
-    if (PLACE_REVIEW_HINT_RE.test(t)) {
+    if (PLACE_REVIEW_STRONG_RE.test(t) || (PLACE_REVIEW_RECOMMEND_RE.test(t) && PLACE_GEO_ANCHOR_RE.test(t))) {
       // Strip leading question/command scaffolding, keep the subject.
       const subject = t
         .replace(/^(?:hey|hi|hello|ok|okay)?\s*cortex[,:\s]*/i, '')
