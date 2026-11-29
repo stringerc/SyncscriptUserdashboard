@@ -3398,10 +3398,33 @@ function apiProxyPlugin(): Plugin {
         }
       };
 
+      // Sleep-time dataset build for parametric consolidation — the ONLY
+      // automated step. Training, eval, approval, and adapter swaps stay
+      // manual/host-gated (tools/cortex-lora/README.md). Runs once per
+      // sleep cycle, fire-and-forget, marker-file deduped.
+      const buildLoraDataset = (sleepCycle: number) => {
+        try {
+          const marker = path.join(process.cwd(), '.cortex-runtime', 'lora-dataset-last-cycle');
+          const last = Number(fsSync.existsSync(marker) ? fsSync.readFileSync(marker, 'utf8').trim() : 0) || 0;
+          if (sleepCycle <= last) return;
+          const py = path.join(process.cwd(), 'tools', 'cortex-lora', '.venv', 'bin', 'python');
+          const script = path.join(process.cwd(), 'tools', 'cortex-lora', 'build_dataset.py');
+          if (!fsSync.existsSync(py) || !fsSync.existsSync(script)) return;
+          const child = spawn(py, [script, '--out', path.join('tools', 'cortex-lora', '_data')], {
+            cwd: process.cwd(), stdio: 'ignore',
+          });
+          child.on('exit', (code) => {
+            if (code === 0) { try { fsSync.writeFileSync(marker, String(sleepCycle)); } catch { } }
+          });
+          child.on('error', () => { });
+        } catch { /* dataset build is best-effort sleep work */ }
+      };
+
       try {
         getConsciousOrchestrator().getAutonomousConsciousness().setSleepWorkListener((ctx) => {
           void reviseBeliefs(ctx);
           void calibrateSelf(ctx);
+          buildLoraDataset(ctx.sleepCycle);
         });
       } catch { }
 
