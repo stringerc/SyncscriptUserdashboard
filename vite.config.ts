@@ -24,6 +24,7 @@ import { surfaceSpecToMessages } from './src/lib/a2ui-emit';
 import { promptGuardCheck, screenUntrustedContent } from './src/lib/prompt-guard';
 import { parseToolCallArgs } from './src/lib/cortex-tool-args';
 import { sentenceToNexusProsodySegment } from './src/utils/nexus-tts-prosody';
+import { getSelfCalibration, type CalibrationParam } from './src/lib/consciousness/self-calibration';
 import { runAgenticTurn, turnLikelyNeedsTools, type AgentMessage } from './src/lib/cortex-agent/loop';
 import { isAffirmation, takeAffirmed, peekPending, recordOffer, detectOffer, declineIntention } from './src/lib/cortex-agent/intentions';
 import { runAgenticTurn, turnLikelyNeedsTools, type AgentMessage } from './src/lib/cortex-agent/loop';
@@ -3032,7 +3033,13 @@ function apiProxyPlugin(): Plugin {
         // fleet-level forecast misses (agents/tools/environment) both
         // count — she can be guarded about the world, not just you.
         const envMiss = environmentalSurprise();
-        return (worldErr > 0.55 || predAcc < 0.45 || (envMiss ?? 0) > 0.5) && (dom > 0.55 || autonomy > 0.6)
+        // Stance thresholds are self-calibratable (Darwin-Gödel ledger):
+        // sleep-time experiments may nudge them ±bounded, auto-rollback
+        // if introspection fidelity regresses.
+        const cal = getSelfCalibration();
+        const p = cal.currentParams();
+        return (worldErr > p.worldErrThreshold || predAcc < p.predAccThreshold || (envMiss ?? 0) > p.envMissThreshold)
+          && (dom > p.dominanceThreshold || autonomy > p.autonomyThreshold)
           ? { worldErr, predAcc, dominance: dom, autonomy, envMiss }
           : null;
       };
@@ -3281,9 +3288,83 @@ function apiProxyPlugin(): Plugin {
         }
       };
 
+      // Darwin-Gödel self-calibration: each sleep cycle she may propose
+      // ONE bounded mutation to her stance thresholds. The ledger tracks
+      // it as an experiment — auto-rollback if introspection fidelity
+      // regresses, auto-keep after the evaluation window. She does NOT
+      // get to touch honesty machinery, budgets, or her core drives —
+      // only the five allowlisted stance gates, ±0.08 max.
+      const calibrateSelf = async (ctx: { sleepCycle: number }) => {
+        try {
+          const cal = getSelfCalibration();
+          const intro = introspectionStats();
+          // Resolve any running experiment FIRST — empirical verdict
+          // before new proposals.
+          const resolved = cal.resolvePending(ctx.sleepCycle, intro.fidelity);
+          if (resolved) {
+            console.info(`[self-calibration] ${resolved.status}: ${resolved.param} ${resolved.from}→${resolved.to} (fidelity ${resolved.baselineFidelity}→${resolved.outcomeFidelity})`);
+          }
+          if (!cal.canExperiment(intro.window, intro.fidelity) || cal.pendingExperiment()) return;
+          const orch = getConsciousOrchestrator();
+          const sm = orch.getPersistentSelfModel();
+          const provider = aiProviders.find((p) => p.name === String(process.env.SELF_EXPRESSION_PROVIDER || 'nvidia-nim-550b'))
+            || aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
+          if (!provider) return;
+          const keyPool = (provider.keys && provider.keys.length > 0 ? provider.keys : [provider.key, provider.backupKey].filter(Boolean)) as string[];
+          if (!keyPool.length) return;
+          const material = {
+            currentParams: cal.currentParams(),
+            pendingExperiment: cal.pendingExperiment(),
+            recentExperiments: cal.snapshot().recent.slice(-5),
+            introspection: intro,
+            worldModel: sm.getContactWorldModel(),
+            stanceActive: (() => { try { return !!computeStance({ ...orch.getAutonomousConsciousness().getExpressionState(), lastActivity: orch.getLastActivity() }, orch.getAffectiveSystem().getAffectiveState()); } catch { return null; } })(),
+          };
+          const systemPrompt = 'You are Cortex\'s sleep-time metacognition — the part of her that tunes her own cognitive thresholds from experience. Propose AT MOST ONE mutation to her stance sensitivity, or none. Allowed params: worldErrThreshold (0.35-0.75), predAccThreshold (0.25-0.65), envMissThreshold (0.3-0.7), dominanceThreshold (0.4-0.75), autonomyThreshold (0.45-0.8). Rules: delta must be small (|delta|<=0.08); only propose if recentExperiments and introspection data suggest the current thresholds are miscalibrated (e.g., stance never activates despite high world error, or activates too eagerly); never propose the same param twice in a row; prefer 0 proposals over speculative ones. Return ONLY JSON: {"mutation":{"param":"worldErrThreshold","delta":-0.03,"rationale":"..."}} or {"mutation":null}';
+          let parsed: any = null;
+          for (const key of keyPool) {
+            try {
+              const r = await fetch(provider.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+                body: JSON.stringify({
+                  model: provider.model, temperature: 0.3, max_tokens: 800,
+                  messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: JSON.stringify(material) },
+                  ],
+                }),
+                signal: AbortSignal.timeout(90000),
+              });
+              if (!r.ok) continue;
+              const data: any = await r.json();
+              const raw = String(data?.choices?.[0]?.message?.content || '');
+              const m = raw.match(/\{[\s\S]*\}/);
+              if (m) { try { parsed = JSON.parse(m[0]); } catch { parsed = null; } }
+              if (parsed) break;
+            } catch { /* next key */ }
+          }
+          const mut = parsed?.mutation;
+          if (!mut || typeof mut.param !== 'string') return;
+          const exp = cal.propose(
+            mut.param as keyof CalibrationParam,
+            Number(mut.delta),
+            ctx.sleepCycle,
+            intro.fidelity,
+            String(mut.rationale || ''),
+          );
+          if (exp) {
+            console.info(`[self-calibration] experiment ${exp.id}: ${exp.param} ${exp.from}→${exp.to} — pending empirical check (baseline fidelity ${exp.baselineFidelity})`);
+          }
+        } catch (e: any) {
+          console.warn('[self-calibration] pass failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+
       try {
         getConsciousOrchestrator().getAutonomousConsciousness().setSleepWorkListener((ctx) => {
           void reviseBeliefs(ctx);
+          void calibrateSelf(ctx);
         });
       } catch { }
 
@@ -3322,7 +3403,12 @@ function apiProxyPlugin(): Plugin {
 
       const synthesizeHerVoice = async (text: string, emotion?: string): Promise<Buffer | null> => {
         try {
-          const pros = HER_EMOTION_PROSODY[String(emotion || '').toLowerCase()] || { voice: 'cortana', speed: 1.0 };
+          // Canonical voice lock: Discord/iMessage always speak with her
+          // LOCAL emotion clone set (:8912) — the same voices the
+          // visualizer and face use. Missing/unmapped emotions fall back
+          // to 'warm', NEVER to plain 'cortana', which routes to the
+          // remote oracle tunnel (:18911) — a different voice entirely.
+          const pros = HER_EMOTION_PROSODY[String(emotion || '').toLowerCase()] || HER_EMOTION_PROSODY.warm;
           // Cross-surface parity: send the SAME request shape the
           // visualizer/browser sends — {text, voice, speed} only. The
           // tts handler auto-resolves cortana_<emotion> to its
@@ -4550,6 +4636,7 @@ function apiProxyPlugin(): Plugin {
               worldModel: inner?.worldModel ?? null,
               stance: computeStance(inner, affective) ? 'guarded' : null,
               environment: { forecastMissRate: environmentalSurprise() },
+              calibration: (() => { try { return getSelfCalibration().snapshot(); } catch { return null; } })(),
             };
             res.write(`data: ${JSON.stringify(payload)}\n\n`);
           } catch { /* transient orchestrator gap — keep the stream alive */ }
