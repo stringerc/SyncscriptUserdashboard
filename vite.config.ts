@@ -2983,7 +2983,13 @@ function apiProxyPlugin(): Plugin {
           if ((inner.capabilityGaps || []).length > 0) auditActive.push('capability');
         } catch { return NONE; }
         if (!inner) return NONE;
-        const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
+        // Her inner voice runs on the deepest reasoner available —
+        // SELF_EXPRESSION_PROVIDER overrides by provider name; default is
+        // the 550B ultra reasoner, falling back to the first OpenAI-
+        // protocol provider if it isn't configured.
+        const preferredName = String(process.env.SELF_EXPRESSION_PROVIDER || 'nvidia-nim-550b');
+        const provider = aiProviders.find((p) => p.name === preferredName)
+          || aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
         if (!provider) return { ...NONE, why: 'no provider' };
         const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
         let res: any = null;
