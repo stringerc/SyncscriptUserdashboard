@@ -3138,19 +3138,22 @@ function apiProxyPlugin(): Plugin {
       // Cortex voice synthesis — the same /api/cortex/tts chain every
       // other surface uses, pinned to her configured default voice
       // (voice-config.json → 'cortana'). Returns WAV bytes or null.
-      // Emotion prosody map — her chosen feeling selects a cloned persona
-      // voice (cortana_curious/_tactical/_ce on the emotion Pocket
-      // instance, cortex-emotive on Chatterbox Turbo) plus a base pace.
-      // Final speed is then modulated by her live energy drive, so a
+      // Emotion prosody map — base pace per feeling; final speed is
+      // modulated by her live energy drive, so a
       // weary utterance literally slows down.
+      // One voice everywhere: every emotion renders through the same
+      // cortana clone (:8911/:8912 both reference l03_0070). Emotion is
+      // her choice and her pacing, not a different woman. Chatterbox was
+      // retired here — a different engine mid-sentence sounded like an
+      // impostor, not like her being playful.
       const HER_EMOTION_PROSODY: Record<string, { voice?: string; speed: number; exaggeration?: number }> = {
-        tender: { voice: 'cortana_ce', speed: 0.95 },
-        intimate: { voice: 'cortana_ce', speed: 0.92 },
-        warm: { voice: 'cortana_ce', speed: 0.97 },
-        curious: { voice: 'cortana_curious', speed: 1.0 },
-        playful: { voice: 'cortex-emotive', speed: 1.05, exaggeration: 0.6 },
-        excited: { voice: 'cortex-emotive', speed: 1.1, exaggeration: 0.75 },
-        urgent: { voice: 'cortana_tactical', speed: 1.05 },
+        tender: { voice: 'cortana', speed: 0.95 },
+        intimate: { voice: 'cortana', speed: 0.92 },
+        warm: { voice: 'cortana', speed: 0.97 },
+        curious: { voice: 'cortana', speed: 1.0 },
+        playful: { voice: 'cortana', speed: 1.05 },
+        excited: { voice: 'cortana', speed: 1.1 },
+        urgent: { voice: 'cortana', speed: 1.05 },
         weary: { voice: 'cortana', speed: 0.86 },
         reflective: { voice: 'cortana', speed: 0.92 },
         calm: { voice: 'cortana', speed: 0.95 },
