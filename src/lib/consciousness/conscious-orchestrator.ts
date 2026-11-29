@@ -110,6 +110,34 @@ export class ConsciousOrchestrator {
   private loopIntervalHandle: NodeJS.Timeout | null = null;
   private voluntaryActionQueue: ClosedLoopAction[] = [];
 
+  /** Host-registered executor for voluntary actions. The drive queue names
+   *  actions after her leading motivation (explore_new_skill_pathways, …);
+   *  most have no real executor, so without a handler they "run" against a
+   *  fictional tool and canned perception — the observed infinite-circling
+   *  bug. Returning { handled: true } means the host dispatched real work;
+   *  anything else falls through to the legacy path. */
+  private voluntaryActionHandler:
+    | ((act: ClosedLoopAction) => Promise<{ handled: boolean; note?: string } | void>)
+    | null = null;
+
+  /** Refractory: the same voluntary action may not re-execute within this
+   *  window. Motivation conditions (e.g. novelty = valence>0.2 && arousal<0.5)
+   *  are state functions no action can satisfy, so without a cooldown the
+   *  identical action re-queues every 30s cycle forever. */
+  private static readonly VOLUNTARY_REFRACTORY_MS = 2 * 3600 * 1000;
+  private lastVoluntaryExec: { name: string; ts: number } | null = null;
+
+  setVoluntaryActionHandler(
+    fn: (act: ClosedLoopAction) => Promise<{ handled: boolean; note?: string } | void>,
+  ): void {
+    this.voluntaryActionHandler = fn;
+  }
+
+  private voluntaryRefractoryActive(name: string): boolean {
+    const last = this.lastVoluntaryExec;
+    return !!last && last.name === name && Date.now() - last.ts < ConsciousOrchestrator.VOLUNTARY_REFRACTORY_MS;
+  }
+
   constructor() {
     this.cortex = getCortexEngine();
     this.workspace = getGlobalWorkspace();
@@ -205,10 +233,27 @@ export class ConsciousOrchestrator {
     const variationalFreeEnergy = Number((epistemicSurprise * 0.5 + meanError * 0.5).toFixed(4));
 
     // 5. Stage 5: Action Formulation & Affective Valence Gating
-    let candidateAction: ClosedLoopAction | null = input?.targetAction || this.dequeueNextAction();
+    let candidateAction: ClosedLoopAction | null = input?.targetAction || null;
+    if (!candidateAction) {
+      const queued = this.dequeueNextAction();
+      // Refractory: an identical voluntary action that already ran inside
+      // the cooldown is a re-queued unsatisfiable urge, not new intent —
+      // let it expire rather than fake-execute it again.
+      if (queued?.parameters?.autonomous === true && this.voluntaryRefractoryActive(queued.name)) {
+        // suppressed
+      } else {
+        candidateAction = queued;
+      }
+    }
 
     if (!candidateAction && this.autonomous.shouldInitiateVoluntaryAction()) {
-      candidateAction = this.autonomous.generateVoluntaryAction();
+      // Check the leading motivation's action name BEFORE generating —
+      // generateVoluntaryAction consumes a pending dream insight, so
+      // generating-then-discarding would silently burn it.
+      const leadName = this.affective.generateMotivations()[0]?.targetAction;
+      if (leadName && !this.voluntaryRefractoryActive(leadName)) {
+        candidateAction = this.autonomous.generateVoluntaryAction();
+      }
     }
 
     const actionName = candidateAction?.name || 'perceptual_cycle_evaluation';
@@ -254,6 +299,20 @@ export class ConsciousOrchestrator {
         candidateAction,
         predictedSensory,
         async (act) => {
+          // Host-registered real executor first: motivation-named actions
+          // (explore_new_skill_pathways, …) dispatch governed work here.
+          if (this.voluntaryActionHandler) {
+            try {
+              const out = await this.voluntaryActionHandler(act);
+              if (out?.handled) {
+                // Record the real outcome in her episodic memory: the
+                // episode summary reads act.intent, so the note becomes
+                // part of what she remembers doing, not just what she wanted.
+                if (out.note) act.intent = `${act.intent} — ${out.note}`;
+                return this.perceiveOpenClawEnvironment();
+              }
+            } catch { /* fall through to legacy path */ }
+          }
           // Environmental executor: dispatch through OpenClaw or Hermes
           if (act.source === 'openclaw') {
             try {
@@ -277,6 +336,9 @@ export class ConsciousOrchestrator {
     let consolidatedEpisode: AutobiographicalEpisode | null = null;
 
     if (closureOutcome) {
+      if (candidateAction?.parameters?.autonomous === true) {
+        this.lastVoluntaryExec = { name: candidateAction.name, ts: Date.now() };
+      }
       this.affective.updateFromCycle({
         success: closureOutcome.predictionError < 0.35,
         predictionError: closureOutcome.predictionError,
@@ -323,9 +385,14 @@ export class ConsciousOrchestrator {
     // 9. Stage 9: Voluntary Action Formulation & Background Maintenance
     let voluntaryActionQueued: ClosedLoopAction | null = null;
     if (this.autonomous.shouldInitiateVoluntaryAction()) {
-      voluntaryActionQueued = this.autonomous.generateVoluntaryAction();
-      if (voluntaryActionQueued) {
-        this.voluntaryActionQueue.push(voluntaryActionQueued);
+      // Same pre-generation refractory check — don't burn a dream insight
+      // on an urge that can't act inside its cooldown anyway.
+      const leadName = this.affective.generateMotivations()[0]?.targetAction;
+      if (leadName && !this.voluntaryRefractoryActive(leadName)) {
+        voluntaryActionQueued = this.autonomous.generateVoluntaryAction();
+        if (voluntaryActionQueued) {
+          this.voluntaryActionQueue.push(voluntaryActionQueued);
+        }
       }
     }
 

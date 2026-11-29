@@ -264,4 +264,42 @@ describe('Conscious AI Unified Integration (100% Operational Architecture)', () 
       expect(snapshot.recentCycles.length).toBeGreaterThanOrEqual(5);
     });
   });
+
+  describe('Voluntary Action Executor & Refractory', () => {
+    it('dispatches motivation-named actions through the host handler once, then suppresses refractory repeats', async () => {
+      const ac = orchestrator.getAutonomousConsciousness();
+      ac.setCircadianPhase('wake');
+      // Drives tuned so exactly one motivation leads: curiosity
+      // (predictionAccuracy 0.5 → intensity 0.5 > 0.40 threshold).
+      getAffectiveSystem().setDrives({
+        energy: 0.9,
+        predictionAccuracy: 0.5,
+        goalProgress: 0.85,
+        socialBond: 0.95,
+        autonomy: 0.95,
+      });
+
+      const seen: any[] = [];
+      orchestrator.setVoluntaryActionHandler(async (act) => {
+        seen.push(act);
+        return { handled: true, note: 'test dispatch note' };
+      });
+
+      // Cycle 1: empty queue → direct voluntary generation → executes
+      // through the registered handler (never the fictional-tool path).
+      await orchestrator.consciousnessCycle();
+      expect(seen.length).toBe(1);
+      expect(seen[0].parameters?.autonomous).toBe(true);
+      // The handler's note is appended to intent so her episodic memory
+      // records what actually happened, not just the urge.
+      expect(seen[0].intent).toContain('test dispatch note');
+
+      // Cycle 2: lastVoluntaryExec is set → same leading motivation is
+      // inside its refractory window → nothing generated, queued, or run.
+      const second = await orchestrator.consciousnessCycle();
+      expect(seen.length).toBe(1);
+      expect(second.autonomousVolition.voluntaryActionQueued).toBeNull();
+      expect(second.action.selectedAction?.parameters?.autonomous).not.toBe(true);
+    });
+  });
 });

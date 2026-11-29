@@ -4202,6 +4202,60 @@ function apiProxyPlugin(): Plugin {
       }, 5 * 60 * 1000) as any;
       noveltyExplorer.unref?.();
 
+      // ── Voluntary-action executor: real outlets for drive-named actions ──
+      // The consciousness loop queues actions named after her leading
+      // motivation (explore_new_skill_pathways, …). Most have no executor —
+      // unhandled names still fall through to the legacy path, but this one
+      // gets real work: an open capability gap becomes a scout novelty_probe
+      // through the same governed/evidence-gated path as gap auto-probes,
+      // under the shared novelty budget (≤8/day, ≥3h apart). This is what
+      // turns "part of me keeps circling explore_new_skill_pathways" from a
+      // report of a spinning queue into actual exploration.
+      getConsciousOrchestrator().setVoluntaryActionHandler(async (act: any) => {
+        try {
+          if (act?.name !== 'explore_new_skill_pathways') return { handled: false };
+          const day = new Date().toISOString().slice(0, 10);
+          const st = noveltyDispatchState();
+          const countToday = st.day === day ? Number(st.count) || 0 : 0;
+          if (countToday >= 8 || Date.now() - Number(st.lastTs || 0) < 3 * 3600 * 1000) {
+            return { handled: true, note: 'novelty dispatch budget spent — urge noted, deferred to next window' };
+          }
+          // Prefer her own stated wants as probe seeds — an open capability
+          // gap is better exploration material than a generated question.
+          const sm = getConsciousOrchestrator().getPersistentSelfModel();
+          const gap = (sm.getCapabilityGaps?.() || [])
+            .filter((g: any) => g.status === 'open')
+            .sort((a: any, b: any) => (b.timesNoticed - a.timesNoticed) || (b.lastNoticedTs - a.lastNoticedTs))[0];
+          let query = gap ? String(gap.want || '').slice(0, 120) : '';
+          let gapKey = '';
+          if (query) {
+            gapKey = capabilityGapKey(query);
+            if (!claimGapProbe(`volition:${gapKey}`)) query = '';
+          }
+          if (!query) {
+            const ac = getConsciousOrchestrator().getAutonomousConsciousness();
+            const inner = {
+              ...ac.getExpressionState(),
+              recentlySaid: innerVoiceFeed(200).filter((i: any) => i?.dir === 'her').slice(-10).map((i: any) => String(i.text || '').slice(0, 120)),
+            };
+            query = (await generateCuriosityProbe(inner)) || '';
+          }
+          if (!query) return { handled: true, note: 'no probe query available this cycle' };
+          const res = agentRuntime.submitTask('scout' as any, 'novelty_probe',
+            `Voluntary exploration: ${query.slice(0, 80)}`,
+            { query, depth: 1, voluntaryDrive: true, ...(gapKey ? { investigation: 'capability-gap', gapKey } : {}) });
+          if (res?.ok) {
+            saveNoveltyDispatchState({ day, count: countToday + 1, lastTs: Date.now(), lastQuery: query });
+            console.info(`[volition] explore_new_skill_pathways → scout novelty_probe: "${query.slice(0, 60)}" (${res.task?.id})`);
+            return { handled: true, note: `dispatched scout probe: "${query.slice(0, 80)}"` };
+          }
+          return { handled: true, note: 'probe dispatch rejected by task governor' };
+        } catch {
+          return { handled: false };
+        }
+      });
+      console.info('[volition] voluntary-action executor armed — explore_new_skill_pathways dispatches real scout probes');
+
       // ── Skill compilation drain ──
       // Successful curiosity-driven tasks compile into her acquired-skills
       // repertoire (persisted in the self-model). The MicroPsi loop closes:
