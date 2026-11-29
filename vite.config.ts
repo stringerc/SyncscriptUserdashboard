@@ -212,6 +212,7 @@ import { getInteroceptiveState } from './src/lib/cortex-agent/interoceptive';
 import { createProvenanceStripper } from './src/lib/cortex-agent/provenance-tags';
 import { getConsciousOrchestrator } from './src/lib/consciousness/conscious-orchestrator';
 import { CAPABILITY_CATALOG, detectCapabilityGap, capabilityGapKey } from './src/lib/consciousness/capability-manifest';
+import { summaryAdmitsIrrelevance } from './src/lib/consciousness/persistent-self-model';
 import { inferWeight } from './src/lib/cortex-agents/registry';
 import { recordAgentOutcome } from './src/lib/cortex-agents/outcomes';
 import { archiveTask, readArchive } from './src/lib/cortex-agents/archive';
@@ -4155,7 +4156,10 @@ function apiProxyPlugin(): Plugin {
           if (selfModel) {
             const qTokens = skillTokens(query);
             const hit = selfModel.getAcquiredSkills().find((s: any) => {
-              if (!s.summary || s.evidenceQuality !== 'grounded') return false;
+              // 'grounded' grades SERP-domain relevance; the distilled
+              // summary can still admit the specific question went
+              // unanswered — those must not arm the reflex arc.
+              if (!s.summary || s.evidenceQuality !== 'grounded' || summaryAdmitsIrrelevance(s.summary)) return false;
               const sTokens = skillTokens(`${s.name} ${s.summary}`);
               const overlap = [...qTokens].filter((w) => sTokens.has(w)).length;
               return qTokens.size > 0 && overlap >= 3

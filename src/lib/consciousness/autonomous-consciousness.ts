@@ -17,6 +17,7 @@ import path from 'node:path';
 import type { ClosedLoopAction, HomeostaticDrives } from './sensorimotor-loop';
 import type { AffectiveSystem, IntrinsicMotivation, EmotionalMemoryTag } from './affective-valence';
 import type { PersistentSelfModel, AutobiographicalEpisode } from './persistent-self-model';
+import { summaryAdmitsIrrelevance } from './persistent-self-model';
 
 export type CircadianPhase = 'wake' | 'dream' | 'deep_sleep' | 'transition';
 
@@ -454,7 +455,7 @@ export class AutonomousConsciousness {
           // pre-gate skills whose distilled summaries admit irrelevance
           // get the same treatment so they can't ground speech.
           && s.evidenceQuality !== 'none'
-          && !/no relevant sources|sources? (?:were|was|are) irrelevant|could not be (?:grounded|answered)|no sources found/i.test(s.summary))
+          && !summaryAdmitsIrrelevance(s.summary))
         .slice(0, 6)
         .map((s) => ({ name: s.name, learned: String(s.summary).slice(0, 300), timesUsed: s.timesUsed ?? 0 })),
       beliefs: this.selfModel.getActiveBeliefs(8),

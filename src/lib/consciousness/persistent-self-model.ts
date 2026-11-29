@@ -1913,6 +1913,16 @@ export class PersistentSelfModel {
 
 let singletonSelfModel: PersistentSelfModel | null = null;
 
+/** Distilled probe summaries can admit the sources never answered the
+ *  question even when the SERP graded 'grounded' on domain relevance —
+ *  'the sources contain no information on X maze solving'. Such skills
+ *  must not ground speech or arm the spinal reflex arc. Single source
+ *  of truth for the irrelevance-admission check. */
+const IRRELEVANCE_ADMIT_RE = /no relevant sources|sources? (?:were|was|are|contain(?:s|ed)?) irrelevant|could not be (?:grounded|answered)|no sources found|no information|did not (?:address|cover|contain|mention|discuss|answer)|went unanswered|remains? (?:unknown|unanswered|unresolved)/i;
+export function summaryAdmitsIrrelevance(summary: string | undefined | null): boolean {
+  return typeof summary === 'string' && IRRELEVANCE_ADMIT_RE.test(summary);
+}
+
 export function getPersistentSelfModel(): PersistentSelfModel {
   if (!singletonSelfModel) {
     singletonSelfModel = new PersistentSelfModel();
