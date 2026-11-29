@@ -3595,7 +3595,11 @@ function apiProxyPlugin(): Plugin {
         const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
         if (!provider) return extractSkillSummary(raw);
         const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
-        const rawText = typeof raw === 'string' ? raw : JSON.stringify(raw || '').slice(0, 3000);
+        // Prefer the scout's written brief — JSON.stringify order puts it
+        // last and a 3000-char slice can cut it off entirely.
+        const rr: any = raw;
+        const rawText = (typeof rr === 'object' && rr && typeof rr.brief === 'string' ? rr.brief : '')
+          || (typeof raw === 'string' ? raw : JSON.stringify(raw || '').slice(0, 3000));
         for (const k of keyPool) {
           try {
             const r = await fetch(provider.url, {
@@ -3694,6 +3698,47 @@ function apiProxyPlugin(): Plugin {
                 .catch(() => { })
                 .finally(() => skillDrainPending.delete(skillId));
             }
+          }
+          // Archive fallback: probes old enough to fall out of the
+          // 200-task snapshot still have full records (query + result)
+          // in task-archive.jsonl. One scan per drain tick, only while
+          // summary-less skills remain.
+          const archiveAttempted = (globalThis as any).__skillArchiveAttempted
+            ?? ((globalThis as any).__skillArchiveAttempted = new Set<string>());
+          const needsArchive = selfModel.getAcquiredSkills()
+            .filter((s: any) => !s.summary && !skillDrainPending.has(s.id) && !archiveAttempted.has(s.id));
+          if (needsArchive.length) {
+            try {
+              const archivePath = path.join(process.cwd(), '.cortex-runtime', 'task-archive.jsonl');
+              if (existsSync(archivePath)) {
+                const wanted = new Map(needsArchive.map((s: any) => [String(s.sourceTaskId || s.id.replace(/^skill-/, '')), s]));
+                for (const line of readFileSync(archivePath, 'utf8').split('\n')) {
+                  if (!line) continue;
+                  for (const [taskId, skill] of wanted) {
+                    if (!line.includes(`"id":"${taskId}"`)) continue;
+                    archiveAttempted.add(skill.id);
+                    wanted.delete(taskId);
+                    try {
+                      const rec = JSON.parse(line);
+                      if (rec.status !== 'completed' || !rec.result) break;
+                      const q = String(rec.input?.query || rec.title || skill.name).slice(0, 120);
+                      skillDrainPending.add(skill.id);
+                      void distillProbeFinding(q, rec.result)
+                        .then((summary) => {
+                          if (summary) {
+                            selfModel.backfillSkillSummary(skill.id, summary);
+                            console.info(`[skills] backfilled archive finding for ${skill.id}: "${q.slice(0, 60)}"`);
+                          }
+                        })
+                        .catch(() => { })
+                        .finally(() => skillDrainPending.delete(skill.id));
+                    } catch { }
+                    break;
+                  }
+                  if (!wanted.size) break;
+                }
+              }
+            } catch { }
           }
         } catch { }
       }, 5 * 60 * 1000) as any;

@@ -1106,6 +1106,19 @@ const radarSweep = makeRadarSweepWorker({
   },
 });
 
+// Scraped engines treat a leading interrogative as the search term —
+// "Can mycelial networks…" returns dictionary entries for "can".
+// Strip question scaffolding so the content words drive retrieval.
+function searchableQuery(q: string): string {
+  let s = q.trim().replace(/\?+$/, '');
+  for (let i = 0; i < 3; i++) {
+    const next = s.replace(/^(how|what|why|when|where|which|who|whom|whose|can|could|do|does|did|are|is|was|were|will|would|should|may|might|must)\s+/i, '');
+    if (next === s) break;
+    s = next;
+  }
+  return s.trim() || q.trim();
+}
+
 const scoutWorker: WorkerHandler = async (ctx) => {
   const kind = ctx.task.kind || 'research';
   if (kind === 'repo_scan') return repoScanWorker(ctx);
@@ -1119,7 +1132,7 @@ const scoutWorker: WorkerHandler = async (ctx) => {
   if (!query) throw new Error('scout research requires input.query');
 
   ctx.progress(0.15);
-  const results = await webSearch(query, 6);
+  const results = await webSearch(searchableQuery(query), 6);
   if (!results.length) throw new Error('web_search returned no results');
   ctx.progress(0.35);
 
