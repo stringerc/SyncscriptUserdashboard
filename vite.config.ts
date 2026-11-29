@@ -3620,12 +3620,18 @@ function apiProxyPlugin(): Plugin {
         } catch { /* dataset build is best-effort sleep work */ }
       };
 
+      // One sleep-work pass, shared by the circadian listener and the
+      // on-demand /api/cortex/self/sleep-work endpoint — same material,
+      // same gates, just triggered by her schedule or by request.
+      const sleepWorkPass = async (ctx: { dreamNarratives: string[]; episodes: any[]; sleepCycle: number }) => {
+        await Promise.allSettled([reviseBeliefs(ctx), calibrateSelf(ctx)]);
+        buildLoraDataset(ctx.sleepCycle);
+        runEvalGate(ctx.sleepCycle);
+      };
+
       try {
         getConsciousOrchestrator().getAutonomousConsciousness().setSleepWorkListener((ctx) => {
-          void reviseBeliefs(ctx);
-          void calibrateSelf(ctx);
-          buildLoraDataset(ctx.sleepCycle);
-          runEvalGate(ctx.sleepCycle);
+          void sleepWorkPass(ctx);
         });
       } catch { }
 
@@ -5281,6 +5287,37 @@ function apiProxyPlugin(): Plugin {
           }
           res.statusCode = 405;
           res.end(JSON.stringify({ error: 'GET or POST only' }));
+        } catch (e: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+        }
+      });
+
+      // ── Sleep-work on demand (/api/cortex/self/sleep-work) ──
+      // The circadian listener only fires 03:00–07:00. POST runs the SAME
+      // sleep-work pass — belief revision, self-calibration, LoRA dataset
+      // build, eval gate — against her real material (pending dream
+      // insights, recent episodes, belief ledger) at any hour. This is a
+      // power nap, not a fabricated cycle: every gate inside still applies.
+      server.middlewares.use('/api/cortex/self/sleep-work', async (req: any, res: any) => {
+        agentCors(req, res);
+        res.setHeader('Content-Type', 'application/json');
+        try {
+          if (req.method === 'GET') {
+            res.end(JSON.stringify({ ok: true, hint: 'POST to run a sleep-work pass now (belief revision + calibration + eval gate)' }));
+            return;
+          }
+          if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'GET or POST only' })); return; }
+          const sm = getConsciousOrchestrator().getPersistentSelfModel();
+          const dreamNarratives = sm.getPendingDreamInsights().map((d: any) => String(d?.narrative || '')).filter(Boolean);
+          const episodes = sm.getRecentEpisodes(8);
+          const sleepCycle = Number(sm.getBeliefLedger().sleepCycles) || 0;
+          await sleepWorkPass({ dreamNarratives, episodes, sleepCycle });
+          res.end(JSON.stringify({
+            ok: true, sleepCycle,
+            material: { dreamNarratives: dreamNarratives.length, episodes: episodes.length },
+            ledger: sm.getBeliefLedger(),
+          }));
         } catch (e: any) {
           res.statusCode = 500;
           res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
