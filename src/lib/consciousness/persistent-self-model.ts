@@ -254,6 +254,9 @@ export interface SelfModelSnapshot {
   /** Last sleep-work consolidation timestamp — survives restarts so the
    *  ~20min sleep-work cadence doesn't reset or double-fire on reboot. */
   lastSleepWorkAt?: number;
+  /** Most recent sleep cycle's dream narratives — keeps "dream-N"
+   *  belief-evidence ids resolvable after the cycle ends. */
+  lastDreamNarratives?: string[];
 }
 
 export class PersistentSelfModel {
@@ -331,6 +334,9 @@ export class PersistentSelfModel {
   private incubations = new Map<string, IncubationRecord>();
   private beliefs: BeliefRecord[] = [];
   private beliefSleepCycles = 0;
+  /** Last sleep cycle's dream narratives — persisted so belief evidenceIds
+   *  of the form "dream-N" remain resolvable after the cycle ends. */
+  private lastDreamNarratives: string[] = [];
   private lastSleepWorkAt = 0;
   private driveEvents: Array<{ kind: string; outcome: string; ts: number }> = [];
   private static readonly MAX_DRIVE_EVENTS = 100;
@@ -1055,6 +1061,46 @@ export class PersistentSelfModel {
     // never loses or double-fires the sleep-work cadence.
   }
 
+  /** Persist the latest dream narratives so "dream-N" evidence ids on
+   *  beliefs stay resolvable to the actual text after the cycle. */
+  setLastDreamNarratives(narratives: string[]): void {
+    this.lastDreamNarratives = narratives.slice(0, 8);
+  }
+  getLastDreamNarratives(): string[] { return [...this.lastDreamNarratives]; }
+
+  /** Provenance graph — ARTEX dual-graph analog. Derived on read from
+   *  relations that already exist (belief→evidence, skill→source task,
+   *  dream→source episode, incubation→proposal); no parallel store to
+   *  drift out of sync. Answers "why does she believe/know this?" with
+   *  real causal chains instead of flat summaries. */
+  getProvenanceGraph(): { nodes: Array<{ id: string; kind: string; label: string }>; edges: Array<{ from: string; to: string; type: string }> } {
+    const nodes = new Map<string, { id: string; kind: string; label: string }>();
+    const edges: Array<{ from: string; to: string; type: string }> = [];
+    const node = (id: string, kind: string, label: string) => {
+      if (!nodes.has(id)) nodes.set(id, { id, kind, label: label.slice(0, 120) });
+    };
+    for (const b of this.beliefs) {
+      node(b.id, 'belief', b.statement);
+      for (const ev of b.provenance.evidenceIds.slice(0, 12)) {
+        edges.push({ from: b.id, to: ev, type: 'evidence' });
+      }
+    }
+    for (const s of this.acquiredSkills) {
+      node(s.id, 'skill', `${s.name}: ${s.summary ?? ''}`);
+      if (s.sourceTaskId) edges.push({ from: s.id, to: s.sourceTaskId, type: 'learned_from' });
+    }
+    for (const d of this.dreamInsights) {
+      node(d.id, 'dream', d.narrative);
+      if (d.sourceEpisodeId) edges.push({ from: d.id, to: d.sourceEpisodeId, type: 'derived_from' });
+    }
+    for (const ep of this.lifeStory) node(ep.id, 'episode', ep.summary);
+    for (const inc of this.incubations.values()) {
+      node(inc.id, 'incubation', inc.want);
+      if (inc.proposalId) edges.push({ from: inc.id, to: inc.proposalId, type: 'proposed_as' });
+    }
+    return { nodes: [...nodes.values()], edges };
+  }
+
   /** Ledger stats for introspection — how much of what she believes is
    *  evidence-backed vs. still candidate vs. contested. */
   getBeliefLedger(): Record<string, unknown> {
@@ -1715,6 +1761,7 @@ export class PersistentSelfModel {
       beliefs: [...this.beliefs],
       beliefSleepCycles: this.beliefSleepCycles,
       lastSleepWorkAt: this.lastSleepWorkAt || undefined,
+      lastDreamNarratives: this.lastDreamNarratives.length ? [...this.lastDreamNarratives] : undefined,
     };
   }
 
@@ -1777,6 +1824,7 @@ export class PersistentSelfModel {
       this.beliefSleepCycles = snapshot.beliefSleepCycles ?? 0;
     }
     if (snapshot.lastSleepWorkAt) this.lastSleepWorkAt = snapshot.lastSleepWorkAt;
+    if (Array.isArray(snapshot.lastDreamNarratives)) this.lastDreamNarratives = snapshot.lastDreamNarratives.slice(0, 8);
     if (snapshot.driveState) {
       this.driveStateSnapshot = {
         drives: { ...(snapshot.driveState.drives ?? {}) },

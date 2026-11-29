@@ -104,6 +104,16 @@ const peerVerdictHandler: WorkerHandler = async (ctx) => {
   return { voted: vote, sent: r.ok, deduped: r.deduped === true, rationale };
 };
 
+/** Reserved kind: bounded idle cognition. When an agent has been idle
+ *  past IDLE_REFLECT_AFTER_MS the sweeper submits one of these; the
+ *  handler (wired by workers.ts, which owns agent memory + archive
+ *  access) reviews recent work on the cheap tier and journals a short
+ *  reflection. Rate-limited to once per IDLE_REFLECT_EVERY_MS per agent
+ *  and still subject to dailyBudget — thinking is cheap, not free. */
+export const IDLE_REFLECT_KIND = 'idle_reflect';
+const IDLE_REFLECT_AFTER_MS = 45 * 60_000;
+const IDLE_REFLECT_EVERY_MS = 4 * 3600_000;
+
 export interface AgentSpec {
   id: AgentId;
   name: string;
@@ -348,6 +358,22 @@ function classifyFailure(msg: string): TaskFailureClass {
  */
 const BOOKKEEPING_KINDS = new Set(['initiative_drain']);
 
+/** Resumable kinds — work that is idempotent or read-only enough to
+ *  safely re-run after a process restart. Anything that mutates external
+ *  state (posts, sends, purchases, deploys) is NOT resumable: on boot it
+ *  fails honestly as 'infra' rather than risk a double-effect.
+ *  `input.resumable === true` opts an arbitrary kind in, but only when
+ *  the submitter can guarantee idempotency. */
+const RESUMABLE_KINDS = new Set([
+  MESSAGE_FLUSH_KIND,
+  PEER_VERDICT_KIND,
+  'probe_model', 'catalog_scan', 'repo_scan', 'github_trend_scan',
+  'social_scan', 'radar_sweep', 'recall', 'graph_query', 'distill',
+  'vault_sync', 'skill_audit', 'audit_self', 'memory_flush',
+  'instinct_cycle',
+]);
+const MAX_RESUMES = 2;
+
 export class AgentRuntime {
   readonly matrix = new ModelMatrix();
   private agents = new Map<AgentId, AgentState>();
@@ -355,6 +381,9 @@ export class AgentRuntime {
   private queues = new Map<AgentId, AgentTask[]>();
   private running = new Map<string, AbortController>();
   private handlers = new Map<AgentId, WorkerHandler>();
+  private idleReflectHandler: WorkerHandler | null = null;
+  private lastActivityAt = new Map<AgentId, number>();
+  private lastReflectAt = new Map<AgentId, number>();
   private events: AgentEvent[] = [];
   private listeners = new Set<(e: AgentEvent) => void>();
   private sentinel: ModelSentinel | null = null;
@@ -450,6 +479,10 @@ export class AgentRuntime {
   /** Advisory outcome forecast stamped onto every admitted task — the
    *  consciousness layer's prediction of how this agent will do on this
    *  kind of work. Never blocks dispatch; rides input.tomForecast. */
+  setIdleReflectHandler(fn: WorkerHandler) {
+    this.idleReflectHandler = fn;
+  }
+
   setTaskForecaster(fn: (agentId: AgentId, kind: string) => Record<string, unknown> | null) {
     this.taskForecaster = fn;
   }
@@ -926,6 +959,7 @@ export class AgentRuntime {
     if (status === 'running' && !task.startedAt) task.startedAt = Date.now();
     if (['completed', 'failed', 'vetoed', 'cancelled'].includes(status)) {
       task.finishedAt = Date.now();
+      this.lastActivityAt.set(task.agentId, task.finishedAt);
       if (task.telemetry && task.startedAt)
         task.telemetry.durationMs = task.finishedAt - task.startedAt;
     }
@@ -1099,6 +1133,8 @@ export class AgentRuntime {
         ? messageFlushHandler
         : task.kind === PEER_VERDICT_KIND
         ? peerVerdictHandler
+        : task.kind === IDLE_REFLECT_KIND && this.idleReflectHandler
+        ? this.idleReflectHandler
         : (DETERMINISTIC_TASKS[task.kind] ?? (() => handler(ctx)));
       run(ctx)
         .then((result) => {
@@ -1262,6 +1298,16 @@ export class AgentRuntime {
       // for a dead runtime (which the client detects via fetch failure).
       if (agent.status === 'idle' || agent.status === 'working' || agent.status === 'error')
         agent.lastHeartbeatAt = now;
+      // Bounded idle cognition: an agent idle past the threshold with an
+      // empty queue gets ONE reflection task per window. submitTask still
+      // enforces dailyBudget — a broke agent simply skips the cycle.
+      if (this.idleReflectHandler && agent.status === 'idle'
+        && !(this.queues.get(agent.id)?.length)
+        && now - (this.lastActivityAt.get(agent.id) ?? agent.spawnedAt ?? 0) > IDLE_REFLECT_AFTER_MS
+        && now - (this.lastReflectAt.get(agent.id) ?? 0) > IDLE_REFLECT_EVERY_MS) {
+        const r = this.submitTask(agent.id, IDLE_REFLECT_KIND, 'Idle reflection', {});
+        if (r.ok) this.lastReflectAt.set(agent.id, now);
+      }
       // TTL retirement for spawned agents — ephemeral by design.
       if (agent.spawnSpec && agent.spawnedAt && agent.status !== 'retired') {
         const ttlMs = agent.spawnSpec.ttlHours * 3600_000;
@@ -1342,6 +1388,17 @@ export class AgentRuntime {
     } catch { /* persistence is best-effort; runtime continues */ }
   }
 
+  /** Public resume-policy check — survival-sync uses this to decide
+   *  which bundled tasks may cross hosts. */
+  resumableKind(kind: string, input?: Record<string, unknown>): boolean {
+    return RESUMABLE_KINDS.has(kind) || input?.resumable === true;
+  }
+
+  private isResumable(t: AgentTask): boolean {
+    return this.resumableKind(t.kind, t.input)
+      && Number(t.input?.__resumes ?? 0) < MAX_RESUMES;
+  }
+
   private loadSnapshot() {
     try {
       if (!fs.existsSync(STATE_FILE)) return;
@@ -1390,6 +1447,23 @@ export class AgentRuntime {
       for (const t of data.tasks ?? []) {
         if (['completed', 'failed', 'vetoed', 'cancelled'].includes(t.status)) {
           this.tasks.set(t.id, t);
+        } else if (this.isResumable(t)) {
+          // Durable work queue: read-only/bookkeeping kinds survive a
+          // process restart. Requeue instead of recording a death — the
+          // agent picks up where the queue left off (input carries all
+          // task state; workers are stateless by contract).
+          const resumes = Number(t.input?.__resumes ?? 0);
+          t.status = 'queued';
+          t.progress = null;
+          t.error = undefined;
+          t.startedAt = undefined;
+          t.finishedAt = undefined;
+          t.input = { ...(t.input || {}), __resumes: resumes + 1, __resumedAt: Date.now() };
+          this.tasks.set(t.id, t);
+          const q = this.queues.get(t.agentId);
+          if (q) q.push(t);
+          else this.queues.set(t.agentId, [t]);
+          this.emit({ type: 'task.transition', task: { ...t }, at: Date.now() });
         } else {
           // Non-terminal tasks died with the process. Record the death
           // honestly instead of letting them vanish — a silent drop is the

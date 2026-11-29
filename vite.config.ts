@@ -212,6 +212,7 @@ import { CAPABILITY_CATALOG, detectCapabilityGap, capabilityGapKey } from './src
 import { inferWeight } from './src/lib/cortex-agents/registry';
 import { recordAgentOutcome } from './src/lib/cortex-agents/outcomes';
 import { archiveTask, readArchive } from './src/lib/cortex-agents/archive';
+import { searchTraces } from './src/lib/cortex-agents/trace-search';
 import { listStrategyProposals, decideStrategyProposal, reconcileStrategyProposals, fileBudgetProposal, fileStrategyProposals, autoApproveSafeStrategyProposals, setOnProposalFiledHook } from './src/lib/cortex-agents/strategy-proposals';
 import { recordIncidentFailure, resolveIncidentsOnSuccess, listIncidents, escalateStaleIncidents, sweepIncidentTtl, dismissIncident, dismissAllIncidents, autoVerifyIncident } from './src/lib/cortex-agents/incidents';
 import { issueDirective, listDirectives, ackDirective, cancelDirective } from './src/lib/cortex-agents/directives';
@@ -2352,6 +2353,19 @@ function apiProxyPlugin(): Plugin {
       };
 
       agentRuntime.attachSentinel(catalogSources, probeFactory);
+      // Survival sync: bundle durable agent state locally every 5min and
+      // push to CORTEX_SURVIVAL_SYNC_URL when configured (remote node).
+      // Restore is opt-in via CORTEX_SURVIVAL_RESTORE=1 — never automatic.
+      try {
+        void import('./src/lib/cortex-agents/survival-sync').then(({ syncSurvivalBundle, restoreSurvivalBundle }) => {
+          const restored = restoreSurvivalBundle(agentRuntime);
+          if (restored.restored > 0 || restored.skipped > 0)
+            console.info(`[survival-sync] restore: ${restored.restored} task(s) re-queued, ${restored.skipped} skipped`);
+          void syncSurvivalBundle(agentRuntime);
+          const survivalTimer = setInterval(() => { void syncSurvivalBundle(agentRuntime); }, 5 * 60_000);
+          survivalTimer.unref?.();
+        }).catch((e) => console.warn('[survival-sync] disabled:', String(e?.message || e).slice(0, 120)));
+      } catch { /* sync is best-effort */ }
       agentRuntime.start();
       initEventLog(agentRuntime);
 
@@ -4522,6 +4536,15 @@ function apiProxyPlugin(): Plugin {
               // time. verified/(verified+unverified); generic = honest
               // low-information reasons, excluded from the ratio.
               introspection: introspectionStats(),
+              // Belief ledger summary + provenance graph — every belief
+              // she holds can show its evidence chain (ARTEX lineage).
+              beliefs: (() => { try { return orch.getPersistentSelfModel().getBeliefLedger(); } catch { return null; } })(),
+              provenance: (() => {
+                try {
+                  const g = orch.getPersistentSelfModel().getProvenanceGraph();
+                  return { nodeCount: g.nodes.length, edgeCount: g.edges.length, edges: g.edges.slice(0, 60) };
+                } catch { return null; }
+              })(),
             }));
             return;
           }
@@ -18224,6 +18247,103 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
           agentCors(req, res);
           res.writeHead(500);
           res.end(JSON.stringify({ ok: false, error: e?.message || 'memory search failed' }));
+        }
+      });
+
+      // GET /api/cortex/agents/traces/search?q=&agentId=&kind=&limit= —
+      // semantic search over the whole fleet's task archive (Ollama
+      // embeddings, disk-cached; keyword fallback when the embedder is
+      // down). The ARTEX-style cross-agent trace search: any worker can
+      // find what ANY agent tried before, not just its own silo.
+      server.middlewares.use('/api/cortex/agents/traces/search', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (req.method !== 'GET' || !isAllowedOrigin(origin, req.headers.host)) return next();
+        (async () => {
+          try {
+            const url = new URL(req.url || '/', `http://localhost`);
+            const q = String(url.searchParams.get('q') || '').slice(0, 300);
+            const agentId = url.searchParams.get('agentId') || undefined;
+            const kind = url.searchParams.get('kind') || undefined;
+            const limit = Math.min(50, Math.max(1, parseInt(url.searchParams.get('limit') || '8', 10) || 8));
+            const hits = await searchTraces(q, { agentId, kind, limit });
+            agentCors(req, res);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({
+              ok: true, query: q, count: hits.length,
+              mode: hits[0]?.mode ?? 'semantic',
+              hits: hits.map((h) => ({
+                id: h.record.id, agentId: h.record.agentId, agentName: h.record.agentName,
+                kind: h.record.kind, title: h.record.title, status: h.record.status,
+                score: Math.round(h.score * 1000) / 1000,
+                createdAt: h.record.createdAt, finishedAt: h.record.finishedAt,
+                error: h.record.error, model: h.record.model,
+                snippet: (typeof h.record.result === 'string' ? h.record.result : JSON.stringify(h.record.result ?? '')).slice(0, 300),
+              })),
+            }));
+          } catch (e: any) {
+            agentCors(req, res);
+            res.writeHead(500);
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'trace search failed' }));
+          }
+        })();
+      });
+
+      // GET /api/cortex/self/evidence?id= — resolve a belief evidenceId to
+      // the actual inspectable artifact (ARTEX evidence-bound findings):
+      // episode records, dream narratives, acquired-skill findings, the
+      // contact world model, or a task-archive record. A belief's proof
+      // is re-readable, not just a cited string.
+      server.middlewares.use('/api/cortex/self/evidence', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (req.method !== 'GET' || !isAllowedOrigin(origin, req.headers.host)) return next();
+        try {
+          const url = new URL(req.url || '/', `http://localhost`);
+          const id = String(url.searchParams.get('id') || '').slice(0, 120);
+          if (!id) {
+            agentCors(req, res);
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: 'id required' }));
+            return;
+          }
+          const sm = getConsciousOrchestrator().getPersistentSelfModel();
+          let artifact: unknown = null;
+          let kind = 'unknown';
+          const dreamMatch = id.match(/^dream-(\d+)$/);
+          if (id === 'contact-model') {
+            artifact = sm.getContactWorldModel();
+            kind = 'contact-world-model';
+          } else if (dreamMatch) {
+            const n = parseInt(dreamMatch[1], 10);
+            const dreams = sm.getLastDreamNarratives();
+            artifact = dreams[n] ?? null;
+            kind = 'dream-narrative';
+          } else {
+            const ep = sm.getRecentEpisodes(500).find((e: any) => e?.id === id);
+            if (ep) { artifact = ep; kind = 'episode'; }
+            else {
+              const skill = sm.getAcquiredSkills().find((s: any) => s?.id === id);
+              if (skill) { artifact = skill; kind = 'finding'; }
+              else {
+                const task = readArchive({ limit: 500 }).find((r) => r.id === id);
+                if (task) { artifact = task; kind = 'task-trace'; }
+              }
+            }
+          }
+          agentCors(req, res);
+          res.writeHead(artifact ? 200 : 404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: !!artifact, id, kind: artifact ? kind : 'unresolved', artifact }));
+        } catch (e: any) {
+          agentCors(req, res);
+          res.writeHead(500);
+          res.end(JSON.stringify({ ok: false, error: e?.message || 'evidence resolution failed' }));
         }
       });
 

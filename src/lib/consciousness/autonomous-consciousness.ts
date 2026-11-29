@@ -237,6 +237,7 @@ export class AutonomousConsciousness {
         .filter((t) => t.salienceWeight > 0.8)
         .slice(0, 3);
       dreamNarratives = this.generateDreams(episodes, salientTags);
+      this.selfModel.setLastDreamNarratives(dreamNarratives.map((d) => d.narrative));
       this.selfModel.addDreamInsights(
         dreamNarratives.map((d, i) => ({
           id: `dream-${Date.now()}-${i}`,

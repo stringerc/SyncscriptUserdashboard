@@ -36,6 +36,7 @@ import { readSessionHandoff, writeSessionHandoff, markHandoffClaimed } from './h
 import { fileEvalDefinition, runEval, type LlmFn } from './evals';
 import { upsertInstinct, promotableInstincts, instinctCursor, saveInstinctCursor, listInstincts, type Instinct } from './instincts';
 import { isValidVenture } from '../cortex-ventures';
+import { wrapUntrusted } from './prompt-defense';
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT) : 5173;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -1147,10 +1148,10 @@ const scoutWorker: WorkerHandler = async (ctx) => {
   }
   ctx.progress(0.6);
 
-  const digest = results.map((r, i) =>
-    `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join('\n');
-  const pageCtx = pages.filter((p) => p.text).map((p) => `SOURCE ${p.url}:
-${p.text.slice(0, 2500)}`).join('\n\n');
+  const digest = wrapUntrusted('search-results', results.map((r, i) =>
+    `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join('\n'));
+  const pageCtx = pages.filter((p) => p.text).map((p) =>
+    wrapUntrusted(`fetched-page:${p.url}`, p.text.slice(0, 2500))).join('\n\n');
 
   const answer = await ctx.llm({
     tier: 'reason',
@@ -1307,16 +1308,24 @@ const librarianWorker: WorkerHandler = async (ctx) => {
     // Memory recall goes through the governed cortex_memory tool.
     const mem = await toolExecute('cortex_memory', { action: 'search', query, limit: 8 }, 30_000, ctx.telemetry);
     ctx.progress(0.6);
+    // Cross-agent trace recall: what has ANY agent already tried on this
+    // question? Semantic archive search — observations that never became
+    // memories stay reusable (ARTEX search_all_worker_traces analog).
+    const { searchTraces } = await import('./trace-search');
+    const traces = await searchTraces(query, { limit: 6 }).catch(() => [] as any[]);
+    const traceBlock = traces.length
+      ? `\n\nFLEET TRACE HITS (prior agent work, newest-relevance ranked):\n${traces.map((h: any) => `- ${h.record.agentId}/${h.record.kind} "${h.record.title}" [${h.record.status}] score ${h.score.toFixed(2)}${h.record.error ? ` err:${String(h.record.error).slice(0, 80)}` : ''}`).join('\n')}`
+      : '';
     const synthesis = await ctx.llm({
       tier: 'fast',
       maxTokens: 500,
       messages: [
-        { role: 'system', content: 'You are LIBRARIAN, Cortex\'s memory keeper. Answer from the retrieved memories only. If nothing relevant exists, say so plainly.' + rulesBlock(query, 'constraints learned from accepted agent outcomes — follow unless they conflict with the recall task') },
-        { role: 'user', content: `QUERY: ${query}\n\nACTIVE PLAN: ${JSON.stringify(ctx.task.input?.planContext ?? null)}\n\nMEMORY RESULTS:\n${JSON.stringify(mem).slice(0, 6000)}` },
+        { role: 'system', content: 'You are LIBRARIAN, Cortex\'s memory keeper. Answer from the retrieved memories and fleet trace hits only. If nothing relevant exists, say so plainly.' + rulesBlock(query, 'constraints learned from accepted agent outcomes — follow unless they conflict with the recall task') },
+        { role: 'user', content: `QUERY: ${query}\n\nACTIVE PLAN: ${JSON.stringify(ctx.task.input?.planContext ?? null)}\n\nMEMORY RESULTS:\n${JSON.stringify(mem).slice(0, 6000)}${traceBlock}` },
       ],
     });
     ctx.progress(1);
-    return { query, memories: mem, answer: synthesis };
+    return { query, memories: mem, traceHits: traces.map((h: any) => ({ id: h.record.id, agentId: h.record.agentId, kind: h.record.kind, title: h.record.title, status: h.record.status, score: h.score })), answer: synthesis };
   }
 
   if (kind === 'instinct_cycle') {
@@ -3446,9 +3455,49 @@ async function trainerEvalWorker(ctx: AgentContext) {
   };
 }
 
+// ── IDLE_REFLECT: bounded idle cognition ──────────────────────────
+// One cheap-tier reflection per idle window: the agent reviews its own
+// recent archive tail + memory journal and writes ONE short insight
+// back to its journal. No tools, no actions — cognition only. The
+// runtime rate-limits submission and dailyBudget still applies.
+const idleReflectWorker: WorkerHandler = async (ctx) => {
+  const recent = readArchive({ agentId: ctx.task.agentId, limit: 8 })
+    .map((r) => `- [${r.kind}/${r.status}] ${String(r.title).slice(0, 100)}${r.error ? ` err:${String(r.error).slice(0, 80)}` : ''}`)
+    .join('\n');
+  const mem = loadAgentMemory(ctx.task.agentId, 6)
+    .map((e) => `- ${e.satisfied ? 'OK' : 'FAIL'} ${e.instruction.slice(0, 100)}`)
+    .join('\n');
+  const text = await ctx.llm({
+    tier: 'fast',
+    maxTokens: 220,
+    messages: [{
+      role: 'user',
+      content: `You are ${ctx.task.agentId}, an idle agent reflecting on your recent work. No tools, no actions — just one honest observation.\n\nRECENT TASKS:\n${recent || '(none)'}\n\nYOUR JOURNAL:\n${mem || '(empty)'}\n\nReply with STRICT JSON only: {"insight":"one sentence — what your recent work says about how you should operate","adjustment":"one concrete behavior change, or empty string if none"}`,
+    }],
+  });
+  let insight = '';
+  let adjustment = '';
+  try {
+    const m = String(text).match(/\{[\s\S]*\}/);
+    const obj = m ? JSON.parse(m[0]) : {};
+    insight = String(obj.insight || '').slice(0, 300);
+    adjustment = String(obj.adjustment || '').slice(0, 200);
+  } catch { /* unparseable → journal the raw text honestly */ }
+  if (!insight) insight = String(text).slice(0, 300);
+  appendAgentMemory(ctx.task.agentId, {
+    ts: Date.now(),
+    instruction: `[reflection] ${insight}${adjustment ? ` → ${adjustment}` : ''}`,
+    satisfied: true,
+    failedSteps: 0,
+    note: 'idle reflection',
+  });
+  return { reflected: true, insight, adjustment };
+};
+
 // ── Registration ──────────────────────────────────────────────────
 
 export function registerAgentWorkers(runtime: AgentRuntime) {
+  runtime.setIdleReflectHandler(idleReflectWorker);
   runtime.registerWorker('antigravity', antigravityWorker);
   runtime.registerWorker('sentinel', sentinelWorker);
   runtime.registerWorker('scout', scoutWorker);
