@@ -425,6 +425,12 @@ export class AutonomousConsciousness {
     /** Sleep-pruned failure rules — what recurring failures taught her,
      *  decayed and promoted, standing in for the raw episodes. */
     failureRules?: Array<{ rule: string; tier: number; support: number; weight: number }>;
+    /** ACE playbook — strategies with proven helpful records per domain. */
+    strategyPlaybook?: Array<{ domain: string; strategy: string; helpful: number; harmful: number; uses: number }>;
+    /** Voyager procedures — proven recipes per agent+task kind. */
+    learnedProcedures?: Array<{ kind: string; agentId: string; recipe: string; uses: number; successes: number }>;
+    /** Entity graph facts — bi-temporal beliefs about the entities she knows. */
+    entityFacts?: Array<{ entity: string; predicate: string; value: string; confidence: number }>;
     /** What her own self-directed investigations returned — sensed
      *  anomalies she dispatched as governed tasks and their real results. */
     selfInvestigations?: Array<{ signature: string; ok: boolean; summary: string; at: number }>;
@@ -465,6 +471,12 @@ export class AutonomousConsciousness {
       beliefLedger: this.selfModel.getBeliefLedger(),
       failureRules: this.selfModel.getActiveFailureRules(5)
         .map((r) => ({ rule: r.rule, tier: r.tier, support: r.support, weight: Number(r.weight.toFixed(3)) })),
+      strategyPlaybook: this.selfModel.getStrategyPlaybook(5)
+        .map((e) => ({ domain: e.domain, strategy: e.strategy, helpful: e.helpful, harmful: e.harmful, uses: e.uses })),
+      learnedProcedures: this.selfModel.getLearnedProcedures(5)
+        .map((p) => ({ kind: p.kind, agentId: p.agentId, recipe: p.recipe, uses: p.uses, successes: p.successes })),
+      entityFacts: this.selfModel.getEntityFacts('user', 3)
+        .map((f) => ({ entity: f.entity, predicate: f.predicate, value: f.value, confidence: f.confidence })),
       selfInvestigations: (() => {
         try {
           const raw = JSON.parse(fs.readFileSync(

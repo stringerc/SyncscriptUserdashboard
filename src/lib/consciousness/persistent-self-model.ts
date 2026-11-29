@@ -97,6 +97,50 @@ export interface FailureRuleRecord {
   lastReinforcedAt: number;
 }
 
+/** ACE-style playbook entry (arXiv:2510.04618): a strategy with running
+ *  helpful/harmful counters, curated during sleep from real task
+ *  outcomes — her operating context learns which approaches work per
+ *  domain instead of staying a static prompt. */
+export interface StrategyPlaybookEntry {
+  /** Domain|strategy key, e.g. "scout:novelty_probe". */
+  key: string;
+  domain: string;
+  strategy: string;
+  helpful: number;
+  harmful: number;
+  uses: number;
+  lastOutcomeAt: number;
+}
+
+/** Zep/Graphiti-style entity fact (arXiv:2501.13956): bi-temporal
+ *  subject-predicate-object with provenance, projected from the belief
+ *  ledger and contact record so entities accumulate dated facts. */
+export interface EntityFact {
+  id: string;
+  entity: string;
+  predicate: string;
+  value: string;
+  validFrom: number;
+  invalidAt?: number;
+  confidence: number;
+  sourceId?: string;
+}
+
+/** Voyager-style executable procedure (arXiv:2305.16291): a distilled,
+ *  re-runnable recipe for a task kind — what worked, how often, how
+ *  long it took — retrieved by domain rather than re-derived each time. */
+export interface LearnedProcedure {
+  id: string;
+  kind: string;
+  agentId: string;
+  /** Human-readable recipe distilled from successful runs. */
+  recipe: string;
+  uses: number;
+  successes: number;
+  avgDurationMs: number;
+  lastUsedAt: number;
+}
+
 export interface DreamInsightRecord {
   id: string;
   /** Simulated counterfactual recombination of a real autobiographical episode. */
@@ -292,6 +336,9 @@ export interface SelfModelSnapshot {
   lastDreamNarratives?: string[];
   /** Distilled failure rules with decay — RSPM pruning output. */
   failureRules?: FailureRuleRecord[];
+  strategyPlaybook?: StrategyPlaybookEntry[];
+  entityFacts?: EntityFact[];
+  learnedProcedures?: LearnedProcedure[];
 }
 
 export class PersistentSelfModel {
@@ -370,6 +417,9 @@ export class PersistentSelfModel {
   private beliefs: BeliefRecord[] = [];
   /** RSPM failure rules keyed by signature — sleep-distilled, decayed. */
   private failureRules = new Map<string, FailureRuleRecord>();
+  private strategyPlaybook = new Map<string, StrategyPlaybookEntry>();
+  private entityFacts: EntityFact[] = [];
+  private learnedProcedures = new Map<string, LearnedProcedure>();
   private beliefSleepCycles = 0;
   /** Last sleep cycle's dream narratives — persisted so belief evidenceIds
    *  of the form "dream-N" remain resolvable after the cycle ends. */
@@ -984,6 +1034,139 @@ export class PersistentSelfModel {
   private failureRuleWeight(r: FailureRuleRecord, now = Date.now()): number {
     const age = Math.max(0, now - r.lastReinforcedAt);
     return Math.pow(0.5, age / PersistentSelfModel.FAILURE_RULE_HALF_LIFE_MS);
+  }
+
+  // ── Strategy playbook (ACE-lite) ───────────────────────────────────
+  // helpful/harmful counters per domain+strategy, fed by real task
+  // outcomes during sleep. A strategy earns foreground status only when
+  // its record is decisively positive — same honesty gate as beliefs.
+
+  recordStrategyOutcome(domain: string, strategy: string, ok: boolean): void {
+    const key = `${String(domain || 'general').slice(0, 40)}:${String(strategy || 'default').slice(0, 60)}`;
+    const now = Date.now();
+    const e = this.strategyPlaybook.get(key) || {
+      key, domain: String(domain || 'general').slice(0, 40),
+      strategy: String(strategy || 'default').slice(0, 60),
+      helpful: 0, harmful: 0, uses: 0, lastOutcomeAt: now,
+    };
+    e.uses += 1;
+    if (ok) e.helpful += 1; else e.harmful += 1;
+    e.lastOutcomeAt = now;
+    this.strategyPlaybook.set(key, e);
+    if (this.strategyPlaybook.size > 120) {
+      const weakest = [...this.strategyPlaybook.values()]
+        .sort((a, b) => (a.helpful + a.harmful) - (b.helpful + b.harmful))[0];
+      if (weakest) this.strategyPlaybook.delete(weakest.key);
+    }
+    this.persist();
+  }
+
+  /** Top strategies by net record, only those with enough evidence. */
+  getStrategyPlaybook(limit = 6): StrategyPlaybookEntry[] {
+    return [...this.strategyPlaybook.values()]
+      .filter((e) => e.uses >= 2 && e.helpful > e.harmful)
+      .sort((a, b) => (b.helpful - b.harmful) - (a.helpful - a.harmful) || b.uses - a.uses)
+      .slice(0, limit);
+  }
+
+  // ── Entity facts (Zep-lite) ────────────────────────────────────────
+  // Bi-temporal SPO facts projected from beliefs/contact during sleep.
+  // A belief's retirement closes the fact's validity window rather than
+  // deleting it — she can answer "what did I believe about X then?"
+
+  recordEntityFact(entity: string, predicate: string, value: string, opts?: { confidence?: number; sourceId?: string; validFrom?: number }): void {
+    const ent = String(entity || '').slice(0, 80);
+    const pred = String(predicate || '').slice(0, 60);
+    const val = String(value || '').slice(0, 200);
+    if (!ent || !pred || !val) return;
+    // Supersede any live fact with the same entity+predicate.
+    const now = Date.now();
+    for (const f of this.entityFacts) {
+      if (!f.invalidAt && f.entity === ent && f.predicate === pred) f.invalidAt = now;
+    }
+    this.entityFacts.push({
+      id: `efact-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      entity: ent, predicate: pred, value: val,
+      validFrom: opts?.validFrom ?? now,
+      confidence: Math.max(0, Math.min(1, opts?.confidence ?? 0.7)),
+      sourceId: opts?.sourceId,
+    });
+    if (this.entityFacts.length > 600) {
+      this.entityFacts = this.entityFacts.filter((f) => !f.invalidAt).concat(
+        this.entityFacts.filter((f) => f.invalidAt).slice(-200),
+      ).slice(-600);
+    }
+    this.persist();
+  }
+
+  /** Live (non-invalidated) facts for an entity, newest first. */
+  getEntityFacts(entity: string, limit = 12): EntityFact[] {
+    const ent = String(entity || '').toLowerCase();
+    return this.entityFacts
+      .filter((f) => !f.invalidAt && f.entity.toLowerCase().includes(ent))
+      .sort((a, b) => b.validFrom - a.validFrom)
+      .slice(0, limit);
+  }
+
+  /** Project the active belief ledger into entity facts — the semantic
+   *  layer over the flat ledger. Called during sleep; facts whose
+   *  backing belief is gone get their validity window closed. */
+  syncEntityFactsFromBeliefs(): void {
+    const SUBJECT_ENTITY: Record<string, string> = {
+      self: 'cortex', user: 'user', relationship: 'user+cortex',
+      world: 'world', capability: 'cortex-capabilities',
+    };
+    const active = this.beliefs.filter((b) => b.status === 'active' && !b.invalidAt);
+    const liveFactKeys = new Set<string>();
+    for (const b of active) {
+      const entity = SUBJECT_ENTITY[String(b.subject)] || String(b.subject);
+      liveFactKeys.add(`${entity}|belief:${b.id}`);
+      const exists = this.entityFacts.some((f) => !f.invalidAt && f.entity === entity
+        && f.predicate === `belief:${b.id}`);
+      if (!exists) {
+        this.recordEntityFact(entity, `belief:${b.id}`, `${b.subject}: ${b.statement}`, {
+          confidence: b.confidence, sourceId: b.id, validFrom: b.validFrom || b.provenance.generatedAt || Date.now(),
+        });
+      }
+    }
+    // Close validity windows on belief-facts whose backing belief retired.
+    const now = Date.now();
+    for (const f of this.entityFacts) {
+      if (!f.invalidAt && f.predicate.startsWith('belief:')) {
+        if (!liveFactKeys.has(`${f.entity}|${f.predicate}`)) f.invalidAt = now;
+      }
+    }
+    this.persist();
+  }
+
+  // ── Learned procedures (Voyager-lite) ──────────────────────────────
+  // Distilled recipes per agent+task-kind from archive outcomes. The
+  // recipe text is the recurring title pattern — the part that actually
+  // generalizes — plus measured stats so she knows what is proven.
+
+  recordProcedureOutcome(agentId: string, kind: string, title: string, ok: boolean, durationMs: number): void {
+    const key = `${agentId}:${kind}`;
+    const now = Date.now();
+    const p = this.learnedProcedures.get(key) || {
+      id: `proc-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+      kind, agentId,
+      recipe: String(title || kind).replace(/[a-z0-9_-]{12,}/gi, '<id>').slice(0, 140),
+      uses: 0, successes: 0, avgDurationMs: 0, lastUsedAt: now,
+    };
+    p.uses += 1;
+    if (ok) p.successes += 1;
+    p.avgDurationMs = p.uses === 1 ? durationMs : Math.round(p.avgDurationMs * 0.8 + durationMs * 0.2);
+    p.lastUsedAt = now;
+    this.learnedProcedures.set(key, p);
+    this.persist();
+  }
+
+  /** Proven procedures — success rate ≥60% with ≥3 uses — per kind. */
+  getLearnedProcedures(limit = 8): LearnedProcedure[] {
+    return [...this.learnedProcedures.values()]
+      .filter((p) => p.uses >= 3 && p.successes / p.uses >= 0.6)
+      .sort((a, b) => (b.successes / b.uses) - (a.successes / a.uses) || b.uses - a.uses)
+      .slice(0, limit);
   }
 
   // ── Belief revision ledger ─────────────────────────────────────────
@@ -1890,6 +2073,9 @@ export class PersistentSelfModel {
       lastSleepWorkAt: this.lastSleepWorkAt || undefined,
       lastDreamNarratives: this.lastDreamNarratives.length ? [...this.lastDreamNarratives] : undefined,
       failureRules: [...this.failureRules.values()],
+      strategyPlaybook: [...this.strategyPlaybook.values()],
+      entityFacts: this.entityFacts.slice(-400),
+      learnedProcedures: [...this.learnedProcedures.values()],
     };
   }
 
@@ -1959,6 +2145,21 @@ export class PersistentSelfModel {
         if (r && typeof r.signature === 'string' && typeof r.rule === 'string') {
           this.failureRules.set(r.signature, { ...r, contexts: Array.isArray(r.contexts) ? r.contexts : [], sourceIds: Array.isArray(r.sourceIds) ? r.sourceIds : [] });
         }
+      }
+    }
+    if (Array.isArray(snapshot.strategyPlaybook)) {
+      this.strategyPlaybook.clear();
+      for (const e of snapshot.strategyPlaybook) {
+        if (e && typeof e.key === 'string') this.strategyPlaybook.set(e.key, { ...e });
+      }
+    }
+    if (Array.isArray(snapshot.entityFacts)) {
+      this.entityFacts = snapshot.entityFacts.filter((f) => f && typeof f.entity === 'string' && typeof f.predicate === 'string');
+    }
+    if (Array.isArray(snapshot.learnedProcedures)) {
+      this.learnedProcedures.clear();
+      for (const p of snapshot.learnedProcedures) {
+        if (p && typeof p.kind === 'string') this.learnedProcedures.set(`${p.agentId}:${p.kind}`, { ...p });
       }
     }
     if (snapshot.driveState) {

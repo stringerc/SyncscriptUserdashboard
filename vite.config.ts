@@ -3681,14 +3681,75 @@ function apiProxyPlugin(): Plugin {
         }
       };
 
+      // Outcome distillation (ACE playbook + Voyager procedures): one
+      // archive scan feeds both stores — per agent+kind strategy records
+      // with helpful/harmful counters, and proven recipes with measured
+      // stats. Runs inside the same sleep-work pass as RSPM.
+      const distillOutcomes = () => {
+        try {
+          const sm = getConsciousOrchestrator().getPersistentSelfModel();
+          const since = Date.now() - 7 * 86_400_000;
+          const records = readArchive({ since, limit: 500 })
+            .filter((t) => t.status === 'completed' || t.status === 'failed');
+          for (const t of records) {
+            const ok = t.status === 'completed';
+            const dur = Number(t.durationMs) || 0;
+            sm.recordStrategyOutcome(String(t.agentId || 'fleet'), String(t.kind || 'task'), ok);
+            sm.recordProcedureOutcome(String(t.agentId || 'fleet'), String(t.kind || 'task'), String(t.title || ''), ok, dur);
+          }
+          // Entity graph: project the live belief ledger into bi-temporal
+          // entity facts so 'what does she believe about X' is queryable.
+          sm.syncEntityFactsFromBeliefs();
+          if (records.length) {
+            console.info(`[outcome-distill] ${records.length} terminal tasks -> playbook + procedures + entity facts`);
+          }
+        } catch (e: any) {
+          console.warn('[outcome-distill] failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+
+      // Autonomous counsel (debate protocol): once per sleep cycle she
+      // convenes the persona council on her sharpest open question —
+      // the capability gap she's noticed most. Dedupe marker keeps it
+      // to one deliberation per day; the session runs through the normal
+      // governed task pipeline.
+      const conveneAutonomousCounsel = () => {
+        try {
+          const marker = path.join(process.cwd(), '.cortex-runtime', 'council-autonomous-last.json');
+          let last = 0;
+          try { last = Number(JSON.parse(fsSync.readFileSync(marker, 'utf8'))?.at) || 0; } catch { }
+          if (Date.now() - last < 86_400_000) return;
+          const sm = getConsciousOrchestrator().getPersistentSelfModel();
+          const gap = sm.getCapabilityGaps()
+            .filter((g: any) => g.status === 'open')
+            .sort((a: any, b: any) => (b.timesNoticed || 0) - (a.timesNoticed || 0))[0];
+          if (!gap) return;
+          const question = `Should Cortex build the missing capability: ${gap.want}? It has been noticed ${gap.timesNoticed} times. What is the smallest provable version, and what evidence would justify building it?`;
+          const r = conveneCounsel({
+            question,
+            context: `Autonomous sleep-cycle deliberation. Capability gap record: ${JSON.stringify(gap).slice(0, 400)}`,
+            personaCount: 4,
+          });
+          if (r.session) {
+            dispatchCounselPositions(r.session.id);
+            try { fsSync.writeFileSync(marker, JSON.stringify({ at: Date.now(), sessionId: r.session.id, gap: gap.want })); } catch { }
+            console.info(`[council-autonomous] convened ${r.session.id} on gap: ${String(gap.want).slice(0, 80)}`);
+          }
+        } catch (e: any) {
+          console.warn('[council-autonomous] failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+
       // One sleep-work pass, shared by the circadian listener and the
       // on-demand /api/cortex/self/sleep-work endpoint — same material,
       // same gates, just triggered by her schedule or by request.
       const sleepWorkPass = async (ctx: { dreamNarratives: string[]; episodes: any[]; sleepCycle: number }) => {
         await Promise.allSettled([reviseBeliefs(ctx), calibrateSelf(ctx)]);
         distillFailureRules();
+        distillOutcomes();
         buildLoraDataset(ctx.sleepCycle);
         runEvalGate(ctx.sleepCycle);
+        conveneAutonomousCounsel();
       };
 
       try {
