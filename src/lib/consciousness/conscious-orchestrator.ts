@@ -307,6 +307,19 @@ export class ConsciousOrchestrator {
       }
     }
 
+    // World-model surprise: his contacts are predictions too. When his
+    // next message defies her forecast (topic shift, unexpected timing),
+    // real prediction error nudges predictionAccuracy — curiosity and
+    // arousal respond to measured surprise, not just action outcomes.
+    const worldPE = this.selfModel.consumeContactPredictionError();
+    if (worldPE != null) {
+      this.affective.adjustDrive(
+        'predictionAccuracy',
+        (0.5 - worldPE) * 0.05,
+        worldPE < 0.35 ? 0.4 : -0.4,
+      );
+    }
+
     // 9. Stage 9: Voluntary Action Formulation & Background Maintenance
     let voluntaryActionQueued: ClosedLoopAction | null = null;
     if (this.autonomous.shouldInitiateVoluntaryAction()) {

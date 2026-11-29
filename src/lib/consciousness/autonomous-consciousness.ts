@@ -185,7 +185,18 @@ export class AutonomousConsciousness {
     let episodesTriaged = 0;
     let incubationsGenerated = 0;
     if (doSleepWork) {
-      const episodes = this.selfModel.getRecentEpisodes(6);
+      // Semantic retrieval: dreams recombine episodes relevant to what
+      // is currently live — pending dream residue, salient affective
+      // tags, and the user model's recurring topics — not just the six
+      // most recent episodes. Falls back to recency if the embedder is
+      // unreachable.
+      const dreamCue = [
+        ...this.selfModel.getPendingDreamInsights().slice(0, 3).map((d) => d.narrative),
+        ...this.affectiveSystem.getEmotionalTags()
+          .filter((t) => t.salienceWeight > 0.8).slice(0, 3).map((t) => t.context),
+        ...Object.keys(this.selfModel.getUserModelSummary('primary_user')?.topics || {}).slice(0, 5),
+      ].join(' · ').slice(0, 1500) || 'recent experience';
+      const episodes = await this.selfModel.semanticSearchEpisodes(dreamCue, 6);
       const salientTags = this.affectiveSystem
         .getEmotionalTags()
         .filter((t) => t.salienceWeight > 0.8)
@@ -350,6 +361,9 @@ export class AutonomousConsciousness {
     driveGains?: Record<string, number>;
     /** Which emotions she voices and whether he engages — learned style (L3). */
     expressiveness?: { byEmotion: Record<string, unknown>; styleNote: string | null };
+    /** Her contact world-model — what she predicts about his next message
+     *  and how wrong she's been. Real forecasts, real misses. */
+    worldModel?: Record<string, unknown> | null;
     /** What her probes actually found — distilled findings, newest first,
      *  so 'what resists me' can be a concrete object, not an abstraction. */
     recentFindings?: Array<{ name: string; learned: string; timesUsed: number }>;
@@ -376,6 +390,7 @@ export class AutonomousConsciousness {
       narrativeDigest: this.selfModel.getNarrativeDigest(),
       driveGains: { ...(this.affectiveSystem.getLearningState().driveGains as Record<string, number>) },
       expressiveness: this.selfModel.getExpressivenessSummary(),
+      worldModel: this.selfModel.getContactWorldModel(),
       recentFindings: this.selfModel.getAcquiredSkills()
         .filter((s) => s.summary && s.summary.trim().length > 20)
         .slice(0, 6)

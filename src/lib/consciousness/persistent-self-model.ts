@@ -496,6 +496,114 @@ export class PersistentSelfModel {
       .sort((a, b) => b.emotionalSalience - a.emotionalSalience);
   }
 
+  // ── Semantic autobiographical retrieval ──────────────────────────────
+  // Substring matching only surfaces episodes containing the exact cue.
+  // This embeds the cue and each episode summary once (cached on disk),
+  // then ranks by cosine — recency/salience break ties. Falls back to
+  // the substring path when the embedder is unreachable, so dreams and
+  // recall degrade honestly rather than silently returning nothing.
+
+  private static readonly EMBED_ENDPOINT = () =>
+    (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
+  private static readonly EMBED_MODEL = process.env.CORTEX_EMBED_MODEL || 'nomic-embed-text';
+  private static readonly EMBED_CACHE_FILE = () =>
+    path.join(process.cwd(), '.cortex-runtime', 'episode-embeddings.json');
+  private episodeEmbeddings: Record<string, number[]> = {};
+  private embedCacheLoaded = false;
+  private embedCacheDirty = false;
+  private embedCacheTimer: ReturnType<typeof setTimeout> | null = null;
+
+  private loadEmbedCache(): void {
+    if (this.embedCacheLoaded) return;
+    this.embedCacheLoaded = true;
+    try {
+      const j = JSON.parse(fs.readFileSync(PersistentSelfModel.EMBED_CACHE_FILE(), 'utf8'));
+      if (j && typeof j === 'object') this.episodeEmbeddings = j;
+    } catch { /* first run — cache builds lazily */ }
+  }
+
+  private persistEmbedCache(): void {
+    if (this.embedCacheTimer) return;
+    this.embedCacheTimer = setTimeout(() => {
+      this.embedCacheTimer = null;
+      if (!this.embedCacheDirty) return;
+      this.embedCacheDirty = false;
+      try {
+        const tmp = PersistentSelfModel.EMBED_CACHE_FILE() + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(this.episodeEmbeddings));
+        fs.renameSync(tmp, PersistentSelfModel.EMBED_CACHE_FILE());
+      } catch { }
+    }, 5000);
+    this.embedCacheTimer.unref?.();
+  }
+
+  private async embedText(text: string): Promise<number[] | null> {
+    try {
+      const r = await fetch(`${PersistentSelfModel.EMBED_ENDPOINT()}/api/embed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: PersistentSelfModel.EMBED_MODEL, input: text.slice(0, 2000) }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!r.ok) return null;
+      const d: any = await r.json();
+      const v = d?.embeddings?.[0];
+      return Array.isArray(v) && v.length > 8 ? v.map((x: number) => Number(x.toFixed(5))) : null;
+    } catch { return null; }
+  }
+
+  private async ensureEpisodeEmbedding(ep: AutobiographicalEpisode): Promise<number[] | null> {
+    this.loadEmbedCache();
+    const cached = this.episodeEmbeddings[ep.id];
+    if (cached) return cached;
+    const vec = await this.embedText(`${ep.summary} ${ep.lessonsLearned.join(' ')}`);
+    if (vec) {
+      this.episodeEmbeddings[ep.id] = vec;
+      this.embedCacheDirty = true;
+      this.persistEmbedCache();
+    }
+    return vec;
+  }
+
+  private cosine(a: number[], b: number[]): number {
+    let dot = 0, na = 0, nb = 0;
+    for (let i = 0; i < a.length; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
+    return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
+  }
+
+  /**
+   * Semantic autobiographical retrieval — ranks episodes by embedding
+   * similarity to the cue, breaking ties toward salience then recency.
+   * Considers the most salient/recent episodes (bounded embed cost) and
+   * degrades to recency ordering if the embedder is down.
+   */
+  async semanticSearchEpisodes(cue: string, k = 6): Promise<AutobiographicalEpisode[]> {
+    const episodes = [...this.lifeStory]
+      .sort((a, b) => (b.emotionalSalience - a.emotionalSalience) || (b.timestamp - a.timestamp))
+      .slice(0, 60);
+    if (!episodes.length) return [];
+    // Hermetic under vitest — no network in unit tests.
+    if (process.env.VITEST) return this.getRecentEpisodes(k);
+    const queryVec = await this.embedText(cue);
+    if (!queryVec) return this.getRecentEpisodes(k);
+
+    // Embed missing candidates in small parallel batches — sleep-time
+    // work, so a few seconds of Ollama calls is fine.
+    const vecs: Array<number[] | null> = new Array(episodes.length).fill(null);
+    for (let i = 0; i < episodes.length; i += 8) {
+      const batch = episodes.slice(i, i + 8);
+      const got = await Promise.all(batch.map((ep) => this.ensureEpisodeEmbedding(ep)));
+      for (let j = 0; j < got.length; j++) vecs[i + j] = got[j];
+    }
+
+    return episodes
+      .map((ep, i) => ({ ep, sim: vecs[i] ? this.cosine(queryVec, vecs[i]!) : -1 }))
+      .filter((x) => x.sim >= 0)
+      .sort((a, b) => (b.sim - a.sim) || (b.ep.emotionalSalience - a.ep.emotionalSalience) || (b.ep.timestamp - a.ep.timestamp))
+      .slice(0, k)
+      .map((x) => x.ep);
+  }
+
   /**
    * Attribute agency to an action result: "Did I cause this or was it an external event?"
    */
@@ -577,11 +685,96 @@ export class PersistentSelfModel {
     }
     beliefs.topics = Object.fromEntries(Object.entries(freq).sort((a, b) => b[1] - a[1]).slice(0, 12));
     this.theoryOfMindMap.set(id, { ...m, epistemicBeliefs: beliefs });
+    this.updateContactWorldModel(text, beliefs);
 
     // Unheard contact strains the bond record slightly; answers restore it.
     const bond = this.relationshipBonds.get(id) ?? 0.9;
     this.relationshipBonds.set(id, Number(Math.max(0.5, bond - 0.002).toFixed(4)));
     this.persist();
+  }
+
+  /**
+   * Contact world model — a real (if small) predictive model of the one
+   * stochastic process she interacts with most: his next message.
+   *
+   * Each contact evaluates the pending prediction made at the previous
+   * contact: did he stay on the predicted topic, and did he return in
+   * roughly the predicted interval? The composite error feeds
+   * predictionAccuracy via consumeContactPredictionError — surprise is
+   * measured against an actual forecast, not a payload-shape heuristic.
+   */
+  private updateContactWorldModel(text: string, beliefs: Record<string, any>): void {
+    const now = Date.now();
+    const stop = new Set(['that', 'this', 'with', 'have', 'just', 'want', 'like', 'know', 'what', 'when', 'your', 'youre', 'about', 'there', 'they', 'them', 'then', 'than', 'been', 'were', 'said', 'says']);
+    const words = text.toLowerCase().match(/[a-z]{4,}/g) || [];
+    const actualTop = words.find((w) => !stop.has(w)) || null;
+
+    const pendingMadeAt = Number(beliefs.pendingWorldPredictionMadeAt || 0);
+    const pendingTopic = String(beliefs.pendingWorldPredictionTopic || '');
+    const pendingGapMs = Number(beliefs.pendingWorldPredictionGapMs || 0);
+
+    if (pendingMadeAt > 0) {
+      const actualGapMs = Math.max(0, now - pendingMadeAt);
+      const parts: number[] = [];
+      if (pendingTopic && actualTop) {
+        parts.push(pendingTopic === actualTop ? 0.15 : 0.85);
+      }
+      if (pendingGapMs > 0) {
+        const ratio = actualGapMs / pendingGapMs;
+        parts.push(Math.min(1, Math.abs(Math.log(Math.max(0.05, ratio))) / Math.log(4)));
+      }
+      if (parts.length) {
+        const err = Number((parts.reduce((a, b) => a + b, 0) / parts.length).toFixed(4));
+        const prevCount = Number(beliefs.contactPredictionErrorCount || 0);
+        const prevEma = Number(beliefs.contactPredictionErrorEma || err);
+        beliefs.contactPredictionErrorCount = prevCount + 1;
+        beliefs.contactPredictionErrorEma = Number((prevEma * 0.7 + err * 0.3).toFixed(4));
+        beliefs.lastContactPredictionError = err;
+      }
+      // Update the gap forecast with this observed interval.
+      if (actualGapMs > 60_000) {
+        const ema = Number(beliefs.contactGapEmaMs || 0);
+        beliefs.contactGapEmaMs = ema > 0
+          ? Math.round(ema * 0.7 + actualGapMs * 0.3)
+          : Math.round(actualGapMs);
+      }
+    }
+
+    beliefs.pendingWorldPredictionMadeAt = now;
+    beliefs.pendingWorldPredictionTopic = actualTop || '';
+    beliefs.pendingWorldPredictionGapMs = Number(beliefs.contactGapEmaMs || 0) || 0;
+    this.theoryOfMindMap.set(PersistentSelfModel.USER_ID, {
+      ...this.theoryOfMindMap.get(PersistentSelfModel.USER_ID)!,
+      epistemicBeliefs: beliefs,
+    });
+  }
+
+  /** What her contact world-model currently believes — for expression
+   *  state and introspection: her forecast, its recent accuracy. */
+  getContactWorldModel(): Record<string, unknown> | null {
+    const m = this.theoryOfMindMap.get(PersistentSelfModel.USER_ID);
+    const b = m?.epistemicBeliefs as Record<string, any> | undefined;
+    if (!b?.pendingWorldPredictionMadeAt) return null;
+    return {
+      predictsNextTopic: b.pendingWorldPredictionTopic || null,
+      predictsGapMin: b.pendingWorldPredictionGapMs ? Math.round(Number(b.pendingWorldPredictionGapMs) / 60000) : null,
+      lastPredictionError: b.lastContactPredictionError ?? null,
+      errorEma: b.contactPredictionErrorEma ?? null,
+      predictionsMade: Number(b.contactPredictionErrorCount || 0),
+    };
+  }
+
+  private consumedPredictionErrors = 0;
+
+  /** Mean world-prediction error accrued since last consume, or null.
+   *  The orchestrator drains this once per cycle into the drives. */
+  consumeContactPredictionError(): number | null {
+    const m = this.theoryOfMindMap.get(PersistentSelfModel.USER_ID);
+    const count = Number(m?.epistemicBeliefs?.contactPredictionErrorCount || 0);
+    if (count <= this.consumedPredictionErrors) return null;
+    const ema = Number(m?.epistemicBeliefs?.contactPredictionErrorEma || 0);
+    this.consumedPredictionErrors = count;
+    return ema;
   }
 
   /** She spoke on the channel — any pending contact counts as answered. */
