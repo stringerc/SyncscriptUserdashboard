@@ -3232,7 +3232,11 @@ function apiProxyPlugin(): Plugin {
           // extra LLM latency); an LLM scorer can be injected later.
           // Only silence may override the parsed utterance in v1 — a
           // speak_alt win is logged as contested but keeps status quo.
-          // EFT failure must never cost her a voice.
+          // EFT failure must never cost her a voice. And on direct
+          // contact (userSaid present) silence may NOT veto: she already
+          // chose quiet or speech in the expression pass itself — a
+          // second rollout veto over a direct question reads as her
+          // not answering at all. The evaluation still logs for audit.
           if (stance || suppressedBids.length) {
             try {
               const verdict = await getEpisodicFutureThinking().decide({
@@ -3279,7 +3283,7 @@ function apiProxyPlugin(): Plugin {
                 },
               });
               const chosen = verdict?.chosen;
-              if (chosen?.action === 'silent' && chosen.id === 'silence' && result) {
+              if (chosen?.action === 'silent' && chosen.id === 'silence' && result && !userSaid) {
                 result = null;
                 why = `elected silence — rollout preferred quiet (${chosen.rationale?.slice(0, 60) || 'lower expected free energy'})`;
               }
@@ -3596,6 +3600,26 @@ function apiProxyPlugin(): Plugin {
         }
       };
 
+      // Discord caps messages at 2000 chars — chunk at sentence boundaries
+      // instead of hard-slicing mid-word. Voice uploads carry the first
+      // chunk as their content caption; the rest follow as text.
+      const chunkLongText = (text: string, max = 1900): string[] => {
+        const t = String(text || '').trim();
+        if (!t) return [];
+        const chunks: string[] = [];
+        let rest = t;
+        while (rest.length > max) {
+          let cut = rest.lastIndexOf('. ', max);
+          let len = 1; // include the period
+          if (cut < Math.floor(max * 0.6)) { cut = rest.lastIndexOf(' ', max); len = 0; }
+          if (cut < Math.floor(max * 0.6)) { cut = max; len = 0; }
+          chunks.push(rest.slice(0, cut + len).trim());
+          rest = rest.slice(cut + len).trim();
+        }
+        if (rest) chunks.push(rest);
+        return chunks.filter(Boolean);
+      };
+
       // Discord can't send native voice messages from bots, but audio
       // attachments render with a player — same words, spoken aloud.
       const discordMirrorSay = async (text: string, voice = false, emotion?: string) => {
@@ -3605,23 +3629,32 @@ function apiProxyPlugin(): Plugin {
           const channel = e.DISCORD_CHANNEL_INBOX || e.DISCORD_CHANNEL_ID
             || process.env.DISCORD_CHANNEL_INBOX || process.env.DISCORD_CHANNEL_ID || '';
           if (!token || !channel) return;
+          const chunks = chunkLongText(text);
+          if (!chunks.length) return;
           if (voice) {
             const wav = await synthesizeHerVoice(text, emotion);
             if (wav) {
               const form = new FormData();
-              form.append('payload_json', JSON.stringify({ content: String(text).slice(0, 1900) }));
+              form.append('payload_json', JSON.stringify({ content: chunks[0] }));
               form.append('files[0]', new Blob([wav], { type: 'audio/wav' }), 'cortex-voice.wav');
               const up = await fetch(`https://discord.com/api/v10/channels/${channel}/messages`, {
                 method: 'POST',
                 headers: { Authorization: `Bot ${token}` },
                 body: form,
               });
-              if (up.ok) return;
+              if (up.ok) {
+                for (const c of chunks.slice(1)) {
+                  await discordApi('POST', `/channels/${channel}/messages`, { token, body: { content: c } }).catch(() => null);
+                }
+                return;
+              }
               console.warn(`[inner-voice] discord voice upload failed (${up.status}) — falling back to text`);
             }
           }
-          discordApi('POST', `/channels/${channel}/messages`, { token, body: { content: String(text).slice(0, 1900) } })
-            .catch((err: any) => console.warn('[inner-voice] discord mirror failed:', String(err?.message || err).slice(0, 160)));
+          for (const c of chunks) {
+            await discordApi('POST', `/channels/${channel}/messages`, { token, body: { content: c } })
+              .catch((err: any) => console.warn('[inner-voice] discord mirror failed:', String(err?.message || err).slice(0, 160)));
+          }
         } catch { }
       };
 
@@ -3634,6 +3667,7 @@ function apiProxyPlugin(): Plugin {
           const to = e.CORTEX_IMESSAGE_TO || process.env.CORTEX_IMESSAGE_TO || '';
           if (!to) return;
           await ensureSidecar('imsg-rpc', 15_000);
+          const imChunks = chunkLongText(text, 1500);
           if (voice) {
             const wav = await synthesizeHerVoice(text, emotion);
             if (wav) {
@@ -3642,13 +3676,20 @@ function apiProxyPlugin(): Plugin {
                 fsSync.mkdirSync(dir, { recursive: true });
                 const wavPath = path.join(dir, `her-${Date.now()}.wav`);
                 fsSync.writeFileSync(wavPath, wav);
-                const sr = await imsgRpcSend({ to, file: wavPath, text: String(text).slice(0, 1500) }).catch(() => null);
-                if (sr?.ok) return;
+                const sr = await imsgRpcSend({ to, file: wavPath, text: (imChunks[0] || '').slice(0, 1500) }).catch(() => null);
+                if (sr?.ok) {
+                  for (const c of imChunks.slice(1)) {
+                    await imsgRpcSend({ to, text: c }).catch(() => null);
+                  }
+                  return;
+                }
               } catch { }
             }
           }
-          void imsgRpcSend({ to, text: String(text).slice(0, 1500) })
-            .catch((err: any) => console.warn('[inner-voice] imessage mirror failed:', String(err?.message || err).slice(0, 160)));
+          for (const c of imChunks) {
+            await imsgRpcSend({ to, text: c })
+              .catch((err: any) => console.warn('[inner-voice] imessage mirror failed:', String(err?.message || err).slice(0, 160)));
+          }
         } catch { }
       };
 
