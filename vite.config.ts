@@ -3592,35 +3592,40 @@ function apiProxyPlugin(): Plugin {
       // returns source lists, not knowledge. One cheap call turns links
       // into a finding she can speak from. Falls back to raw extraction.
       const distillProbeFinding = async (query: string, raw: unknown): Promise<string | undefined> => {
-        const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
-        if (!provider) return extractSkillSummary(raw);
-        const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
+        // Try every openai-protocol provider's key pool — the first
+        // provider alone rate-limits under boot-time load and silently
+        // degrades findings to raw source-title dumps.
+        const providers = aiProviders.filter((p) => (p.protocol || 'openai') === 'openai');
+        if (!providers.length) return extractSkillSummary(raw);
         // Prefer the scout's written brief — JSON.stringify order puts it
         // last and a 3000-char slice can cut it off entirely.
         const rr: any = raw;
         const rawText = (typeof rr === 'object' && rr && typeof rr.brief === 'string' ? rr.brief : '')
           || (typeof raw === 'string' ? raw : JSON.stringify(raw || '').slice(0, 3000));
-        for (const k of keyPool) {
-          try {
-            const r = await fetch(provider.url, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${k}` },
-              body: JSON.stringify({
-                model: provider.model,
-                temperature: 0.3,
-                max_tokens: 300,
-                messages: [
-                  { role: 'system', content: 'You are Cortex\'s memory distilling a research probe into a durable finding. Given the probe question and raw results, reply with 1-2 plain sentences stating what was actually learned — concrete facts only, no preamble, no hedging, max 60 words.' },
-                  { role: 'user', content: `Probe: ${query}\n\nRaw results:\n${rawText}` },
-                ],
-              }),
-              signal: AbortSignal.timeout(30000),
-            });
-            if (!r.ok) continue;
-            const d: any = await r.json();
-            const s = String(d?.choices?.[0]?.message?.content || '').trim().replace(/\s+/g, ' ').slice(0, 400);
-            if (s.length > 20) return s;
-          } catch { }
+        for (const provider of providers) {
+          const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
+          for (const k of keyPool) {
+            try {
+              const r = await fetch(provider.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${k}` },
+                body: JSON.stringify({
+                  model: provider.model,
+                  temperature: 0.3,
+                  max_tokens: 300,
+                  messages: [
+                    { role: 'system', content: 'You are Cortex\'s memory distilling a research probe into a durable finding. Given the probe question and raw results, reply with 1-2 plain sentences stating what was actually learned — concrete facts only, no preamble, no hedging, max 60 words. If the sources were irrelevant or the question went unanswered, say exactly that — an honest failure is a finding too.' },
+                    { role: 'user', content: `Probe: ${query}\n\nRaw results:\n${rawText}` },
+                  ],
+                }),
+                signal: AbortSignal.timeout(30000),
+              });
+              if (!r.ok) continue;
+              const d: any = await r.json();
+              const s = String(d?.choices?.[0]?.message?.content || '').trim().replace(/\s+/g, ' ').slice(0, 400);
+              if (s.length > 20) return s;
+            } catch { }
+          }
         }
         return extractSkillSummary(raw);
       };
