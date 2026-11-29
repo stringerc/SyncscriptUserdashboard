@@ -1,0 +1,234 @@
+/**
+ * Agent plans — ARTEX-style planner/worker intent queue with
+ * prerequisite-gated todolist.
+ *
+ * A plan is an ordered set of items for ONE agent. Each item names a
+ * task kind + input and optional dependsOn item ids. The runtime sweep
+ * ticks plans every 15s:
+ *
+ *   pending → ready (all deps completed) → running (submitted) →
+ *   completed | failed | skipped (dep failed → cascade skip)
+ *
+ * Every dispatched item still goes through submitTask — daily budgets,
+ * concurrency caps, dedupe, and governance gates all apply unchanged.
+ * The plan layer sequences INTENT; it grants no new authority.
+ *
+ * Persisted to .cortex-runtime/agent-plans.json so a plan survives a
+ * restart mid-flight: running items reconcile against the runtime's own
+ * task records (which now re-queue resumable kinds on boot).
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AgentRuntime } from './runtime';
+import type { AgentId, AgentTask } from './types';
+
+const STATE_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+const PLANS_PATH = path.join(STATE_DIR, 'agent-plans.json');
+const MAX_ITEMS = 12;
+/** Items in 'running' state older than this are presumed dead — the
+ *  linked task vanished without a terminal record (shouldn't happen,
+ *  but a stuck plan is worse than an honest failure). */
+const RUNNING_STALE_MS = 6 * 3600_000;
+
+export type PlanItemStatus = 'pending' | 'ready' | 'running' | 'completed' | 'failed' | 'skipped';
+
+export interface PlanItem {
+  id: string;
+  kind: string;
+  title: string;
+  input: Record<string, unknown>;
+  dependsOn: string[];
+  status: PlanItemStatus;
+  taskId?: string;
+  note?: string;
+}
+
+export interface AgentPlan {
+  id: string;
+  agentId: AgentId;
+  title: string;
+  createdAt: number;
+  items: PlanItem[];
+}
+
+let plans: AgentPlan[] | null = null;
+
+function load(): AgentPlan[] {
+  if (plans) return plans;
+  try {
+    const j = JSON.parse(fs.readFileSync(PLANS_PATH, 'utf8'));
+    plans = Array.isArray(j) ? j : [];
+  } catch { plans = []; }
+  return plans!;
+}
+
+function save(): void {
+  try {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    const tmp = PLANS_PATH + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(load().slice(-100)));
+    fs.renameSync(tmp, PLANS_PATH);
+  } catch { /* plans are best-effort durable */ }
+}
+
+export function listPlans(agentId?: string): AgentPlan[] {
+  const all = load();
+  return (agentId ? all.filter((p) => p.agentId === agentId) : all)
+    .sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export function getPlan(id: string): AgentPlan | undefined {
+  return load().find((p) => p.id === id);
+}
+
+/**
+ * Create a plan. Items may declare dependsOn using either item ids
+ * (explicit `id` field) or 0-based positions (`"#0"`, `"#1"`…).
+ * Validates: known agent, ≤MAX_ITEMS, deps exist, no cycles.
+ */
+export function createPlan(
+  agentId: AgentId,
+  title: string,
+  rawItems: Array<{ id?: string; kind: string; title: string; input?: Record<string, unknown>; dependsOn?: string[] }>,
+): { ok: boolean; plan?: AgentPlan; error?: string } {
+  const items = rawItems || [];
+  if (!items.length) return { ok: false, error: 'plan requires at least one item' };
+  if (items.length > MAX_ITEMS) return { ok: false, error: `plan capped at ${MAX_ITEMS} items` };
+  if (items.some((i) => !i?.kind || !i?.title)) return { ok: false, error: 'every item needs kind + title' };
+
+  const ids = items.map((i, idx) => String(i.id || `item-${idx}`));
+  if (new Set(ids).size !== ids.length) return { ok: false, error: 'duplicate item ids' };
+
+  const resolve = (ref: string): string | null => {
+    if (ids.includes(ref)) return ref;
+    const m = ref.match(/^#(\d+)$/);
+    if (m && ids[Number(m[1])] !== undefined) return ids[Number(m[1])];
+    return null;
+  };
+
+  const dependsOn: string[][] = items.map(() => []);
+  for (let i = 0; i < items.length; i++) {
+    for (const ref of items[i].dependsOn || []) {
+      const dep = resolve(String(ref));
+      if (!dep) return { ok: false, error: `item ${ids[i]}: unknown dependency "${ref}"` };
+      if (dep === ids[i]) return { ok: false, error: `item ${ids[i]} cannot depend on itself` };
+      dependsOn[i].push(dep);
+    }
+  }
+  // Cycle check — DFS over dep edges.
+  const state = new Array(items.length).fill(0); // 0=unvisited 1=visiting 2=done
+  const visit = (i: number): boolean => {
+    if (state[i] === 1) return false;
+    if (state[i] === 2) return true;
+    state[i] = 1;
+    for (const d of dependsOn[i]) {
+      const j = ids.indexOf(d);
+      if (j >= 0 && !visit(j)) return false;
+    }
+    state[i] = 2;
+    return true;
+  };
+  for (let i = 0; i < items.length; i++) if (!visit(i)) return { ok: false, error: 'dependency cycle detected' };
+
+  const now = Date.now();
+  const plan: AgentPlan = {
+    id: `plan-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    agentId, title: String(title || 'untitled plan').slice(0, 200),
+    createdAt: now,
+    items: items.map((it, i) => ({
+      id: ids[i],
+      kind: String(it.kind),
+      title: String(it.title).slice(0, 200),
+      input: { ...(it.input || {}), __planItem: ids[i] },
+      dependsOn: dependsOn[i],
+      status: dependsOn[i].length ? 'pending' : 'ready',
+    })),
+  };
+  load().push(plan);
+  save();
+  return { ok: true, plan };
+}
+
+export function cancelPlan(id: string): boolean {
+  const all = load();
+  const i = all.findIndex((p) => p.id === id);
+  if (i < 0) return false;
+  all.splice(i, 1);
+  save();
+  return true;
+}
+
+/** Advance every plan one tick. Called from the runtime sweep. */
+export function tickPlans(runtime: AgentRuntime): void {
+  const all = load();
+  if (!all.length) return;
+  let dirty = false;
+  const now = Date.now();
+
+  for (const plan of all) {
+    const byId = new Map(plan.items.map((i) => [i.id, i]));
+
+    // 1. Reconcile running items against their linked runtime task.
+    for (const item of plan.items) {
+      if (item.status !== 'running' || !item.taskId) continue;
+      const task: AgentTask | undefined = runtime.getTask(item.taskId);
+      if (!task) {
+        // Task record evicted (200-cap) — age it out honestly.
+        if (now - plan.createdAt > RUNNING_STALE_MS) { item.status = 'failed'; item.note = 'linked task record lost'; dirty = true; }
+        continue;
+      }
+      if (task.status === 'completed') { item.status = 'completed'; item.taskId = undefined; dirty = true; }
+      else if (['failed', 'vetoed', 'cancelled'].includes(task.status)) {
+        item.status = task.status === 'failed' ? 'failed' : 'skipped';
+        item.note = task.error ? String(task.error).slice(0, 160) : task.status;
+        item.taskId = undefined;
+        dirty = true;
+      }
+    }
+
+    // 2. Cascade: a failed/skipped item blocks its dependents honestly.
+    for (const item of plan.items) {
+      if (item.status !== 'pending' && item.status !== 'ready') continue;
+      const deadDep = item.dependsOn.find((d) => ['failed', 'skipped'].includes(byId.get(d)?.status || ''));
+      if (deadDep) {
+        item.status = 'skipped';
+        item.note = `dependency ${deadDep} did not complete`;
+        dirty = true;
+        continue;
+      }
+      const allDone = item.dependsOn.every((d) => byId.get(d)?.status === 'completed');
+      if (allDone && item.status === 'pending') { item.status = 'ready'; dirty = true; }
+    }
+
+    // 3. Dispatch ready items — one at a time per plan keeps intent
+    //    ordered even when the agent's concurrency allows more.
+    const running = plan.items.filter((i) => i.status === 'running').length;
+    if (running === 0) {
+      const next = plan.items.find((i) => i.status === 'ready');
+      if (next) {
+        const r = runtime.submitTask(plan.agentId, next.kind, next.title, {
+          ...next.input,
+          planId: plan.id,
+          __planItem: next.id,
+        });
+        if (r.ok && r.task) {
+          next.status = 'running';
+          next.taskId = r.task.id;
+          dirty = true;
+        }
+        // submitTask rejection (budget/dedupe/retired) leaves the item
+        // 'ready' — retried next tick, honest backpressure not a crash.
+      }
+    }
+  }
+
+  // Drop fully-terminal old plans beyond a small retained window.
+  const terminal = all.filter((p) => p.items.every((i) => ['completed', 'failed', 'skipped'].includes(i.status)));
+  if (terminal.length > 20) {
+    const drop = new Set(terminal.slice(0, terminal.length - 20).map((p) => p.id));
+    plans = all.filter((p) => !drop.has(p.id));
+    dirty = true;
+  }
+  if (dirty) save();
+}

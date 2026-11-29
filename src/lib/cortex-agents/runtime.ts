@@ -22,6 +22,7 @@ import './verification'; // registers the verdict.request vote hook on the messa
 import { extractVerifyRequests } from './verification';
 import { selectPolicy } from './learning';
 import { isValidVenture, listVentures } from '../cortex-ventures';
+import { tickPlans } from './plan';
 import type {
   AgentEvent, AgentId, AgentRoutine, AgentState, AgentStatus, AgentTask, AgentsSnapshot, SpawnProposal, SpawnSpec, TaskFailureClass, TaskStatus, TaskTelemetry,
 } from './types';
@@ -635,6 +636,10 @@ export class AgentRuntime {
     this.persist();
     this.pump(agentId);
     return { ok: true, task };
+  }
+
+  getTask(taskId: string): AgentTask | undefined {
+    return this.tasks.get(taskId);
   }
 
   cancelTask(taskId: string): boolean {
@@ -1314,6 +1319,8 @@ export class AgentRuntime {
         if (now - agent.spawnedAt > ttlMs) this.retireAgent(agent.id, `TTL expired (${agent.spawnSpec.ttlHours}h)`);
       }
     }
+    // Prerequisite-gated plans: advance intent queues one tick.
+    try { tickPlans(this); } catch { /* a bad plan never kills the sweep */ }
     // Expire stale pending spawn proposals.
     for (const p of this.proposals.values()) {
       if (p.status === 'pending' && now - p.createdAt > AgentRuntime.SPAWN_PROPOSAL_TTL_MS) {

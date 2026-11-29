@@ -18347,6 +18347,70 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
         }
       });
 
+      // /api/cortex/agents/plans — prerequisite-gated intent queue.
+      // GET ?agentId= lists plans; POST {agentId,title,items:[{kind,title,
+      // input,dependsOn}]} creates one (deps by item id or "#index");
+      // DELETE ?id= cancels. Items dispatch through submitTask — budgets
+      // and governance apply unchanged; the plan only sequences intent.
+      server.middlewares.use('/api/cortex/agents/plans', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        (async () => {
+          try {
+            const { listPlans, createPlan, cancelPlan, getPlan } = await import('./src/lib/cortex-agents/plan');
+            const url = new URL(req.url || '/', `http://localhost`);
+            if (req.method === 'GET') {
+              const agentId = url.searchParams.get('agentId') || undefined;
+              const id = url.searchParams.get('id') || undefined;
+              const plans = id ? (getPlan(id) ? [getPlan(id)] : []) : listPlans(agentId as any);
+              agentCors(req, res);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok: true, count: plans.length, plans }));
+              return;
+            }
+            if (req.method === 'DELETE') {
+              const id = String(url.searchParams.get('id') || '');
+              const ok = id ? cancelPlan(id) : false;
+              agentCors(req, res);
+              res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify({ ok, id }));
+              return;
+            }
+            if (req.method === 'POST') {
+              const chunks: Buffer[] = [];
+              for await (const c of req) chunks.push(c);
+              const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+              const agentId = String(body.agentId || '');
+              const items = Array.isArray(body.items) ? body.items.slice(0, 12) : [];
+              // Sanitize item shape — strings only, no prototype tricks.
+              const clean = items.map((i: any) => ({
+                id: i?.id != null ? String(i.id).slice(0, 40) : undefined,
+                kind: String(i?.kind || '').slice(0, 60),
+                title: String(i?.title || '').slice(0, 200),
+                input: i?.input && typeof i.input === 'object' ? i.input : {},
+                dependsOn: Array.isArray(i?.dependsOn) ? i.dependsOn.map(String).slice(0, 12) : [],
+              }));
+              const r = createPlan(agentId as any, String(body.title || ''), clean);
+              agentCors(req, res);
+              res.writeHead(r.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify(r.ok ? { ok: true, plan: r.plan } : { ok: false, error: r.error }));
+              return;
+            }
+            agentCors(req, res);
+            res.writeHead(405);
+            res.end(JSON.stringify({ ok: false, error: 'method not allowed' }));
+          } catch (e: any) {
+            agentCors(req, res);
+            res.writeHead(500);
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'plans failed' }));
+          }
+        })();
+      });
+
       // Shared approve/dismiss path for strategy proposals — used by the
       // proposals POST endpoint, Discord buttons, and the Foundry inbox.
       // Approval dispatches the underlying action (budget raise, devin_task,
