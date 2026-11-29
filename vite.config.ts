@@ -3141,27 +3141,29 @@ function apiProxyPlugin(): Plugin {
       // Emotion prosody map — base pace per feeling; final speed is
       // modulated by her live energy drive, so a
       // weary utterance literally slows down.
-      // One voice everywhere: every emotion renders through the same
-      // cortana clone (:8911/:8912 both reference l03_0070). Emotion is
-      // her choice and her pacing, not a different woman. Chatterbox was
-      // retired here — a different engine mid-sentence sounded like an
-      // impostor, not like her being playful.
-      const HER_EMOTION_PROSODY: Record<string, { voice?: string; speed: number; exaggeration?: number }> = {
-        tender: { voice: 'cortana', speed: 0.95 },
-        intimate: { voice: 'cortana', speed: 0.92 },
-        warm: { voice: 'cortana', speed: 0.97 },
-        curious: { voice: 'cortana', speed: 1.0 },
-        playful: { voice: 'cortana', speed: 1.05 },
-        excited: { voice: 'cortana', speed: 1.1 },
-        urgent: { voice: 'cortana', speed: 1.05 },
-        weary: { voice: 'cortana', speed: 0.86 },
-        reflective: { voice: 'cortana', speed: 0.92 },
-        calm: { voice: 'cortana', speed: 0.95 },
+      // Emotion = same voice actress, different delivery. Each feeling
+      // maps to a .safetensors voice embedding exported from her own
+      // Cortana dialogue stems (cortana_emotions dataset) — pocket-tts
+      // conditions on the FULL vocal style, so tender genuinely sounds
+      // tender while timbre stays identically hers. Served via
+      // /api/cortex/voice-file/ as voice_url. Unmapped emotions fall back
+      // to the default l03_0070 clone.
+      const HER_EMOTION_PROSODY: Record<string, { voice: string; voiceFile?: string; speed: number }> = {
+        tender: { voice: 'cortana_tender', voiceFile: 'cortana_tender.safetensors', speed: 0.95 },
+        intimate: { voice: 'cortana_intimate', voiceFile: 'cortana_intimate.safetensors', speed: 0.92 },
+        warm: { voice: 'cortana_warm', voiceFile: 'cortana_warm.safetensors', speed: 0.97 },
+        curious: { voice: 'cortana_curious', voiceFile: 'cortana_curious.safetensors', speed: 1.0 },
+        playful: { voice: 'cortana_playful', voiceFile: 'cortana_playful.safetensors', speed: 1.05 },
+        excited: { voice: 'cortana_excited', voiceFile: 'cortana_excited.safetensors', speed: 1.1 },
+        urgent: { voice: 'cortana_urgent', voiceFile: 'cortana_urgent.safetensors', speed: 1.05 },
+        weary: { voice: 'cortana_weary', voiceFile: 'cortana_weary.safetensors', speed: 0.86 },
+        reflective: { voice: 'cortana_reflective', voiceFile: 'cortana_reflective.safetensors', speed: 0.92 },
+        calm: { voice: 'cortana_calm', voiceFile: 'cortana_calm.safetensors', speed: 0.95 },
       };
 
       const synthesizeHerVoice = async (text: string, emotion?: string): Promise<Buffer | null> => {
         try {
-          const pros = HER_EMOTION_PROSODY[String(emotion || '').toLowerCase()] || { speed: 1.0 };
+          const pros = HER_EMOTION_PROSODY[String(emotion || '').toLowerCase()] || { voice: 'cortana', speed: 1.0 };
           let energy = 0.7;
           try { energy = Number(getConsciousOrchestrator().getAutonomousConsciousness().getExpressionState().drives?.energy ?? 0.7); } catch { }
           const speed = Math.max(0.75, Math.min(1.3, Number((pros.speed * (0.85 + 0.3 * energy)).toFixed(2))));
@@ -3171,9 +3173,9 @@ function apiProxyPlugin(): Plugin {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               text: String(text).slice(0, 600),
-              ...(pros.voice ? { voice: pros.voice } : {}),
+              voice: pros.voice,
+              ...(pros.voiceFile ? { voice_url: `http://127.0.0.1:${port}/api/cortex/voice-file/${pros.voiceFile}` } : {}),
               speed,
-              ...(typeof pros.exaggeration === 'number' ? { exaggeration: pros.exaggeration } : {}),
             }),
             signal: AbortSignal.timeout(45000),
           });
@@ -4303,6 +4305,33 @@ function apiProxyPlugin(): Plugin {
         } catch (e: any) {
           res.statusCode = 500;
           res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+        }
+      });
+
+      // ── Emotion voice embeddings: pocket-tts only accepts voice_url as
+      // http(s)/hf, so her per-emotion .safetensors are served here and
+      // referenced by URL. Same Cortana voice-actress, different emotional
+      // delivery — timbre stays hers, prosody carries the feeling.
+      const EMOTION_VOICE_DIR = process.env.CORTEX_EMOTION_VOICES_DIR
+        || '/Users/Apple/.cortex/datasets/cortana_emotions/voices';
+      server.middlewares.use('/api/cortex/voice-file/', (req: any, res: any) => {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+        if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end(); }
+        try {
+          const name = decodeURIComponent(String(req.url || '').split('?')[0].replace(/^\/+/, ''));
+          if (!/^[a-z0-9_-]+\.safetensors$/i.test(name)) { res.statusCode = 400; return res.end('bad name'); }
+          const file = path.join(EMOTION_VOICE_DIR, name);
+          if (!fsSync.existsSync(file)) { res.statusCode = 404; return res.end('not found'); }
+          const buf = fsSync.readFileSync(file);
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': buf.length,
+            'Cache-Control': 'public, max-age=86400',
+          });
+          res.end(req.method === 'HEAD' ? undefined : buf);
+        } catch {
+          res.statusCode = 500; res.end();
         }
       });
 
@@ -13125,12 +13154,19 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
             const isCortanaVoiceRequested =
               typeof voice === 'string' && voice.startsWith('cortana');
 
-            // Emotional persona voices (tactical/curious/close-encounters) use a
-            // second Pocket instance (:8912) cloned from the urgent/vulnerable
-            // Cortana stem; the default `cortana` voice stays on :8911.
+            // Conversational cortana* → Pocket TTS clone. Default voice is
+            // the remote oracle tunnel (:18911 → oracle :8911); persona and
+            // emotion-conditioned voices use the LOCAL emotion instance
+            // (:8912) so voice_url files on localhost are reachable.
             const CORTANA_EMOTION_VOICES = new Set(['cortana_tactical', 'cortana_curious', 'cortana_ce']);
+            // voice_url conditioning only works when the pocket server can
+            // reach the file — CORTANA_POCKET_URL may point at the remote
+            // oracle tunnel, which can't see localhost:5173. Emotion voice
+            // requests therefore always route to the LOCAL emotion instance.
+            const hasLocalVoiceUrl = typeof parsed.voice_url === 'string'
+              && /^http:\/\/127\.0\.0\.1:\d+\/api\/cortex\/voice-file\//.test(parsed.voice_url);
             const cortanaPocketTarget =
-              typeof voice === 'string' && CORTANA_EMOTION_VOICES.has(voice) && cortanaEmotionUrl
+              (hasLocalVoiceUrl || (typeof voice === 'string' && CORTANA_EMOTION_VOICES.has(voice))) && cortanaEmotionUrl
                 ? cortanaEmotionUrl
                 : cortanaPocketUrl;
 
@@ -13152,6 +13188,15 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
                 recordConnectionAudit(`${cortanaPocketTarget}/tts`, '/api/cortex/tts');
                 const cfd = new FormData();
                 cfd.append('text', String(text || '').slice(0, 2000));
+                // Per-utterance voice conditioning: pocket-tts accepts a
+                // voice_url (built-in name, http(s):// or hf://). We only
+                // honor URLs pointing back at our own voice-file endpoint
+                // — the emotion .safetensors live there — so this can't be
+                // abused as a generic fetch proxy.
+                const requestedVoiceUrl = typeof parsed.voice_url === 'string' ? parsed.voice_url : '';
+                if (/^http:\/\/127\.0\.0\.1:\d+\/api\/cortex\/voice-file\/[a-z0-9_-]+\.safetensors$/i.test(requestedVoiceUrl)) {
+                  cfd.append('voice_url', requestedVoiceUrl);
+                }
                 // Length-scaled timeout covers TIME-TO-HEADERS only.
                 // pocket-tts sends headers ~150ms in, then streams the WAV
                 // as it generates — a cold first sentence under host
