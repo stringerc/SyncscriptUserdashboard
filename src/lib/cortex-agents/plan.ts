@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentRuntime } from './runtime';
 import type { AgentId, AgentTask } from './types';
+import { fluxPick, fluxRank } from './flux';
 
 const STATE_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const PLANS_PATH = path.join(STATE_DIR, 'agent-plans.json');
@@ -42,6 +43,11 @@ export interface PlanItem {
    *  (scout researches → librarian recalls → builder acts). Absent =
    *  the plan's owner agent. */
   agentId?: AgentId;
+  /** 'auto' = slime-mold routing: dispatch to whichever live agent has
+   *  the thickest learned flux edge for this kind (see flux.ts).
+   *  Falls back to agentId/plan.agentId when nothing is learned —
+   *  flux is advisory, never authoritative. */
+  route?: 'auto';
   dependsOn: string[];
   status: PlanItemStatus;
   taskId?: string;
@@ -96,7 +102,7 @@ export function getPlan(id: string): AgentPlan | undefined {
 export function createPlan(
   agentId: AgentId,
   title: string,
-  rawItems: Array<{ id?: string; agentId?: string; kind: string; title: string; input?: Record<string, unknown>; dependsOn?: string[] }>,
+  rawItems: Array<{ id?: string; agentId?: string; kind: string; title: string; input?: Record<string, unknown>; dependsOn?: string[]; route?: string }>,
 ): { ok: boolean; plan?: AgentPlan; error?: string } {
   const items = rawItems || [];
   if (!items.length) return { ok: false, error: 'plan requires at least one item' };
@@ -149,6 +155,7 @@ export function createPlan(
       title: String(it.title).slice(0, 200),
       input: { ...(it.input || {}), __planItem: ids[i] },
       agentId: it.agentId ? (it.agentId as AgentId) : undefined,
+      route: it.route === 'auto' ? 'auto' : undefined,
       dependsOn: dependsOn[i],
       status: dependsOn[i].length ? 'pending' : 'ready',
     })),
@@ -215,7 +222,22 @@ export function tickPlans(runtime: AgentRuntime): void {
     if (running === 0) {
       const next = plan.items.find((i) => i.status === 'ready');
       if (next) {
-        const target = next.agentId ?? plan.agentId;
+        // Slime-mold routing: route:'auto' asks the flux map which live
+        // agent this kind flows through best. fluxPick returns null on
+        // cold start → honest fallback to the explicit target below.
+        let target: AgentId = next.agentId ?? plan.agentId;
+        if (next.route === 'auto') {
+          const candidates = runtime.listAgents()
+            .filter((a) => a.status !== 'retired')
+            .map((a) => String(a.id));
+          const picked = fluxPick(next.kind, candidates);
+          if (picked) {
+            const ranked = fluxRank(next.kind, candidates);
+            const top = ranked[0];
+            console.log(`[flux] route ${next.kind} → ${picked} (w=${top?.weight.toFixed(2)}, updates=${top?.updates})`);
+            target = picked as AgentId;
+          }
+        }
         // Cross-agent plans: the target must be a live registered agent —
         // a typo'd agentId fails the item honestly instead of retrying
         // 'ready' forever.

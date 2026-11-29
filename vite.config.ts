@@ -226,6 +226,7 @@ import { openVerification, listVerifications, getVerification, verificationStats
 import { listPatrolSpecs, patrolState, startPatrolMesh } from './src/lib/cortex-agents/patrols';
 import { registerSkill, getSkill, listSkills, acquireSkill, releaseSkill, composeSkills, recordSkillOutcome, skillStats, setSkillsRuntime } from './src/lib/cortex-agents/skills';
 import { selectPolicy, policyStats, startLearningLayer, POLICY_ARMS } from './src/lib/cortex-agents/learning';
+import { fluxMap, fluxRank } from './src/lib/cortex-agents/flux';
 import { SocialToMLayer, registerActiveSocialToM } from './src/lib/consciousness/social-tom';
 import { planCoherence, planContextFor, planGate } from './src/lib/cortex-agent/plan-coherence';
 import { meshStats as meshBusStats } from './src/lib/cortex-agents/mesh';
@@ -4219,6 +4220,7 @@ function apiProxyPlugin(): Plugin {
                     domain: 'research',
                     sourceTaskId: t.id,
                     summary,
+                    evidenceQuality: (t.result as any)?.evidenceQuality || undefined,
                   });
                   console.info(`[skills] compiled acquired skill from ${t.id}: "${query.slice(0, 60)}"`);
                 })
@@ -18812,6 +18814,7 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
                 title: String(i?.title || '').slice(0, 200),
                 input: i?.input && typeof i.input === 'object' ? i.input : {},
                 dependsOn: Array.isArray(i?.dependsOn) ? i.dependsOn.map(String).slice(0, 12) : [],
+                route: i?.route === 'auto' ? 'auto' : undefined,
               }));
               const r = createPlan(agentId as any, String(body.title || ''), clean);
               agentCors(req, res);
@@ -19449,6 +19452,33 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             if (agentId && kind) return json(200, { ok: true, ...selectPolicy(agentId, kind) });
             return json(200, { ok: true, arms: POLICY_ARMS, policies: agentId ? policyStats(agentId) : {} });
           } catch (e: any) { return json(500, { ok: false, error: e?.message || 'learning read failed' }); }
+        }
+        next();
+      });
+
+      // ── Flux routing (/api/cortex/agents/flux) ──
+      // Slime-mold structural learning: which agent each task-kind
+      // actually flows through. ?kind= returns the ranked candidate list.
+      server.middlewares.use('/api/cortex/agents/flux', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        const json = (code: number, body: any) => {
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(body));
+        };
+        if (req.method === 'GET') {
+          try {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const kind = url.searchParams.get('kind') || '';
+            if (kind) {
+              const candidates = agentRuntime.listAgents()
+                .filter((a: any) => a.status !== 'retired')
+                .map((a: any) => String(a.id));
+              return json(200, { ok: true, kind, ranked: fluxRank(kind, candidates) });
+            }
+            return json(200, { ok: true, edges: fluxMap() });
+          } catch (e: any) { return json(500, { ok: false, error: e?.message || 'flux read failed' }); }
         }
         next();
       });

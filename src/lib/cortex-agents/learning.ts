@@ -18,6 +18,7 @@
  */
 
 import { wsRead, wsWrite, wsList } from './agent-workspace';
+import { recordFluxOutcome } from './flux';
 import type { AgentEvent } from './types';
 
 export interface PolicyArm {
@@ -119,11 +120,15 @@ export function startLearningLayer(runtime: { subscribe(fn: (e: AgentEvent) => v
     try {
       if (e.type !== 'task.transition') return;
       const t = e.task;
-      if (t.status === 'completed') {
-        const failedSteps = Number((t.result as any)?.failedSteps ?? 0);
-        recordPolicyReward(String(t.agentId), t.kind, String(t.input?.policyArm || ''), failedSteps > 0 ? 0.5 : 1);
-      } else if (t.status === 'failed') {
-        recordPolicyReward(String(t.agentId), t.kind, String(t.input?.policyArm || ''), 0);
+      // Same reward feeds both learners: the bandit tunes generation
+      // parameters, flux thickens/thins the (kind → agent) routing edge
+      // — the slime-mold structural layer.
+      const reward = t.status === 'completed'
+        ? (Number((t.result as any)?.failedSteps ?? 0) > 0 ? 0.5 : 1)
+        : t.status === 'failed' ? 0 : null;
+      if (reward !== null) {
+        recordPolicyReward(String(t.agentId), t.kind, String(t.input?.policyArm || ''), reward);
+        recordFluxOutcome(t.kind, String(t.agentId), reward);
       }
     } catch { /* learning must never break the runtime */ }
   });

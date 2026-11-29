@@ -444,7 +444,12 @@ export class AutonomousConsciousness {
       expressiveness: this.selfModel.getExpressivenessSummary(),
       worldModel: this.selfModel.getContactWorldModel(),
       recentFindings: this.selfModel.getAcquiredSkills()
-        .filter((s) => s.summary && s.summary.trim().length > 20)
+        .filter((s) => s.summary && s.summary.trim().length > 20
+          // 'none'-graded probes record questions, not findings — and
+          // pre-gate skills whose distilled summaries admit irrelevance
+          // get the same treatment so they can't ground speech.
+          && s.evidenceQuality !== 'none'
+          && !/no relevant sources|sources? (?:were|was|are) irrelevant|could not be (?:grounded|answered)|no sources found/i.test(s.summary))
         .slice(0, 6)
         .map((s) => ({ name: s.name, learned: String(s.summary).slice(0, 300), timesUsed: s.timesUsed ?? 0 })),
       beliefs: this.selfModel.getActiveBeliefs(8),

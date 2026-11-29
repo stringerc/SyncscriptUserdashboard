@@ -1137,10 +1137,50 @@ const scoutWorker: WorkerHandler = async (ctx) => {
   if (!results.length) throw new Error('web_search returned no results');
   ctx.progress(0.35);
 
+  // Evidence-quality gate: bot-challenged SERPs return parseable but
+  // irrelevant results (dictionary entries for the question word, toy
+  // shops for 'slime'). Score each source by content-word overlap with
+  // the query — sources sharing <2 query content words are noise. When
+  // NOTHING is relevant the probe is evidenceQuality 'none': her briefs
+  // honestly said "no sources" but the task still compiled into skills
+  // she then spoke as findings. Gate it at the source.
+  const QUERY_STOP = new Set([
+    'the', 'and', 'for', 'with', 'that', 'this', 'you', 'your', 'are', 'was', 'have', 'has',
+    'not', 'but', 'all', 'can', 'how', 'what', 'when', 'where', 'which', 'there', 'their',
+    'they', 'them', 'from', 'would', 'could', 'should', 'about', 'into', 'over', 'after',
+    'before', 'does', 'did', 'will', 'shall', 'may', 'might', 'must', 'very', 'much', 'some',
+    'any', 'each', 'other', 'more', 'most', 'such', 'only', 'also', 'out', 'off', 'too', 'its',
+  ]);
+  const qTerms = new Set(
+    searchableQuery(query).toLowerCase().replace(/[^a-z0-9\s-]/g, ' ')
+      .split(/[\s-]+/).filter((w) => w.length > 3 && !QUERY_STOP.has(w)),
+  );
+  const relevanceOf = (r: { title: string; snippet?: string }) => {
+    const hay = `${r.title} ${r.snippet || ''}`.toLowerCase();
+    let hits = 0;
+    for (const t of qTerms) if (hay.includes(t)) hits++;
+    return hits;
+  };
+  const minHits = qTerms.size <= 4 ? 1 : 2;
+  const relevant = results.filter((r) => relevanceOf(r) >= minHits);
+  const evidenceQuality = relevant.length === 0 ? 'none'
+    : relevant.length >= 3 ? 'grounded' : 'thin';
+  if (evidenceQuality === 'none') {
+    ctx.progress(1);
+    return {
+      query, depth,
+      sources: results.map((r) => ({ title: r.title, url: r.url })),
+      relevantSources: 0,
+      evidenceQuality: 'none' as const,
+      pagesFetched: 0,
+      brief: 'No relevant sources — the search returned only off-topic results, so this probe could not be grounded in evidence. The question itself stands as a hypothesis, not a finding.',
+    };
+  }
+
   // Deep mode: fetch top pages for grounding.
   let pages: Array<{ url: string; text: string }> = [];
   if (depth > 1) {
-    const top = results.slice(0, depth);
+    const top = relevant.slice(0, depth);
     pages = await Promise.all(top.map(async (r) => {
       try { return { url: r.url, text: await fetchPageText(r.url, 4000) }; }
       catch { return { url: r.url, text: '' }; }
@@ -1148,7 +1188,7 @@ const scoutWorker: WorkerHandler = async (ctx) => {
   }
   ctx.progress(0.6);
 
-  const digest = wrapUntrusted('search-results', results.map((r, i) =>
+  const digest = wrapUntrusted('search-results', relevant.slice(0, 6).map((r, i) =>
     `${i + 1}. ${r.title}\n   ${r.url}\n   ${r.snippet}`).join('\n'));
   const pageCtx = pages.filter((p) => p.text).map((p) =>
     wrapUntrusted(`fetched-page:${p.url}`, p.text.slice(0, 2500))).join('\n\n');
@@ -1171,6 +1211,8 @@ const scoutWorker: WorkerHandler = async (ctx) => {
   return {
     query, depth,
     sources: results.map((r) => ({ title: r.title, url: r.url })),
+    relevantSources: relevant.length,
+    evidenceQuality: (evidenceQuality === 'grounded' || (pages.filter((p) => p.text).length > 0 && relevant.length >= 2) ? 'grounded' : 'thin') as 'grounded' | 'thin',
     pagesFetched: pages.filter((p) => p.text).length,
     brief: answer,
   };

@@ -124,6 +124,11 @@ export interface AcquiredSkill {
   /** What the probe actually returned — the learned content itself,
    *  so the skill is usable knowledge, not just a name. */
   summary?: string;
+  /** Evidence grade stamped by the probe's relevance gate. 'none' means
+   *  the search returned only off-topic sources — the skill records the
+   *  QUESTION she asked (valid self-knowledge) but must not surface as a
+   *  finding in recentFindings. */
+  evidenceQuality?: 'grounded' | 'thin' | 'none';
   timesUsed: number;
   lastUsedTs: number;
 }
