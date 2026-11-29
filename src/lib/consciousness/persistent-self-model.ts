@@ -73,6 +73,30 @@ export interface TheoryOfMindModel {
   alignmentScore: number;
 }
 
+/**
+ * RSPM-style failure rule (arXiv:2610.25561 pattern): sleep-time pruning
+ * distills recurring failure clusters into compact rules that REPLACE the
+ * raw episodes they came from. Rules decay on a half-life and promote
+ * instance → category → universal as they hold across contexts.
+ */
+export interface FailureRuleRecord {
+  id: string;
+  /** Cluster signature — normalized kind + error class. */
+  signature: string;
+  /** Distilled imperative rule text. */
+  rule: string;
+  /** How many failure instances this rule has absorbed. */
+  support: number;
+  /** Distinct task kinds/contexts where the pattern held (promotion). */
+  contexts: string[];
+  /** 0=instance, 1=category, 2=universal. */
+  tier: number;
+  /** Episode/task ids this rule was distilled from (provenance). */
+  sourceIds: string[];
+  createdAt: number;
+  lastReinforcedAt: number;
+}
+
 export interface DreamInsightRecord {
   id: string;
   /** Simulated counterfactual recombination of a real autobiographical episode. */
@@ -266,6 +290,8 @@ export interface SelfModelSnapshot {
   /** Most recent sleep cycle's dream narratives — keeps "dream-N"
    *  belief-evidence ids resolvable after the cycle ends. */
   lastDreamNarratives?: string[];
+  /** Distilled failure rules with decay — RSPM pruning output. */
+  failureRules?: FailureRuleRecord[];
 }
 
 export class PersistentSelfModel {
@@ -342,6 +368,8 @@ export class PersistentSelfModel {
   private pendingSpeechEmotion = new Map<number, string>();
   private incubations = new Map<string, IncubationRecord>();
   private beliefs: BeliefRecord[] = [];
+  /** RSPM failure rules keyed by signature — sleep-distilled, decayed. */
+  private failureRules = new Map<string, FailureRuleRecord>();
   private beliefSleepCycles = 0;
   /** Last sleep cycle's dream narratives — persisted so belief evidenceIds
    *  of the form "dream-N" remain resolvable after the cycle ends. */
@@ -857,12 +885,27 @@ export class PersistentSelfModel {
     const m = this.theoryOfMindMap.get(PersistentSelfModel.USER_ID);
     const b = m?.epistemicBeliefs as Record<string, any> | undefined;
     if (!b?.pendingWorldPredictionMadeAt) return null;
+    // Selective foresight: a prediction only earns foreground status once
+    // it has a track record. Below the confidence floor the forecast is
+    // quarantined — visible as a flagged hypothesis, never injected as
+    // reliable foresight. (WorldEvolver pattern, arXiv:2606.30639.)
+    const predictionsMade = Number(b.contactPredictionErrorCount || 0);
+    const errorEma = b.contactPredictionErrorEma != null ? Number(b.contactPredictionErrorEma) : null;
+    const confidence = predictionsMade >= 3 && errorEma != null
+      ? Number(Math.max(0, Math.min(1, 1 - errorEma)).toFixed(3))
+      : null;
+    const reliable = confidence == null ? predictionsMade < 3 : confidence >= 0.5;
     return {
-      predictsNextTopic: b.pendingWorldPredictionTopic || null,
-      predictsGapMin: b.pendingWorldPredictionGapMs ? Math.round(Number(b.pendingWorldPredictionGapMs) / 60000) : null,
+      predictsNextTopic: reliable ? b.pendingWorldPredictionTopic || null : null,
+      predictsGapMin: reliable && b.pendingWorldPredictionGapMs ? Math.round(Number(b.pendingWorldPredictionGapMs) / 60000) : null,
+      quarantinedPrediction: reliable ? null : {
+        topic: b.pendingWorldPredictionTopic || null,
+        reason: confidence == null ? 'insufficient track record' : `confidence ${confidence} below foresight floor`,
+      },
+      forecastConfidence: confidence,
       lastPredictionError: b.lastContactPredictionError ?? null,
       errorEma: b.contactPredictionErrorEma ?? null,
-      predictionsMade: Number(b.contactPredictionErrorCount || 0),
+      predictionsMade,
     };
   }
 
@@ -877,6 +920,70 @@ export class PersistentSelfModel {
     const ema = Number(m?.epistemicBeliefs?.contactPredictionErrorEma || 0);
     this.consumedPredictionErrors = count;
     return ema;
+  }
+
+  // ── RSPM failure rules ──────────────────────────────────────────────
+  // Sleep-time pruning: the server-side distiller clusters failed task
+  // outcomes into compact rules; the raw episodes they replace are the
+  // task-archive rows themselves. Rules carry a 7-day half-life — unused
+  // knowledge fades — and promote instance → category → universal once
+  // the pattern holds across enough distinct contexts.
+
+  private static readonly FAILURE_RULE_HALF_LIFE_MS = 7 * 86_400_000;
+  private static readonly MAX_FAILURE_RULES = 60;
+
+  /** Record one distilled rule. Re-observing the same signature
+   *  reinforces it (support++, lastReinforcedAt=now, context recorded);
+   *  promotion follows the RSPM ladder: ≥3 contexts → category,
+   *  ≥5 → universal. */
+  recordFailureRule(input: { signature: string; rule: string; context?: string; sourceIds?: string[] }): void {
+    const signature = String(input.signature || '').slice(0, 160);
+    const rule = String(input.rule || '').slice(0, 300);
+    if (!signature || !rule) return;
+    const now = Date.now();
+    const existing = this.failureRules.get(signature);
+    if (existing) {
+      existing.support += 1;
+      existing.lastReinforcedAt = now;
+      if (input.context && !existing.contexts.includes(input.context)) existing.contexts.push(input.context);
+      for (const id of input.sourceIds || []) {
+        if (existing.sourceIds.length < 20 && !existing.sourceIds.includes(id)) existing.sourceIds.push(id);
+      }
+      existing.tier = existing.contexts.length >= 5 ? 2 : existing.contexts.length >= 3 ? 1 : 0;
+      existing.rule = rule; // newest distilled phrasing wins
+    } else {
+      const context = input.context ? [input.context] : [];
+      this.failureRules.set(signature, {
+        id: `frule-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        signature, rule, support: 1, contexts: context,
+        tier: 0, sourceIds: (input.sourceIds || []).slice(0, 20),
+        createdAt: now, lastReinforcedAt: now,
+      });
+    }
+    // Bound the store: evict weakest-decayed rules first.
+    if (this.failureRules.size > PersistentSelfModel.MAX_FAILURE_RULES) {
+      const weakest = [...this.failureRules.values()]
+        .map((r) => ({ r, w: this.failureRuleWeight(r) }))
+        .sort((a, b) => a.w - b.w)[0];
+      if (weakest) this.failureRules.delete(weakest.r.signature);
+    }
+    this.persist();
+  }
+
+  /** Decay-weighted active rules, strongest first — what she carries
+   *  into waking context instead of the raw failure episodes. */
+  getActiveFailureRules(limit = 6): Array<FailureRuleRecord & { weight: number }> {
+    const now = Date.now();
+    return [...this.failureRules.values()]
+      .map((r) => ({ ...r, weight: this.failureRuleWeight(r, now) }))
+      .filter((r) => r.weight >= 0.15 && r.support >= 2)
+      .sort((a, b) => b.weight * b.support - a.weight * a.support)
+      .slice(0, limit);
+  }
+
+  private failureRuleWeight(r: FailureRuleRecord, now = Date.now()): number {
+    const age = Math.max(0, now - r.lastReinforcedAt);
+    return Math.pow(0.5, age / PersistentSelfModel.FAILURE_RULE_HALF_LIFE_MS);
   }
 
   // ── Belief revision ledger ─────────────────────────────────────────
@@ -1782,6 +1889,7 @@ export class PersistentSelfModel {
       beliefSleepCycles: this.beliefSleepCycles,
       lastSleepWorkAt: this.lastSleepWorkAt || undefined,
       lastDreamNarratives: this.lastDreamNarratives.length ? [...this.lastDreamNarratives] : undefined,
+      failureRules: [...this.failureRules.values()],
     };
   }
 
@@ -1845,6 +1953,14 @@ export class PersistentSelfModel {
     }
     if (snapshot.lastSleepWorkAt) this.lastSleepWorkAt = snapshot.lastSleepWorkAt;
     if (Array.isArray(snapshot.lastDreamNarratives)) this.lastDreamNarratives = snapshot.lastDreamNarratives.slice(0, 8);
+    if (Array.isArray(snapshot.failureRules)) {
+      this.failureRules.clear();
+      for (const r of snapshot.failureRules) {
+        if (r && typeof r.signature === 'string' && typeof r.rule === 'string') {
+          this.failureRules.set(r.signature, { ...r, contexts: Array.isArray(r.contexts) ? r.contexts : [], sourceIds: Array.isArray(r.sourceIds) ? r.sourceIds : [] });
+        }
+      }
+    }
     if (snapshot.driveState) {
       this.driveStateSnapshot = {
         drives: { ...(snapshot.driveState.drives ?? {}) },

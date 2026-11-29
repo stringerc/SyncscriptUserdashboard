@@ -422,6 +422,9 @@ export class AutonomousConsciousness {
      *  she may speak from, each evidence-backed or explicitly candidate. */
     beliefs?: Array<{ subject: string; statement: string; confidence: number }>;
     beliefLedger?: Record<string, unknown>;
+    /** Sleep-pruned failure rules — what recurring failures taught her,
+     *  decayed and promoted, standing in for the raw episodes. */
+    failureRules?: Array<{ rule: string; tier: number; support: number; weight: number }>;
     /** What her own self-directed investigations returned — sensed
      *  anomalies she dispatched as governed tasks and their real results. */
     selfInvestigations?: Array<{ signature: string; ok: boolean; summary: string; at: number }>;
@@ -460,6 +463,8 @@ export class AutonomousConsciousness {
         .map((s) => ({ name: s.name, learned: String(s.summary).slice(0, 300), timesUsed: s.timesUsed ?? 0 })),
       beliefs: this.selfModel.getActiveBeliefs(8),
       beliefLedger: this.selfModel.getBeliefLedger(),
+      failureRules: this.selfModel.getActiveFailureRules(5)
+        .map((r) => ({ rule: r.rule, tier: r.tier, support: r.support, weight: Number(r.weight.toFixed(3)) })),
       selfInvestigations: (() => {
         try {
           const raw = JSON.parse(fs.readFileSync(

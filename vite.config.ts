@@ -3634,11 +3634,59 @@ function apiProxyPlugin(): Plugin {
         } catch { /* dataset build is best-effort sleep work */ }
       };
 
+      // RSPM pass (arXiv:2610.25561): cluster the last week of failed task
+      // outcomes into compact decayed rules and hand them to the self-model.
+      // The raw archive rows stay as provenance (sourceIds), but waking
+      // context carries the RULE — recurrence is what she learns from,
+      // not the pile of corpses. Promotion instance→category→universal
+      // happens in recordFailureRule as contexts accumulate.
+      const distillFailureRules = () => {
+        try {
+          const sm = getConsciousOrchestrator().getPersistentSelfModel();
+          const since = Date.now() - 7 * 86_400_000;
+          const failures = readArchive({ status: 'failed', since, limit: 500 });
+          const clusters = new Map<string, { kind: string; errClass: string; count: number; contexts: Set<string>; ids: string[] }>();
+          for (const t of failures) {
+            const errClass = String(t.error || 'unknown failure')
+              .toLowerCase().replace(/[a-z0-9_-]{16,}/g, '<id>').replace(/\d+/g, 'N')
+              .replace(/\s+/g, ' ').trim().slice(0, 80) || 'unknown failure';
+            const signature = `${t.kind}:${errClass}`;
+            const c = clusters.get(signature) || { kind: t.kind, errClass, count: 0, contexts: new Set<string>(), ids: [] };
+            c.count++;
+            if (t.agentId) c.contexts.add(String(t.agentId));
+            if (c.ids.length < 20) c.ids.push(t.id);
+            clusters.set(signature, c);
+          }
+          // Only recurring patterns earn a rule — single failures stay
+          // episodes. Distillation cap keeps one noisy night from
+          // flooding the store; strongest clusters win.
+          const ranked = [...clusters.entries()]
+            .filter(([, c]) => c.count >= 2)
+            .sort((a, b) => b[1].count - a[1].count)
+            .slice(0, 8);
+          for (const [signature, c] of ranked) {
+            const agentList = [...c.contexts].join(', ') || 'fleet';
+            sm.recordFailureRule({
+              signature,
+              rule: `${c.kind} tasks keep failing at "${c.errClass}" — ${c.count} recorded failures across ${agentList}. Verify the ${c.errClass.split(' ').slice(0, 4).join(' ')} precondition before dispatching ${c.kind} again.`,
+              context: [...c.contexts][0] || 'fleet',
+              sourceIds: c.ids,
+            });
+          }
+          if (ranked.length) {
+            console.info(`[rspm] distilled ${ranked.length} failure rule(s) from ${failures.length} archived failures`);
+          }
+        } catch (e: any) {
+          console.warn('[rspm] distillation failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+
       // One sleep-work pass, shared by the circadian listener and the
       // on-demand /api/cortex/self/sleep-work endpoint — same material,
       // same gates, just triggered by her schedule or by request.
       const sleepWorkPass = async (ctx: { dreamNarratives: string[]; episodes: any[]; sleepCycle: number }) => {
         await Promise.allSettled([reviseBeliefs(ctx), calibrateSelf(ctx)]);
+        distillFailureRules();
         buildLoraDataset(ctx.sleepCycle);
         runEvalGate(ctx.sleepCycle);
       };
