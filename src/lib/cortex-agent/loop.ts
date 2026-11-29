@@ -18,6 +18,24 @@
  */
 import { repairJsonArgs } from '../cortex-tool-args';
 
+/** Degenerate-repetition detector: a model stuck in a generation loop
+ *  re-emits the same sentence+ indefinitely (observed live: hundreds of
+ *  identical "Reading the belief ledger…" lines streamed to the user).
+ *  Five or more consecutive identical sentences of 25+ chars is never a
+ *  real answer — poetry/lists don't repeat a full sentence five times. */
+export function isDegenerateRepetition(text: string): boolean {
+  const sents = String(text || '').match(/[^.!?\n]+[.!?\n]+/g) || [];
+  if (sents.length < 5) return false;
+  const last = sents[sents.length - 1].trim();
+  if (last.length < 25) return false;
+  let run = 0;
+  for (let i = sents.length - 1; i >= 0; i--) {
+    if (sents[i].trim() === last) run++;
+    else break;
+  }
+  return run >= 5;
+}
+
 export interface AgentProvider {
   name: string;
   url: string;
@@ -404,6 +422,13 @@ async function callProviderOnceStreaming(
 
       const emitSafe = () => {
         if (!emitToken) { emittedLen = content.length; return; }
+        // Repetition circuit breaker: once the tail degenerates into a
+        // repeated sentence, abort the stream so the provider chain can
+        // fail over instead of streaming garbage to the user.
+        if (isDegenerateRepetition(content)) {
+          try { ctrl.abort(); } catch {}
+          return;
+        }
         const cap = fencePos >= 0 ? fencePos : content.length - STREAM_TAIL_HOLD;
         const safeLen = Math.max(emittedLen, Math.min(cap, content.length));
         if (safeLen > emittedLen) {
@@ -668,12 +693,22 @@ export async function runAgenticTurn(
       calls = extractFencedToolCalls(turn.content);
     }
     if (!calls.length) {
+      // Degenerate final answer: the model looped a sentence instead of
+      // answering. Don't ship it — give the model one corrective pass
+      // (bounded by maxSteps) before falling through to synthesis.
+      if (isDegenerateRepetition(turn.content)) {
+        messages.push({
+          role: 'user',
+          content: '[Host] Your previous reply degenerated into a repeated sentence — a generation failure, not an answer. Respond concisely with the actual answer, or state plainly what blocked you.',
+        });
+        continue;
+      }
       // Final answer: flush the fence-guard tail so nothing is lost
       // (code fences, trailing chars). Safe — no tool payload can be here.
-      if (turn.tailPending) {
+      if (turn.tailPending && !isDegenerateRepetition(turn.content)) {
         try { deps.emitToken?.(turn.tailPending); } catch {}
       }
-      contentStreamed = turn.tailPending !== undefined;
+      contentStreamed = turn.tailPending !== undefined && !isDegenerateRepetition(turn.content);
       finalContent = turn.content || finalContent;
       break;
     }
@@ -732,12 +767,14 @@ export async function runAgenticTurn(
       } catch { continue; }
     }
     if (synthBeat) clearInterval(synthBeat);
-    if (synth?.content) {
+    if (synth?.content && !isDegenerateRepetition(synth.content)) {
       if (synth.tailPending) {
         try { deps.emitToken?.(synth.tailPending); } catch {}
       }
       contentStreamed = synth.tailPending !== undefined;
       finalContent = synth.content;
+    } else if (synth?.content) {
+      finalContent = 'That answer degenerated before I could finish it — say "retry" and I will run it again.';
     } else {
       const ranTools = executed.map(t => t.tool).filter((v, i, a) => a.indexOf(v) === i).join(', ');
       finalContent = ranTools
