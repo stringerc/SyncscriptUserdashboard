@@ -415,6 +415,13 @@ export class ConsciousOrchestrator {
     this.innerVoice.noteSpeechOutcome(spoke);
   }
 
+  /** She chose silence with a live impulse — discharge the urge
+   *  partially so the visualizer's tension exhale holds instead of
+   *  snapping back on the next SSE tick. */
+  noteChosenSilence(): void {
+    this.innerVoice.noteChosenSilence();
+  }
+
   private async perceiveOpenClawEnvironment(): Promise<SensoryState> {
     return {
       id: `perceive-openclaw-${Date.now()}`,

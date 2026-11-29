@@ -38,6 +38,10 @@ export interface PlanItem {
   kind: string;
   title: string;
   input: Record<string, unknown>;
+  /** Optional per-item target — plans may pipeline across agents
+   *  (scout researches → librarian recalls → builder acts). Absent =
+   *  the plan's owner agent. */
+  agentId?: AgentId;
   dependsOn: string[];
   status: PlanItemStatus;
   taskId?: string;
@@ -74,8 +78,10 @@ function save(): void {
 
 export function listPlans(agentId?: string): AgentPlan[] {
   const all = load();
-  return (agentId ? all.filter((p) => p.agentId === agentId) : all)
-    .sort((a, b) => b.createdAt - a.createdAt);
+  return (agentId
+    ? all.filter((p) => p.agentId === agentId || p.items.some((i) => i.agentId === agentId))
+    : all
+  ).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export function getPlan(id: string): AgentPlan | undefined {
@@ -90,12 +96,13 @@ export function getPlan(id: string): AgentPlan | undefined {
 export function createPlan(
   agentId: AgentId,
   title: string,
-  rawItems: Array<{ id?: string; kind: string; title: string; input?: Record<string, unknown>; dependsOn?: string[] }>,
+  rawItems: Array<{ id?: string; agentId?: string; kind: string; title: string; input?: Record<string, unknown>; dependsOn?: string[] }>,
 ): { ok: boolean; plan?: AgentPlan; error?: string } {
   const items = rawItems || [];
   if (!items.length) return { ok: false, error: 'plan requires at least one item' };
   if (items.length > MAX_ITEMS) return { ok: false, error: `plan capped at ${MAX_ITEMS} items` };
   if (items.some((i) => !i?.kind || !i?.title)) return { ok: false, error: 'every item needs kind + title' };
+  if (items.some((i) => i?.agentId != null && typeof i.agentId !== 'string')) return { ok: false, error: 'item agentId must be a string' };
 
   const ids = items.map((i, idx) => String(i.id || `item-${idx}`));
   if (new Set(ids).size !== ids.length) return { ok: false, error: 'duplicate item ids' };
@@ -141,6 +148,7 @@ export function createPlan(
       kind: String(it.kind),
       title: String(it.title).slice(0, 200),
       input: { ...(it.input || {}), __planItem: ids[i] },
+      agentId: it.agentId ? (it.agentId as AgentId) : undefined,
       dependsOn: dependsOn[i],
       status: dependsOn[i].length ? 'pending' : 'ready',
     })),
@@ -207,7 +215,18 @@ export function tickPlans(runtime: AgentRuntime): void {
     if (running === 0) {
       const next = plan.items.find((i) => i.status === 'ready');
       if (next) {
-        const r = runtime.submitTask(plan.agentId, next.kind, next.title, {
+        const target = next.agentId ?? plan.agentId;
+        // Cross-agent plans: the target must be a live registered agent —
+        // a typo'd agentId fails the item honestly instead of retrying
+        // 'ready' forever.
+        const agent = runtime.getAgent(target);
+        if (!agent || agent.status === 'retired') {
+          next.status = 'failed';
+          next.note = `unknown or retired agent: ${target}`;
+          dirty = true;
+          continue;
+        }
+        const r = runtime.submitTask(target, next.kind, next.title, {
           ...next.input,
           planId: plan.id,
           __planItem: next.id,

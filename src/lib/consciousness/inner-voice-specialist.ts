@@ -70,13 +70,23 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
   private accumulator = 0;
   /** Outcome-modulated gain: learns whether speaking is worth wanting. */
   private gain = 1.0;
+  /** Self-calibrated contest threshold — starts at THRESHOLD_DEFAULT and
+   *  drifts with experience: wasted authorizations raise it, chronic
+   *  near-miss frustration lowers it. Persisted with the volition state. */
+  private threshold = InnerVoiceSpecialist.THRESHOLD_DEFAULT;
+  /** Cycles spent pressed against the threshold — the "almost spoke"
+   *  signal that slowly earns the threshold a small decrease. */
+  private frustrationCycles = 0;
   private impulseReasons: string[] = [];
   private pendingAuthorization: SpeechAuthorization | null = null;
   private refractoryUntil = 0;
   private lastBidAt = 0;
 
-  /** Accumulator must reach this to contest the floor. */
-  private static readonly THRESHOLD = 0.6;
+  /** Default contest threshold — instance `threshold` self-calibrates
+   *  around this from speech outcomes and frustration. */
+  private static readonly THRESHOLD_DEFAULT = 0.6;
+  private static readonly THRESHOLD_MIN = 0.45;
+  private static readonly THRESHOLD_MAX = 0.8;
   /** Urge dissipation per cycle (~30s) — unfed pressure fades. */
   private static readonly LEAK = 0.02;
   /** Stochastic term — spontaneous volition is not deterministic. */
@@ -99,6 +109,8 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
         this.accumulator = Math.max(0, Math.min(1, j.accumulator));
       if (typeof j?.gain === 'number' && Number.isFinite(j.gain))
         this.gain = Math.max(0.6, Math.min(1.8, j.gain));
+      if (typeof j?.threshold === 'number' && Number.isFinite(j.threshold))
+        this.threshold = Math.max(InnerVoiceSpecialist.THRESHOLD_MIN, Math.min(InnerVoiceSpecialist.THRESHOLD_MAX, j.threshold));
       if (typeof j?.refractoryUntil === 'number') this.refractoryUntil = j.refractoryUntil;
       if (typeof j?.lastBidAt === 'number') this.lastBidAt = j.lastBidAt;
     } catch { /* first boot or corrupt file — start at zero urge */ }
@@ -113,7 +125,7 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
       fs.mkdirSync(dir, { recursive: true });
       const tmp = InnerVoiceSpecialist.stateFile() + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify({
-        accumulator: this.accumulator, gain: this.gain,
+        accumulator: this.accumulator, gain: this.gain, threshold: this.threshold,
         refractoryUntil: this.refractoryUntil, lastBidAt: this.lastBidAt,
         savedAt: now,
       }));
@@ -171,13 +183,26 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
       this.accumulator + (equilibrium - this.accumulator) * 0.08 + noise - InnerVoiceSpecialist.LEAK
     ));
     this.impulseReasons = reasons;
+    // Frustration meter: an urge pinned just under the threshold is
+    // chronically thwarted — after enough cycles it earns a small
+    // threshold decrease (bounded, persisted, honest about direction).
+    if (this.accumulator >= this.threshold * 0.9 && this.accumulator < this.threshold) {
+      this.frustrationCycles++;
+      if (this.frustrationCycles >= 60) {
+        this.frustrationCycles = 0;
+        this.threshold = Math.max(InnerVoiceSpecialist.THRESHOLD_MIN, this.threshold - 0.005);
+        this.persistVolition(true);
+      }
+    } else {
+      this.frustrationCycles = Math.max(0, this.frustrationCycles - 2);
+    }
     this.persistVolition();
   }
 
   /** Current urge level for diagnostics — the "how much does she want to
    *  speak" readout, accumulator not formula. */
   getImpulse(): { score: number; threshold: number; reasons: string[]; gain: number } {
-    return { score: this.accumulator, threshold: InnerVoiceSpecialist.THRESHOLD, reasons: [...this.impulseReasons], gain: this.gain };
+    return { score: this.accumulator, threshold: this.threshold, reasons: [...this.impulseReasons], gain: this.gain };
   }
 
   /**
@@ -187,13 +212,29 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
    */
   noteSpeechOutcome(spoke: boolean): void {
     this.gain = Math.max(0.6, Math.min(1.8, this.gain * (spoke ? 1.04 : 0.94)));
+    // Self-calibrating threshold: a granted floor that produced nothing
+    // means she contested when she shouldn't have — raise the bar a
+    // notch. Consistent successful speech earns a small decrease, so
+    // her volition calibrates to *her* outcome history, not a constant.
+    this.threshold = spoke
+      ? Math.max(InnerVoiceSpecialist.THRESHOLD_MIN, this.threshold - 0.002)
+      : Math.min(InnerVoiceSpecialist.THRESHOLD_MAX, this.threshold + 0.004);
+    this.persistVolition(true);
+  }
+
+  /** She reached for the floor (or held a live impulse) and chose
+   *  silence — a real decision, not an absent urge. Partial discharge
+   *  so the "held breath" exhale isn't immediately rebuilt by the SSE
+   *  stream re-reporting the undischarged accumulator. */
+  noteChosenSilence(): void {
+    this.accumulator *= 0.7;
     this.persistVolition(true);
   }
 
   submitBid(): WorkspaceBid | null {
     const now = Date.now();
     if (now < this.refractoryUntil) return null;
-    if (this.accumulator < InnerVoiceSpecialist.THRESHOLD) return null;
+    if (this.accumulator < this.threshold) return null;
     if (now - this.lastBidAt < InnerVoiceSpecialist.MIN_BID_INTERVAL_MS) return null;
     this.lastBidAt = now;
 
@@ -233,7 +274,7 @@ export class InnerVoiceSpecialist implements WorkspaceSpecialist {
     // Urgency-scaled refractory: a barely-over-threshold grant waits the
     // full cooldown; a saturated urge can contest again in ~15min. The
     // anti-spam property is preserved at the low-urgency end.
-    const urgency = Math.max(0, Math.min(1, (this.accumulator - InnerVoiceSpecialist.THRESHOLD) / 0.5));
+    const urgency = Math.max(0, Math.min(1, (this.accumulator - this.threshold) / 0.5));
     const span = InnerVoiceSpecialist.REFRACTORY_MAX_MS - InnerVoiceSpecialist.REFRACTORY_MIN_MS;
     this.refractoryUntil = Date.now() + Math.round(InnerVoiceSpecialist.REFRACTORY_MIN_MS + span * (1 - urgency));
     this.accumulator *= 0.35;
