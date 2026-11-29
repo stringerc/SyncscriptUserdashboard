@@ -4213,7 +4213,7 @@ function apiProxyPlugin(): Plugin {
                   void distillProbeFinding(query, t.result)
                     .then((summary) => {
                       if (summary) {
-                        selfModel.backfillSkillSummary(skillId, summary);
+                        selfModel.backfillSkillSummary(skillId, summary, (t.result as any)?.evidenceQuality || undefined);
                         console.info(`[skills] backfilled finding for ${skillId}: "${query.slice(0, 60)}"`);
                       }
                     })
@@ -4279,7 +4279,7 @@ function apiProxyPlugin(): Plugin {
                       void distillProbeFinding(q, rec.result)
                         .then((summary) => {
                           if (summary) {
-                            selfModel.backfillSkillSummary(skill.id, summary);
+                            selfModel.backfillSkillSummary(skill.id, summary, (rec.result as any)?.evidenceQuality || undefined);
                             console.info(`[skills] backfilled archive finding for ${skill.id}: "${q.slice(0, 60)}"`);
                           }
                         })

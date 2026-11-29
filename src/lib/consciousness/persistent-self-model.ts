@@ -1205,11 +1205,14 @@ export class PersistentSelfModel {
   }
 
   /** Fill a missing summary without touching usage counts — backfills
-   *  probes compiled before the distiller existed. */
-  backfillSkillSummary(id: string, summary: string): boolean {
+   *  probes compiled before the distiller existed. Also stamps
+   *  evidenceQuality when the archived result carries one, so
+   *  archive-compiled skills aren't permanently ungraded. */
+  backfillSkillSummary(id: string, summary: string, evidenceQuality?: 'grounded' | 'thin' | 'none'): boolean {
     const s = this.acquiredSkills.find((x) => x.id === id);
     if (!s || s.summary) return false;
     s.summary = summary.slice(0, 400);
+    if (evidenceQuality && !s.evidenceQuality) s.evidenceQuality = evidenceQuality;
     this.persist();
     return true;
   }
