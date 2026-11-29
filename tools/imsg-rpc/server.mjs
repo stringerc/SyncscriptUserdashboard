@@ -121,11 +121,18 @@ const server = http.createServer(async (req, res) => {
       // cheapest db-backed liveness probe.
       let probe = null, err = null;
       try { probe = await rpc('chats.list', { limit: 1 }, 8000); } catch (e) { err = String(e?.message || e); }
+      const alive = !!child && !child.killed && !err;
       return sendJson(res, 200, {
-        ok: !!child && !child.killed && !err,
+        ok: alive,
         childAlive: !!child && !child.killed,
         chats: probe?.chats?.length ?? null,
         error: err,
+        // When the child is dead, callers (Cortex capability probes, her
+        // own diagnostics) need the real cause — chat.db is TCC-protected
+        // and unsigned imsg defers to the responsible process (node).
+        ...(alive ? {} : {
+          hint: 'imsg rpc child not running — if it is crash-looping on chat.db "Operation not permitted", grant Full Disk Access to the node binary (/opt/homebrew/Cellar/node/*/bin/node); imsg itself is unsigned so TCC attributes to node.',
+        }),
       });
     }
     if (u.pathname === '/chats' && req.method === 'GET') {
