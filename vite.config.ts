@@ -223,7 +223,7 @@ import { listMessages, sendMessage, meshStats, deadLetters, MESH_CHANNELS } from
 import { wsRead, wsWrite, wsDelete, wsList, workspaceStats, archiveMission, isValidNamespace } from './src/lib/cortex-agents/agent-workspace';
 import { MISSION_CONTROL_HTML } from './src/lib/cortex-agents/mission-control-page';
 import { openVerification, listVerifications, getVerification, verificationStats, setVerificationRuntime } from './src/lib/cortex-agents/verification';
-import { listPatrolSpecs, patrolState, startPatrolMesh } from './src/lib/cortex-agents/patrols';
+import { listPatrolSpecs, patrolState, startPatrolMesh, requestHealVerification } from './src/lib/cortex-agents/patrols';
 import { registerSkill, getSkill, listSkills, acquireSkill, releaseSkill, composeSkills, recordSkillOutcome, skillStats, setSkillsRuntime } from './src/lib/cortex-agents/skills';
 import { selectPolicy, policyStats, startLearningLayer, POLICY_ARMS } from './src/lib/cortex-agents/learning';
 import { fluxMap, fluxRank } from './src/lib/cortex-agents/flux';
@@ -4301,26 +4301,44 @@ function apiProxyPlugin(): Plugin {
       // ── Self-investigation drain: sensed anomalies → governed tasks ──
       // The notice→investigate arc. 30-min cadence; the module enforces
       // per-signature cooldowns and a hard daily dispatch cap internally.
-      const investigationDrain = setInterval(() => {
+      const runInvestigationTick = () => {
         try {
           const r = selfInvestigationTick(agentRuntime);
           for (const d of r.dispatched) {
             console.info(`[self-investigate] dispatched ${d.signature} → ${d.agentId}/${d.kind} (${d.taskId})`);
           }
-          for (const f of getRecentInvestigations(3)) {
-            if (f.at > Date.now() - 35 * 60_000) {
-              console.info(`[self-investigate] resolved ${f.signature}: ${f.summary.slice(0, 120)}`);
+          // Closed loop: findings she investigated are surfaced proactively
+          // (ambient queue → attention → clients/Bark), and actionable host
+          // findings enter the same peer-gated heal path warden anomalies
+          // use — reviewer+sentinel verify before antigravity touches it.
+          for (const f of r.newFindings) {
+            const text = `Self-investigation ${f.signature}: ${f.summary || (f.ok ? 'completed' : 'failed')}`.slice(0, 240);
+            ambientPush(f.ok ? 'ambient' : 'system', text);
+            console.info(`[self-investigate] resolved ${f.signature}: ${f.summary.slice(0, 120)}`);
+            if (f.signature === 'host-pressure' && f.ok && f.summary) {
+              const heal = requestHealVerification({
+                subject: 'self-investigate:host-pressure',
+                claim: `Host pressure investigation returned an actionable diagnostic: ${f.summary.slice(0, 400)}`,
+                evidence: JSON.stringify({ taskId: f.taskId, agentId: f.agentId, kind: f.kind, summary: f.summary }, null, 2).slice(0, 3500),
+                requestedBy: 'self-investigate',
+                verifierIds: ['reviewer', 'sentinel'],
+                remediate: {
+                  agentId: 'antigravity',
+                  kind: 'heal_anomaly',
+                  title: 'Self-investigation repair: host memory/CPU pressure',
+                },
+              });
+              if (heal.ok) console.info(`[self-investigate] heal verification opened: ${heal.verificationId}`);
             }
           }
         } catch (e: any) {
           console.warn('[self-investigate] tick failed:', e?.message || e);
         }
-      }, 30 * 60 * 1000) as any;
+      };
+      const investigationDrain = setInterval(runInvestigationTick, 30 * 60 * 1000) as any;
       investigationDrain.unref?.();
       // First pass shortly after boot so a fresh anomaly doesn't wait 30min.
-      setTimeout(() => {
-        try { selfInvestigationTick(agentRuntime); } catch { }
-      }, 90_000).unref?.();
+      setTimeout(runInvestigationTick, 90_000).unref?.();
 
       // ── Health watchdog: probe dependent services, announce transitions ──
       const ambientProbe = async (url: string): Promise<boolean> => {

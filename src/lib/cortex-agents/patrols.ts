@@ -104,6 +104,41 @@ async function dispatchHeal(anomalies: string[], warnings: string[], subject: st
   }
 }
 
+/**
+ * Self-investigation findings can request the same peer-gated heal path
+ * warden anomalies use: open a verification, and on unanimous approval the
+ * registered remediate task dispatches through onVerificationResolved.
+ * Contest/expiry follows the normal escalation route — nothing heals
+ * unilaterally.
+ */
+export function requestHealVerification(opts: {
+  subject: string;
+  claim: string;
+  evidence?: string;
+  requestedBy?: string;
+  verifierIds?: string[];
+  remediate?: { agentId: string; kind: string; title: string };
+}): { ok: boolean; verificationId?: string; error?: string } {
+  const opened = openVerification({
+    subject: opts.subject,
+    claim: opts.claim,
+    evidence: opts.evidence,
+    requestedBy: opts.requestedBy ?? 'self-investigate',
+    verifierIds: opts.verifierIds,
+    windowMs: 5 * 60_000,
+  });
+  if (!opened.ok || !opened.verification) {
+    return { ok: false, error: opened.error || 'verification failed to open' };
+  }
+  const state = loadState();
+  state.pendingHeals[opened.verification.id] = {
+    anomalies: [opts.claim], warnings: [], subject: opts.subject, at: Date.now(),
+    remediate: opts.remediate,
+  };
+  saveState(state);
+  return { ok: true, verificationId: opened.verification.id };
+}
+
 let activeRuntime: RuntimeLike | null = null;
 
 function onVerificationResolved(v: Verification) {

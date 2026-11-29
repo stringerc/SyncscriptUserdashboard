@@ -189,6 +189,7 @@ export function selfInvestigationTick(
   resolved: number;
   dispatched: Array<{ signature: string; taskId: string; agentId: string; kind: string }>;
   anomalies: string[];
+  newFindings: InvestigationFinding[];
 } {
   const state = loadState();
   rollDay(state);
@@ -197,6 +198,7 @@ export function selfInvestigationTick(
 
   // 1. Resolve open investigations against terminal task states.
   let resolved = 0;
+  const newFindings: InvestigationFinding[] = [];
   const stillOpen: OpenInvestigation[] = [];
   for (const inv of state.open) {
     const t = byId.get(inv.taskId);
@@ -204,7 +206,7 @@ export function selfInvestigationTick(
       stillOpen.push(inv);
       continue;
     }
-    state.findings.unshift({
+    const finding: InvestigationFinding = {
       signature: inv.signature,
       taskId: inv.taskId,
       agentId: inv.agentId,
@@ -212,7 +214,9 @@ export function selfInvestigationTick(
       ok: t.status === 'completed',
       summary: t.status === 'completed' ? summarizeResult(t) : String(t.error || 'task failed').slice(0, 300),
       at: Date.now(),
-    });
+    };
+    state.findings.unshift(finding);
+    newFindings.push(finding);
     resolved++;
   }
   state.open = stillOpen.slice(0, MAX_OPEN);
@@ -249,7 +253,7 @@ export function selfInvestigationTick(
   }
 
   saveState(state);
-  return { resolved, dispatched, anomalies: found.map((a) => `${a.signature}: ${a.detail}`) };
+  return { resolved, dispatched, anomalies: found.map((a) => `${a.signature}: ${a.detail}`), newFindings };
 }
 
 /** Recent findings for expression state / API — what her own
