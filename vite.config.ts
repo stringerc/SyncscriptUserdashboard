@@ -228,6 +228,7 @@ import { registerSkill, getSkill, listSkills, acquireSkill, releaseSkill, compos
 import { selectPolicy, policyStats, startLearningLayer, POLICY_ARMS } from './src/lib/cortex-agents/learning';
 import { fluxMap, fluxRank } from './src/lib/cortex-agents/flux';
 import { ambientField, signalMap } from './src/lib/cortex-agents/signals';
+import { selfInvestigationTick, getRecentInvestigations, getInvestigationState } from './src/lib/cortex-agents/self-investigate';
 import { SocialToMLayer, registerActiveSocialToM } from './src/lib/consciousness/social-tom';
 import { planCoherence, planContextFor, planGate } from './src/lib/cortex-agent/plan-coherence';
 import { meshStats as meshBusStats } from './src/lib/cortex-agents/mesh';
@@ -4296,6 +4297,30 @@ function apiProxyPlugin(): Plugin {
         } catch { }
       }, 5 * 60 * 1000) as any;
       skillDrain.unref?.();
+
+      // ── Self-investigation drain: sensed anomalies → governed tasks ──
+      // The notice→investigate arc. 30-min cadence; the module enforces
+      // per-signature cooldowns and a hard daily dispatch cap internally.
+      const investigationDrain = setInterval(() => {
+        try {
+          const r = selfInvestigationTick(agentRuntime);
+          for (const d of r.dispatched) {
+            console.info(`[self-investigate] dispatched ${d.signature} → ${d.agentId}/${d.kind} (${d.taskId})`);
+          }
+          for (const f of getRecentInvestigations(3)) {
+            if (f.at > Date.now() - 35 * 60_000) {
+              console.info(`[self-investigate] resolved ${f.signature}: ${f.summary.slice(0, 120)}`);
+            }
+          }
+        } catch (e: any) {
+          console.warn('[self-investigate] tick failed:', e?.message || e);
+        }
+      }, 30 * 60 * 1000) as any;
+      investigationDrain.unref?.();
+      // First pass shortly after boot so a fresh anomaly doesn't wait 30min.
+      setTimeout(() => {
+        try { selfInvestigationTick(agentRuntime); } catch { }
+      }, 90_000).unref?.();
 
       // ── Health watchdog: probe dependent services, announce transitions ──
       const ambientProbe = async (url: string): Promise<boolean> => {
@@ -19525,6 +19550,29 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             if (agentId) return json(200, { ok: true, agentId, field: ambientField(agentId) });
             return json(200, { ok: true, traces: signalMap(), field: ambientField() });
           } catch (e: any) { return json(500, { ok: false, error: e?.message || 'signals read failed' }); }
+        }
+        next();
+      });
+
+      // ── Self-investigations (/api/cortex/agents/investigations) ──
+      // The notice→investigate arc: anomalies she senses become governed
+      // tasks; findings are what those tasks actually returned.
+      server.middlewares.use('/api/cortex/agents/investigations', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        const json = (code: number, body: any) => {
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(body));
+        };
+        if (req.method === 'GET') {
+          try {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const tick = url.searchParams.get('tick') === '1';
+            if (tick) return json(200, { ok: true, ...selfInvestigationTick(agentRuntime) });
+            const limit = Math.min(Number(url.searchParams.get('limit')) || 10, 50);
+            return json(200, { ok: true, findings: getRecentInvestigations(limit), state: getInvestigationState() });
+          } catch (e: any) { return json(500, { ok: false, error: e?.message || 'investigations read failed' }); }
         }
         next();
       });

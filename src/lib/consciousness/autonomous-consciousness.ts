@@ -12,6 +12,8 @@
  * - Kleitman (1982): Basic Rest-Activity Cycle (BRAC) / Ultradian 90-minute oscillations
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import type { ClosedLoopAction, HomeostaticDrives } from './sensorimotor-loop';
 import type { AffectiveSystem, IntrinsicMotivation, EmotionalMemoryTag } from './affective-valence';
 import type { PersistentSelfModel, AutobiographicalEpisode } from './persistent-self-model';
@@ -419,6 +421,9 @@ export class AutonomousConsciousness {
      *  she may speak from, each evidence-backed or explicitly candidate. */
     beliefs?: Array<{ subject: string; statement: string; confidence: number }>;
     beliefLedger?: Record<string, unknown>;
+    /** What her own self-directed investigations returned — sensed
+     *  anomalies she dispatched as governed tasks and their real results. */
+    selfInvestigations?: Array<{ signature: string; ok: boolean; summary: string; at: number }>;
   } {
     return {
       circadianPhase: this.getCircadianPhase(),
@@ -454,6 +459,21 @@ export class AutonomousConsciousness {
         .map((s) => ({ name: s.name, learned: String(s.summary).slice(0, 300), timesUsed: s.timesUsed ?? 0 })),
       beliefs: this.selfModel.getActiveBeliefs(8),
       beliefLedger: this.selfModel.getBeliefLedger(),
+      selfInvestigations: (() => {
+        try {
+          const raw = JSON.parse(fs.readFileSync(
+            path.resolve(process.cwd(), '.cortex-runtime', 'self-investigations.json'), 'utf8'));
+          return (Array.isArray(raw?.findings) ? raw.findings : [])
+            .slice(0, 5)
+            .map((f: any) => ({
+              signature: String(f?.signature || ''),
+              ok: f?.ok === true,
+              summary: String(f?.summary || '').slice(0, 300),
+              at: Number(f?.at) || 0,
+            }))
+            .filter((f: any) => f.signature);
+        } catch { return []; }
+      })(),
     };
   }
 
