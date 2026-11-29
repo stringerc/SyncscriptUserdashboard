@@ -504,8 +504,9 @@ export class PersistentSelfModel {
   // recall degrade honestly rather than silently returning nothing.
 
   private static readonly EMBED_ENDPOINT = () =>
-    (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
-  private static readonly EMBED_MODEL = process.env.CORTEX_EMBED_MODEL || 'nomic-embed-text';
+    ((typeof process !== 'undefined' && process.env.OLLAMA_URL) || 'http://127.0.0.1:11434').replace(/\/$/, '');
+  private static readonly EMBED_MODEL = () =>
+    (typeof process !== 'undefined' ? process.env.CORTEX_EMBED_MODEL : undefined) || 'nomic-embed-text';
   private static readonly EMBED_CACHE_FILE = () =>
     path.join(process.cwd(), '.cortex-runtime', 'episode-embeddings.json');
   private episodeEmbeddings: Record<string, number[]> = {};
@@ -542,7 +543,7 @@ export class PersistentSelfModel {
       const r = await fetch(`${PersistentSelfModel.EMBED_ENDPOINT()}/api/embed`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: PersistentSelfModel.EMBED_MODEL, input: text.slice(0, 2000) }),
+        body: JSON.stringify({ model: PersistentSelfModel.EMBED_MODEL(), input: text.slice(0, 2000) }),
         signal: AbortSignal.timeout(15000),
       });
       if (!r.ok) return null;
@@ -583,7 +584,8 @@ export class PersistentSelfModel {
       .slice(0, 60);
     if (!episodes.length) return [];
     // Hermetic under vitest — no network in unit tests.
-    if (process.env.VITEST) return this.getRecentEpisodes(k);
+    if (typeof process !== 'undefined' && process.env?.VITEST) return this.getRecentEpisodes(k);
+    if (typeof process === 'undefined') return this.getRecentEpisodes(k);
     const queryVec = await this.embedText(cue);
     if (!queryVec) return this.getRecentEpisodes(k);
 
