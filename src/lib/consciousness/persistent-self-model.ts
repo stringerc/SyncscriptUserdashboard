@@ -193,6 +193,10 @@ export interface BeliefRecord {
   version: number;
   lastReinforcedAt: number;
   retiredReason?: string;
+  /** Bi-temporal validity (Graphiti-style): beliefs are invalidated,
+   *  never deleted — invalidAt marks when they stopped being true. */
+  validFrom?: number;
+  invalidAt?: number;
 }
 
 export interface SelfModelSnapshot {
@@ -960,6 +964,7 @@ export class PersistentSelfModel {
         generatedAt: Date.now(), sleepCycle: input.sleepCycle ?? this.beliefSleepCycles,
       },
       core: false, version: 1, lastReinforcedAt: Date.now(),
+      validFrom: Date.now(),
     });
     this.enforceBeliefCap();
     this.persist();
@@ -1012,10 +1017,10 @@ export class PersistentSelfModel {
         if (b.provenance.evidenceIds.length > 0 || b.confidence >= 0.6) {
           b.status = 'active'; promoted++;
         } else if (ageCycles >= 3) {
-          b.status = 'retired'; b.retiredReason = 'unfounded candidate expired'; retired++;
+          b.status = 'retired'; b.retiredReason = 'unfounded candidate expired'; b.invalidAt = Date.now(); retired++;
         }
       } else if (b.status === 'active' && b.confidence < 0.25 && Date.now() - b.lastReinforcedAt > WEEK) {
-        b.status = 'retired'; b.retiredReason = 'faded without reinforcement'; retired++;
+        b.status = 'retired'; b.retiredReason = 'faded without reinforcement'; b.invalidAt = Date.now(); retired++;
       }
     }
     this.enforceBeliefCap();
@@ -1038,6 +1043,7 @@ export class PersistentSelfModel {
     for (const b of trimmable.slice(0, excess)) {
       b.status = 'retired';
       b.retiredReason = 'belief cap reached';
+      b.invalidAt = Date.now();
     }
   }
 
@@ -1073,30 +1079,36 @@ export class PersistentSelfModel {
    *  dream→source episode, incubation→proposal); no parallel store to
    *  drift out of sync. Answers "why does she believe/know this?" with
    *  real causal chains instead of flat summaries. */
-  getProvenanceGraph(): { nodes: Array<{ id: string; kind: string; label: string }>; edges: Array<{ from: string; to: string; type: string }> } {
-    const nodes = new Map<string, { id: string; kind: string; label: string }>();
-    const edges: Array<{ from: string; to: string; type: string }> = [];
+  /** Provenance graph with W3C PROV-O alignment (PROV-AGENT vocabulary):
+   *  all content nodes are prov:Entity; lineage edges map to
+   *  prov:wasDerivedFrom / prov:wasGeneratedBy / prov:used. Keeps her
+   *  receipts interoperable with standard agent-observability tooling. */
+  getProvenanceGraph(): { nodes: Array<{ id: string; kind: string; provType: string; label: string }>; edges: Array<{ from: string; to: string; type: string; provType: string }> } {
+    const nodes = new Map<string, { id: string; kind: string; provType: string; label: string }>();
+    const edges: Array<{ from: string; to: string; type: string; provType: string }> = [];
     const node = (id: string, kind: string, label: string) => {
-      if (!nodes.has(id)) nodes.set(id, { id, kind, label: label.slice(0, 120) });
+      if (!nodes.has(id)) nodes.set(id, { id, kind, provType: 'prov:Entity', label: label.slice(0, 120) });
     };
+    const edge = (from: string, to: string, type: string, provType: string) =>
+      edges.push({ from, to, type, provType });
     for (const b of this.beliefs) {
       node(b.id, 'belief', b.statement);
       for (const ev of b.provenance.evidenceIds.slice(0, 12)) {
-        edges.push({ from: b.id, to: ev, type: 'evidence' });
+        edge(b.id, ev, 'evidence', 'prov:wasDerivedFrom');
       }
     }
     for (const s of this.acquiredSkills) {
       node(s.id, 'skill', `${s.name}: ${s.summary ?? ''}`);
-      if (s.sourceTaskId) edges.push({ from: s.id, to: s.sourceTaskId, type: 'learned_from' });
+      if (s.sourceTaskId) edge(s.id, s.sourceTaskId, 'learned_from', 'prov:wasDerivedFrom');
     }
     for (const d of this.dreamInsights) {
       node(d.id, 'dream', d.narrative);
-      if (d.sourceEpisodeId) edges.push({ from: d.id, to: d.sourceEpisodeId, type: 'derived_from' });
+      if (d.sourceEpisodeId) edge(d.id, d.sourceEpisodeId, 'derived_from', 'prov:wasDerivedFrom');
     }
     for (const ep of this.lifeStory) node(ep.id, 'episode', ep.summary);
     for (const inc of this.incubations.values()) {
       node(inc.id, 'incubation', inc.want);
-      if (inc.proposalId) edges.push({ from: inc.id, to: inc.proposalId, type: 'proposed_as' });
+      if (inc.proposalId) edge(inc.id, inc.proposalId, 'proposed_as', 'prov:wasGeneratedBy');
     }
     return { nodes: [...nodes.values()], edges };
   }
