@@ -23,6 +23,7 @@ import { assertFact, factsAsOf, activeFacts, recallFacts, semanticRecallFacts, f
 import { surfaceSpecToMessages } from './src/lib/a2ui-emit';
 import { promptGuardCheck, screenUntrustedContent } from './src/lib/prompt-guard';
 import { parseToolCallArgs } from './src/lib/cortex-tool-args';
+import { sentenceToNexusProsodySegment } from './src/utils/nexus-tts-prosody';
 import { runAgenticTurn, turnLikelyNeedsTools, type AgentMessage } from './src/lib/cortex-agent/loop';
 import { isAffirmation, takeAffirmed, peekPending, recordOffer, detectOffer, declineIntention } from './src/lib/cortex-agent/intentions';
 import { runAgenticTurn, turnLikelyNeedsTools, type AgentMessage } from './src/lib/cortex-agent/loop';
@@ -3327,16 +3328,20 @@ function apiProxyPlugin(): Plugin {
           // tts handler auto-resolves cortana_<emotion> to its
           // safetensors embedding, so Discord audio is the same woman,
           // same engine, same pacing as what he hears in the panel.
-          // (Energy-modulated speed and explicit voice_url used to make
-          // external surfaces drift from the visualizer voice.)
+          // Byte-parity with cortex-viz-speak: the browser sends the
+          // nexus prosody segment — sanitized text (trailing period
+          // normalized), sentence-kind speed (0.97/1.02/1.04), emotion
+          // voice. Mirror that exactly so Discord audio is the same
+          // woman, same engine, same pacing as the panel.
+          const seg = sentenceToNexusProsodySegment(String(text));
           const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 5173;
           const r = await fetch(`http://127.0.0.1:${port}/api/ai/tts`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              text: String(text).slice(0, 600),
+              text: seg.text,
               voice: pros.voice,
-              speed: pros.speed,
+              speed: seg.speed,
             }),
             signal: AbortSignal.timeout(45000),
           });
@@ -3346,8 +3351,9 @@ function apiProxyPlugin(): Plugin {
           }
           const engine = r.headers.get('x-tts-engine') || '?';
           const served = r.headers.get('x-tts-voice') || '?';
-          if (engine !== 'pocket-clone')
-            console.warn(`[inner-voice] tts served by ${engine} (voice=${served}) — not the cortana clone; check pocket upstreams`);
+          const upstream = r.headers.get('x-tts-upstream') || '';
+          if (engine !== 'pocket-clone' || upstream)
+            console.warn(`[inner-voice] tts served by ${engine} voice=${served} upstream=${upstream || '?'} for voice=${pros.voice}`);
           const buf = Buffer.from(await r.arrayBuffer());
           return buf.length > 500 ? buf : null;
         } catch (e: any) {
@@ -13539,6 +13545,7 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
                   'X-TTS-Cache': 'hit',
                   'X-TTS-Engine': 'pocket-clone',
                   'X-TTS-Voice': voice || 'cortana',
+                  'X-TTS-Upstream': cortanaPocketTarget,
                 });
                 return res.end(cpCached);
               }
@@ -13603,6 +13610,7 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
                       'X-TTS-Cache': 'miss',
                       'X-TTS-Engine': 'pocket-clone',
                       'X-TTS-Voice': voice || 'cortana',
+                      'X-TTS-Upstream': cortanaPocketTarget,
                     });
                     const teeChunks: Buffer[] = [];
                     let lastChunkAt = Date.now();
@@ -13654,6 +13662,7 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
                       'X-TTS-Cache': 'miss',
                       'X-TTS-Engine': 'pocket-clone',
                       'X-TTS-Voice': voice || 'cortana',
+                      'X-TTS-Upstream': cortanaPocketTarget,
                     });
                     return res.end(buf);
                   }

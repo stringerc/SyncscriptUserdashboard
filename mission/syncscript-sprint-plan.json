@@ -1,0 +1,19 @@
+{
+  "goal": "Launch SyncScript to paying customers",
+  "targetDate": "2026-12-31",
+  "remainingOps": 8,
+  "currentPace": 0.5,
+  "requiredPace": 1.5,
+  "chosenLever": "parallelize-via-agent-sprint",
+  "sprint": {
+    "week": "2026-11-18 to 2026-11-24",
+    "parallelTracks": [
+      { "track": "core-sync-engine", "agent": "BUILDER", "ops": ["op-1", "op-2"] },
+      { "track": "billing-integration", "agent": "DEVIN", "ops": ["op-3", "op-4"] },
+      { "track": "onboarding-flow", "agent": "RUNNER", "ops": ["op-5", "op-6"] }
+    ],
+    "targetOpsThisWeek": 3,
+    "banditPolicy": "orchestrate:balanced"
+  },
+  "verification": "measure ops completed this week via tracker"
+}
