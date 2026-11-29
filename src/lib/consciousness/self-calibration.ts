@@ -74,6 +74,9 @@ export interface CalibrationExperiment {
 export interface CalibrationLedger {
   params: Partial<CalibrationParam>;
   experiments: CalibrationExperiment[];
+  /** Full param snapshots at each kept experiment — archive, not
+   *  single lineage (DGM lesson: branch, don't just revert). */
+  archive?: Array<{ cycle: number; params: CalibrationParam; experimentId: string }>;
   lastProposalCycle: number;
 }
 
@@ -92,6 +95,7 @@ export class SelfCalibration {
       return {
         params: raw?.params && typeof raw.params === 'object' ? raw.params : {},
         experiments: Array.isArray(raw?.experiments) ? raw.experiments.slice(-50) : [],
+        archive: Array.isArray(raw?.archive) ? raw.archive.slice(-50) : [],
         lastProposalCycle: Number(raw?.lastProposalCycle ?? 0),
       };
     } catch {
@@ -201,10 +205,24 @@ export class SelfCalibration {
       exp.status = 'kept';
       exp.resolvedAtCycle = sleepCycle;
       exp.outcomeFidelity = currentFidelity;
+      // Archive the resulting param set — future rollbacks/experiments
+      // can branch to ANY prior configuration, not just the parent.
+      (this.ledger.archive ||= []).push({
+        cycle: sleepCycle, params: this.currentParams(), experimentId: exp.id,
+      });
       this.persist();
       return exp;
     }
     return null;
+  }
+
+  /** Restore a full param set from the archive (branch, not just revert). */
+  restoreArchived(cycle: number): boolean {
+    const hit = (this.ledger.archive || []).filter((a) => a.cycle === cycle).pop();
+    if (!hit) return false;
+    this.ledger.params = { ...hit.params };
+    this.persist();
+    return true;
   }
 
   /** Full state for prompts, HUD, and audit. */
@@ -213,6 +231,7 @@ export class SelfCalibration {
       params: this.currentParams(),
       pending: this.pendingExperiment(),
       recent: this.ledger.experiments.slice(-8),
+      archiveSize: (this.ledger.archive || []).length,
       experimentCount: this.ledger.experiments.length,
     };
   }
