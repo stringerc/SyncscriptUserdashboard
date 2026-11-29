@@ -18,6 +18,7 @@ import { DETERMINISTIC_TASKS } from './lights';
 import { ackMentioned, directivesBlock, markDelivered } from './directives';
 import { consumeMentioned, extractAndSendMessages, markMessagesDelivered, messagesBlock, sendMessage } from './messages';
 import { extractWorkspaceOps, workspaceBlock } from './agent-workspace';
+import { ambientBlock } from './signals';
 import './verification'; // registers the verdict.request vote hook on the message bus
 import { extractVerifyRequests } from './verification';
 import { selectPolicy } from './learning';
@@ -1094,13 +1095,16 @@ export class AgentRuntime {
           const msgBlock = messagesBlock(agentId);
           if (msgBlock) markMessagesDelivered(agentId, task.id);
           const wsBlock = workspaceBlock(agentId);
+          // Ambient field: decaying peer pheromones — agents sense each
+          // other's recent success/strain/activity without asking.
+          const ambBlock = ambientBlock(agentId);
           // Venture asset contract: any venture-scoped task that produces
           // files should drop them where the console's ASSETS tab reads.
           const vid = (task.input as any)?.ventureId;
           const assetBlock = vid
             ? `VENTURE ASSETS: this task is scoped to venture "${vid}". If you produce files or deliverables (images, exports, docs, renders), save them under .cortex-runtime/venture-assets/${vid}/ — the venture console ASSETS tab lists that directory.`
             : '';
-          const injected = [dirBlock, msgBlock, wsBlock, assetBlock].filter(Boolean).join('\n\n');
+          const injected = [dirBlock, msgBlock, wsBlock, ambBlock, assetBlock].filter(Boolean).join('\n\n');
           const llmT0 = Date.now();
           const r = await this.llmBridge({
             ...opts,

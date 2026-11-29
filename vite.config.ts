@@ -227,6 +227,7 @@ import { listPatrolSpecs, patrolState, startPatrolMesh } from './src/lib/cortex-
 import { registerSkill, getSkill, listSkills, acquireSkill, releaseSkill, composeSkills, recordSkillOutcome, skillStats, setSkillsRuntime } from './src/lib/cortex-agents/skills';
 import { selectPolicy, policyStats, startLearningLayer, POLICY_ARMS } from './src/lib/cortex-agents/learning';
 import { fluxMap, fluxRank } from './src/lib/cortex-agents/flux';
+import { ambientField, signalMap } from './src/lib/cortex-agents/signals';
 import { SocialToMLayer, registerActiveSocialToM } from './src/lib/consciousness/social-tom';
 import { planCoherence, planContextFor, planGate } from './src/lib/cortex-agent/plan-coherence';
 import { meshStats as meshBusStats } from './src/lib/cortex-agents/mesh';
@@ -4094,6 +4095,29 @@ function apiProxyPlugin(): Plugin {
           if (countToday >= 8 || Date.now() - Number(st.lastTs || 0) < 3 * 3600 * 1000) return;
           const query = await generateCuriosityProbe(inner);
           if (!query) return;
+          // Spinal tier (octopus import): ~2/3 of an octopus's neurons live
+          // in its arms — known-good procedures run without waking the
+          // brain. A probe that lands on a GROUNDED compiled skill is
+          // recognized pattern → cached motor program: skip the scout
+          // dispatch entirely, count the reuse, spend no budget. Thin or
+          // ungraded skills still get a real probe — only evidence-backed
+          // procedures earn the reflex arc.
+          const selfModel = orch.getPersistentSelfModel?.();
+          if (selfModel) {
+            const qTokens = skillTokens(query);
+            const hit = selfModel.getAcquiredSkills().find((s: any) => {
+              if (!s.summary || s.evidenceQuality !== 'grounded') return false;
+              const sTokens = skillTokens(`${s.name} ${s.summary}`);
+              const overlap = [...qTokens].filter((w) => sTokens.has(w)).length;
+              return qTokens.size > 0 && overlap >= 3
+                && overlap / Math.min(qTokens.size, sTokens.size || 1) >= 0.5;
+            });
+            if (hit) {
+              selfModel.noteSkillUse(hit.id);
+              console.info(`[spinal] probe "${query.slice(0, 60)}" matched compiled skill ${hit.id} — cached motor program, no dispatch`);
+              return;
+            }
+          }
           const res = agentRuntime.submitTask('scout' as any, 'novelty_probe',
             `Curiosity probe: ${query.slice(0, 80)}`,
             { query, depth: 1, curiosityDriven: true, dreamSeed: String(inner.dreamInsights?.[0] || '').slice(0, 200) });
@@ -19479,6 +19503,28 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             }
             return json(200, { ok: true, edges: fluxMap() });
           } catch (e: any) { return json(500, { ok: false, error: e?.message || 'flux read failed' }); }
+        }
+        next();
+      });
+
+      // ── Ambient signals (/api/cortex/agents/signals) ──
+      // Plant/fungal import: decaying peer pheromone traces — recent
+      // success/strain/activity agents sense without asking.
+      server.middlewares.use('/api/cortex/agents/signals', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        const json = (code: number, body: any) => {
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(body));
+        };
+        if (req.method === 'GET') {
+          try {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const agentId = url.searchParams.get('agentId') || undefined;
+            if (agentId) return json(200, { ok: true, agentId, field: ambientField(agentId) });
+            return json(200, { ok: true, traces: signalMap(), field: ambientField() });
+          } catch (e: any) { return json(500, { ok: false, error: e?.message || 'signals read failed' }); }
         }
         next();
       });

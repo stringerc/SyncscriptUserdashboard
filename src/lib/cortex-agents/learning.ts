@@ -19,6 +19,7 @@
 
 import { wsRead, wsWrite, wsList } from './agent-workspace';
 import { recordFluxOutcome } from './flux';
+import { publishSignal } from './signals';
 import type { AgentEvent } from './types';
 
 export interface PolicyArm {
@@ -129,6 +130,10 @@ export function startLearningLayer(runtime: { subscribe(fn: (e: AgentEvent) => v
       if (reward !== null) {
         recordPolicyReward(String(t.agentId), t.kind, String(t.input?.policyArm || ''), reward);
         recordFluxOutcome(t.kind, String(t.agentId), reward);
+        // Ambient field: success/strain traces peers sense without asking.
+        publishSignal(String(t.agentId), reward >= 0.5 ? 'success' : 'strain');
+      } else if (t.status === 'running') {
+        publishSignal(String(t.agentId), 'activity');
       }
     } catch { /* learning must never break the runtime */ }
   });
