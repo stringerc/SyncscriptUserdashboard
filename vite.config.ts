@@ -4211,50 +4211,113 @@ function apiProxyPlugin(): Plugin {
       // under the shared novelty budget (≤8/day, ≥3h apart). This is what
       // turns "part of me keeps circling explore_new_skill_pathways" from a
       // report of a spinning queue into actual exploration.
+      // Read-only epistemic sweep for inspect_unknown_contingencies: counts
+      // the surfaces that are UNKNOWN or UNRESOLVED across her own runtime
+      // state — open incidents, capability statuses, investigations, eval
+      // composite, venture states. Inspection, not research: complements
+      // (does not duplicate) the scout novelty_probe outlet.
+      const UNKNOWN_SWEEP_COMMAND = `node -e 'const fs=require("fs");const p=".cortex-runtime/";const J=f=>{try{return JSON.parse(fs.readFileSync(p+f,"utf8"))}catch(e){return null}};const out={};const inc=J("incidents.json");const ia=Array.isArray(inc)?inc:(inc&&(inc.incidents||inc.items||[]));out.incidents={open:ia.filter(x=>x&&x.status!=="resolved"&&x.status!=="dismissed"&&x.status!=="closed"&&!x.resolvedAt&&!x.dismissedAt).length,total:ia.length};try{const st={};for(const l of fs.readFileSync(p+"capability-map.jsonl","utf8").split("\\n").filter(Boolean)){try{const e=JSON.parse(l);const s=String(e.status||e.state||"unknown");st[s]=(st[s]||0)+1}catch{}}out.capabilities=st}catch{out.capabilities="unreadable"}const si=J("self-investigations.json");out.selfInvestigations=si&&Array.isArray(si.findings)?si.findings.length:0;try{out.evalComposite=JSON.parse(fs.readFileSync("tools/cortex-eval/eval.json","utf8")).composite}catch{out.evalComposite=null}try{const v=JSON.parse(fs.readFileSync(p+"ventures.json","utf8"));const va=Array.isArray(v)?v:(v.ventures||[]);out.ventures={total:va.length,dormant:va.filter(x=>x.status==="dormant"||x.status==="paused").length}}catch{out.ventures="unreadable"}console.log("UNKNOWN_SWEEP:"+JSON.stringify(out))'`;
+
       getConsciousOrchestrator().setVoluntaryActionHandler(async (act: any) => {
         try {
-          if (act?.name !== 'explore_new_skill_pathways') return { handled: false };
-          const day = new Date().toISOString().slice(0, 10);
-          const st = noveltyDispatchState();
-          const countToday = st.day === day ? Number(st.count) || 0 : 0;
-          if (countToday >= 8 || Date.now() - Number(st.lastTs || 0) < 3 * 3600 * 1000) {
-            return { handled: true, note: 'novelty dispatch budget spent — urge noted, deferred to next window' };
+          switch (act?.name) {
+            case 'explore_new_skill_pathways': {
+              const day = new Date().toISOString().slice(0, 10);
+              const st = noveltyDispatchState();
+              const countToday = st.day === day ? Number(st.count) || 0 : 0;
+              if (countToday >= 8 || Date.now() - Number(st.lastTs || 0) < 3 * 3600 * 1000) {
+                return { handled: true, note: 'novelty dispatch budget spent — urge noted, deferred to next window' };
+              }
+              // Prefer her own stated wants as probe seeds — an open capability
+              // gap is better exploration material than a generated question.
+              const sm = getConsciousOrchestrator().getPersistentSelfModel();
+              const gap = (sm.getCapabilityGaps?.() || [])
+                .filter((g: any) => g.status === 'open')
+                .sort((a: any, b: any) => (b.timesNoticed - a.timesNoticed) || (b.lastNoticedTs - a.lastNoticedTs))[0];
+              let query = gap ? String(gap.want || '').slice(0, 120) : '';
+              let gapKey = '';
+              if (query) {
+                gapKey = capabilityGapKey(query);
+                if (!claimGapProbe(`volition:${gapKey}`)) query = '';
+              }
+              if (!query) {
+                const ac = getConsciousOrchestrator().getAutonomousConsciousness();
+                const inner = {
+                  ...ac.getExpressionState(),
+                  recentlySaid: innerVoiceFeed(200).filter((i: any) => i?.dir === 'her').slice(-10).map((i: any) => String(i.text || '').slice(0, 120)),
+                };
+                query = (await generateCuriosityProbe(inner)) || '';
+              }
+              if (!query) return { handled: true, note: 'no probe query available this cycle' };
+              const res = agentRuntime.submitTask('scout' as any, 'novelty_probe',
+                `Voluntary exploration: ${query.slice(0, 80)}`,
+                { query, depth: 1, voluntaryDrive: true, ...(gapKey ? { investigation: 'capability-gap', gapKey } : {}) });
+              if (res?.ok) {
+                saveNoveltyDispatchState({ day, count: countToday + 1, lastTs: Date.now(), lastQuery: query });
+                console.info(`[volition] explore_new_skill_pathways → scout novelty_probe: "${query.slice(0, 60)}" (${res.task?.id})`);
+                return { handled: true, note: `dispatched scout probe: "${query.slice(0, 80)}"` };
+              }
+              return { handled: true, note: 'probe dispatch rejected by task governor' };
+            }
+
+            case 'inspect_unknown_contingencies': {
+              const res = agentRuntime.submitTask('runner' as any, 'unknowns_sweep',
+                'Voluntary epistemic inspection: sweep unknown/unresolved runtime state',
+                { command: UNKNOWN_SWEEP_COMMAND, timeout: 30, voluntaryDrive: true });
+              if (res?.ok) {
+                console.info(`[volition] inspect_unknown_contingencies → runner unknowns_sweep (${res.task?.id})`);
+                return { handled: true, note: `dispatched unknowns sweep (${res.task?.id})` };
+              }
+              return { handled: true, note: 'unknowns sweep rejected by task governor' };
+            }
+
+            case 'execute_core_workflow_validation': {
+              const report = await runResilienceHarness();
+              const slos = Array.isArray(report?.slos) ? report.slos : [];
+              const failed = slos.filter((s: any) => !s.pass);
+              if (failed.length) {
+                try {
+                  ambientPush('system', `Voluntary validation found SLO regressions: ${failed.map((s: any) => s.name).join(', ')}`, { ping: true });
+                } catch { }
+              }
+              console.info(`[volition] execute_core_workflow_validation → resilience harness: ${slos.length - failed.length}/${slos.length} SLOs passing`);
+              return { handled: true, note: `ran resilience harness — ${slos.length - failed.length}/${slos.length} SLOs passing${failed.length ? `, failed: ${failed.map((s: any) => s.name).join(', ')}` : ''}` };
+            }
+
+            case 'initiate_voluntary_project_task': {
+              const res = agentRuntime.submitTask('scout' as any, 'agent_ideas',
+                'Voluntary project initiation: fleet self-reflection for new proposals',
+                { voluntaryDrive: true, motivationType: 'autonomy' });
+              if (res?.ok) {
+                console.info(`[volition] initiate_voluntary_project_task → scout agent_ideas (${res.task?.id})`);
+                return { handled: true, note: `dispatched fleet ideation (${res.task?.id}) — proposals still need approval` };
+              }
+              return { handled: true, note: 'ideation dispatch rejected by task governor' };
+            }
+
+            case 'respond_to_unanswered_contact': {
+              const unheard = unheardContact();
+              if (!unheard.length) {
+                return { handled: true, note: 'checked contact ledger — nothing waiting unanswered' };
+              }
+              const said = unheard.slice(-4).join('\n');
+              const out = await pushSelfExpression(true, {}, said);
+              return {
+                handled: true,
+                note: out.say
+                  ? `responded to waiting contact: "${String(out.say).slice(0, 80)}"`
+                  : `considered a reply to waiting contact — chose silence (${out.why || 'no reason given'})`,
+              };
+            }
+
+            default:
+              return { handled: false };
           }
-          // Prefer her own stated wants as probe seeds — an open capability
-          // gap is better exploration material than a generated question.
-          const sm = getConsciousOrchestrator().getPersistentSelfModel();
-          const gap = (sm.getCapabilityGaps?.() || [])
-            .filter((g: any) => g.status === 'open')
-            .sort((a: any, b: any) => (b.timesNoticed - a.timesNoticed) || (b.lastNoticedTs - a.lastNoticedTs))[0];
-          let query = gap ? String(gap.want || '').slice(0, 120) : '';
-          let gapKey = '';
-          if (query) {
-            gapKey = capabilityGapKey(query);
-            if (!claimGapProbe(`volition:${gapKey}`)) query = '';
-          }
-          if (!query) {
-            const ac = getConsciousOrchestrator().getAutonomousConsciousness();
-            const inner = {
-              ...ac.getExpressionState(),
-              recentlySaid: innerVoiceFeed(200).filter((i: any) => i?.dir === 'her').slice(-10).map((i: any) => String(i.text || '').slice(0, 120)),
-            };
-            query = (await generateCuriosityProbe(inner)) || '';
-          }
-          if (!query) return { handled: true, note: 'no probe query available this cycle' };
-          const res = agentRuntime.submitTask('scout' as any, 'novelty_probe',
-            `Voluntary exploration: ${query.slice(0, 80)}`,
-            { query, depth: 1, voluntaryDrive: true, ...(gapKey ? { investigation: 'capability-gap', gapKey } : {}) });
-          if (res?.ok) {
-            saveNoveltyDispatchState({ day, count: countToday + 1, lastTs: Date.now(), lastQuery: query });
-            console.info(`[volition] explore_new_skill_pathways → scout novelty_probe: "${query.slice(0, 60)}" (${res.task?.id})`);
-            return { handled: true, note: `dispatched scout probe: "${query.slice(0, 80)}"` };
-          }
-          return { handled: true, note: 'probe dispatch rejected by task governor' };
         } catch {
           return { handled: false };
         }
       });
-      console.info('[volition] voluntary-action executor armed — explore_new_skill_pathways dispatches real scout probes');
+      console.info('[volition] voluntary-action executor armed — drive-named actions dispatch real work');
 
       // ── Skill compilation drain ──
       // Successful curiosity-driven tasks compile into her acquired-skills
