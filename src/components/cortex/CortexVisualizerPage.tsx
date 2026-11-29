@@ -2344,7 +2344,9 @@ export default function CortexVisualizerPage() {
                 fontStyle: item?.dir === 'her' ? 'italic' : 'normal',
               }}>
                 <span style={{ fontSize: 8, letterSpacing: '0.15em', opacity: 0.6, display: 'block', marginBottom: 1 }}>
-                  {item?.dir === 'her' ? '◉ HER INNER VOICE' : '◎ YOU → HER'}
+                  {item?.dir === 'her'
+                    ? `◉ HER INNER VOICE${item?.emotion ? ` · ${String(item.emotion).toUpperCase()}` : ''}`
+                    : '◎ YOU → HER'}
                 </span>
                 {String(item?.text || '')}
               </div>

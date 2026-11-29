@@ -3322,25 +3322,38 @@ function apiProxyPlugin(): Plugin {
       const synthesizeHerVoice = async (text: string, emotion?: string): Promise<Buffer | null> => {
         try {
           const pros = HER_EMOTION_PROSODY[String(emotion || '').toLowerCase()] || { voice: 'cortana', speed: 1.0 };
-          let energy = 0.7;
-          try { energy = Number(getConsciousOrchestrator().getAutonomousConsciousness().getExpressionState().drives?.energy ?? 0.7); } catch { }
-          const speed = Math.max(0.75, Math.min(1.3, Number((pros.speed * (0.85 + 0.3 * energy)).toFixed(2))));
+          // Cross-surface parity: send the SAME request shape the
+          // visualizer/browser sends — {text, voice, speed} only. The
+          // tts handler auto-resolves cortana_<emotion> to its
+          // safetensors embedding, so Discord audio is the same woman,
+          // same engine, same pacing as what he hears in the panel.
+          // (Energy-modulated speed and explicit voice_url used to make
+          // external surfaces drift from the visualizer voice.)
           const port = process.env.PORT ? parseInt(process.env.PORT, 10) : 5173;
-          const r = await fetch(`http://127.0.0.1:${port}/api/cortex/tts`, {
+          const r = await fetch(`http://127.0.0.1:${port}/api/ai/tts`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               text: String(text).slice(0, 600),
               voice: pros.voice,
-              ...(pros.voiceFile ? { voice_url: `http://127.0.0.1:${port}/api/cortex/voice-file/${pros.voiceFile}` } : {}),
-              speed,
+              speed: pros.speed,
             }),
             signal: AbortSignal.timeout(45000),
           });
-          if (!r.ok) return null;
+          if (!r.ok) {
+            console.warn(`[inner-voice] tts ${r.status} for voice=${pros.voice} — discord will fall back to text`);
+            return null;
+          }
+          const engine = r.headers.get('x-tts-engine') || '?';
+          const served = r.headers.get('x-tts-voice') || '?';
+          if (engine !== 'pocket-clone')
+            console.warn(`[inner-voice] tts served by ${engine} (voice=${served}) — not the cortana clone; check pocket upstreams`);
           const buf = Buffer.from(await r.arrayBuffer());
           return buf.length > 500 ? buf : null;
-        } catch { return null; }
+        } catch (e: any) {
+          console.warn('[inner-voice] tts synth failed:', String(e?.message || e).slice(0, 120));
+          return null;
+        }
       };
 
       // Discord can't send native voice messages from bots, but audio
