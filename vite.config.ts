@@ -3574,7 +3574,14 @@ function apiProxyPlugin(): Plugin {
       const runEvalGate = (sleepCycle: number) => {
         try {
           const marker = path.join(process.cwd(), '.cortex-runtime', 'eval-gate-last-cycle');
-          const last = Number(fsSync.existsSync(marker) ? fsSync.readFileSync(marker, 'utf8').trim() : 0) || 0;
+          // Marker stores {cycle} — absent means never ran (-1), so the
+          // first-ever cycle (0) still fires instead of being deduped away.
+          let last = -1;
+          try {
+            const raw = fsSync.readFileSync(marker, 'utf8').trim();
+            const parsed = JSON.parse(raw);
+            last = Number.isFinite(parsed?.cycle) ? parsed.cycle : Number(raw) || -1;
+          } catch { }
           if (sleepCycle <= last) return;
           const evalScript = path.join('tools', 'cortex-eval', 'run_eval.py');
           if (!fsSync.existsSync(evalScript)) return;
@@ -3588,7 +3595,7 @@ function apiProxyPlugin(): Plugin {
             cwd: process.cwd(), stdio: 'ignore',
           });
           child.on('exit', (code) => {
-            try { fsSync.writeFileSync(marker, String(sleepCycle)); } catch { }
+            try { fsSync.writeFileSync(marker, JSON.stringify({ cycle: sleepCycle, ranAt: Date.now() })); } catch { }
             if (code === 1) {
               ambientPush('system', `Self-eval regression: my composite capability score fell below ${floor} after last night's sleep cycle — the sleep-work may have degraded me. Worth a look.`);
               console.warn(`[eval-gate] cycle ${sleepCycle}: composite below floor ${floor}`);
@@ -3605,7 +3612,14 @@ function apiProxyPlugin(): Plugin {
       const buildLoraDataset = (sleepCycle: number) => {
         try {
           const marker = path.join(process.cwd(), '.cortex-runtime', 'lora-dataset-last-cycle');
-          const last = Number(fsSync.existsSync(marker) ? fsSync.readFileSync(marker, 'utf8').trim() : 0) || 0;
+          // Same first-cycle fix as the eval gate: absent marker = -1 so
+          // cycle 0 runs once instead of being deduped forever.
+          let last = -1;
+          try {
+            const raw = fsSync.readFileSync(marker, 'utf8').trim();
+            const parsed = JSON.parse(raw);
+            last = Number.isFinite(parsed?.cycle) ? parsed.cycle : Number(raw) || -1;
+          } catch { }
           if (sleepCycle <= last) return;
           const py = path.join(process.cwd(), 'tools', 'cortex-lora', '.venv', 'bin', 'python');
           const script = path.join(process.cwd(), 'tools', 'cortex-lora', 'build_dataset.py');
@@ -3614,7 +3628,7 @@ function apiProxyPlugin(): Plugin {
             cwd: process.cwd(), stdio: 'ignore',
           });
           child.on('exit', (code) => {
-            if (code === 0) { try { fsSync.writeFileSync(marker, String(sleepCycle)); } catch { } }
+            if (code === 0) { try { fsSync.writeFileSync(marker, JSON.stringify({ cycle: sleepCycle, ranAt: Date.now() })); } catch { } }
           });
           child.on('error', () => { });
         } catch { /* dataset build is best-effort sleep work */ }
