@@ -625,6 +625,16 @@ export class PersistentSelfModel {
     return record;
   }
 
+  /** Fill a missing summary without touching usage counts — backfills
+   *  probes compiled before the distiller existed. */
+  backfillSkillSummary(id: string, summary: string): boolean {
+    const s = this.acquiredSkills.find((x) => x.id === id);
+    if (!s || s.summary) return false;
+    s.summary = summary.slice(0, 400);
+    this.persist();
+    return true;
+  }
+
   getAcquiredSkills(): AcquiredSkill[] {
     return [...this.acquiredSkills].sort((a, b) => b.lastUsedTs - a.lastUsedTs);
   }

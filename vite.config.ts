@@ -3645,9 +3645,27 @@ function apiProxyPlugin(): Plugin {
           for (const t of snap.tasks || []) {
             if (t.kind !== 'novelty_probe') continue;
             const skillId = `skill-${t.id}`;
-            if (known.has(skillId) || skillDrainPending.has(skillId)) continue;
+            if (skillDrainPending.has(skillId)) continue;
             if (t.status === 'completed') {
               const query = String(t.input?.query || t.title || 'unexplored capability').slice(0, 120);
+              const existing = selfModel.getAcquiredSkills().find((s: any) => s.id === skillId);
+              if (existing) {
+                // Backfill: skills compiled before the distiller carry no
+                // summary — distill once so their findings become speakable.
+                if (!existing.summary && t.result) {
+                  skillDrainPending.add(skillId);
+                  void distillProbeFinding(query, t.result)
+                    .then((summary) => {
+                      if (summary) {
+                        selfModel.backfillSkillSummary(skillId, summary);
+                        console.info(`[skills] backfilled finding for ${skillId}: "${query.slice(0, 60)}"`);
+                      }
+                    })
+                    .catch(() => { })
+                    .finally(() => skillDrainPending.delete(skillId));
+                }
+                continue;
+              }
               // Reuse detection: a completed probe that overlaps an existing
               // skill's vocabulary is her returning to learned territory.
               const qTokens = skillTokens(query);
