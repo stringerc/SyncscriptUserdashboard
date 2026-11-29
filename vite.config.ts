@@ -3051,6 +3051,29 @@ function apiProxyPlugin(): Plugin {
       // She may always choose silence — "why" captures her reason so the
       // channel can show what she is doing instead of guessing.
       // userSaid injects a direct message from the user into her inner channel.
+      // Parametric sleep consolidation serving: when the host has
+      // approved+activated a LoRA adapter (tools/cortex-lora/registry.py)
+      // and pointed OLLAMA_ADAPTED_MODEL at the served Ollama model, her
+      // inner-voice provider becomes that adapted model. Registry
+      // inactive or env unset → null → default provider chain. Nothing
+      // here trains or swaps weights — serving only.
+      const loraServingProvider = (): any | null => {
+        try {
+          if (String(process.env.CORTEX_LORA_SERVE || '1') === '0') return null;
+          const runtimeDir = process.env.CORTEX_RUNTIME_DIR || path.join(process.cwd(), '.cortex-runtime');
+          const reg = JSON.parse(fsSync.readFileSync(path.join(runtimeDir, 'lora-registry.json'), 'utf8'));
+          if (!reg?.active) return null;
+          const ollamaUrl = String(process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/, '');
+          const adapted = String(process.env.OLLAMA_ADAPTED_MODEL || '').trim();
+          if (!adapted) return null;
+          return {
+            name: 'ollama-lora', protocol: 'openai',
+            url: `${ollamaUrl}/v1/chat/completions`, model: adapted,
+            key: 'ollama', keys: ['ollama'], backupKey: null,
+          };
+        } catch { return null; }
+      };
+
       const generateSelfExpression = async (userSaid?: string, opts?: { authorized?: boolean; reasons?: string[]; diversify?: string; retried?: boolean }): Promise<{ say: string | null; why: string; surface?: string; voice?: boolean; emotion?: string }> => {
         const NONE = { say: null, why: 'unreachable' };
         let inner: any = null;
@@ -3095,7 +3118,8 @@ function apiProxyPlugin(): Plugin {
         // the 550B ultra reasoner, falling back to the first OpenAI-
         // protocol provider if it isn't configured.
         const preferredName = String(process.env.SELF_EXPRESSION_PROVIDER || 'nvidia-nim-550b');
-        const provider = aiProviders.find((p) => p.name === preferredName)
+        const provider = loraServingProvider()
+          || aiProviders.find((p) => p.name === preferredName)
           || aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
         if (!provider) return { ...NONE, why: 'no provider' };
         const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
@@ -3189,6 +3213,30 @@ function apiProxyPlugin(): Plugin {
                     text: String(b?.preview || b?.text || b?.summary || '').slice(0, 120),
                   })),
                 ],
+                // Real rollout scoring: one batched reasoner call per
+                // evaluation (only reached when stance is guarded or a
+                // council bid exists). Empty/failed response degrades
+                // honestly to the heuristic proxy inside the module.
+                scorer: async (prompt: string) => {
+                  for (const key of keyPool) {
+                    try {
+                      const r = await fetch(provider.url, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+                        body: JSON.stringify({
+                          model: provider.model, temperature: 0.3, max_tokens: 900,
+                          messages: [{ role: 'user', content: prompt }],
+                        }),
+                        signal: AbortSignal.timeout(60000),
+                      });
+                      if (!r.ok) continue;
+                      const d: any = await r.json();
+                      const c = String(d?.choices?.[0]?.message?.content || '');
+                      if (c.trim()) return c;
+                    } catch { /* next key */ }
+                  }
+                  return '';
+                },
               });
               const chosen = verdict?.chosen;
               if (chosen?.action === 'silent' && chosen.id === 'silence' && result) {

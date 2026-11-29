@@ -1,2 +1,5 @@
 # Python virtualenv for this tool (recreate: uv venv .venv --python 3.12)
 .venv/
+_data/
+adapters/
+eval.json

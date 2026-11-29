@@ -334,3 +334,8 @@ public/splats/gen-*.ply
 /src/cortex/
 /libs/
 /syncscript/
+
+# Runtime state \u2014 never commit churn
+.cortex/
+.claude/session-state.json
+adapters/
