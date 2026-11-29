@@ -350,6 +350,9 @@ export class AutonomousConsciousness {
     driveGains?: Record<string, number>;
     /** Which emotions she voices and whether he engages — learned style (L3). */
     expressiveness?: { byEmotion: Record<string, unknown>; styleNote: string | null };
+    /** What her probes actually found — distilled findings, newest first,
+     *  so 'what resists me' can be a concrete object, not an abstraction. */
+    recentFindings?: Array<{ name: string; learned: string; timesUsed: number }>;
   } {
     return {
       circadianPhase: this.getCircadianPhase(),
@@ -373,6 +376,10 @@ export class AutonomousConsciousness {
       narrativeDigest: this.selfModel.getNarrativeDigest(),
       driveGains: { ...(this.affectiveSystem.getLearningState().driveGains as Record<string, number>) },
       expressiveness: this.selfModel.getExpressivenessSummary(),
+      recentFindings: this.selfModel.getAcquiredSkills()
+        .filter((s) => s.summary && s.summary.trim().length > 20)
+        .slice(0, 6)
+        .map((s) => ({ name: s.name, learned: String(s.summary).slice(0, 300), timesUsed: s.timesUsed ?? 0 })),
     };
   }
 
