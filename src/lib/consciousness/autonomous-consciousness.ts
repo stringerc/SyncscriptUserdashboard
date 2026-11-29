@@ -36,6 +36,8 @@ export interface ComputationalSleepOutcome {
   incubationsGenerated?: number;
   /** Stale low-salience episodes pruned by memory triage. */
   episodesTriaged?: number;
+  /** Belief ledger reconciliation from this sleep-work pass. */
+  beliefsReconciled?: { promoted: number; retired: number };
   timestamp: number;
 }
 
@@ -57,6 +59,14 @@ export class AutonomousConsciousness {
   private wakeThresholdHour = 7;  // 07:00 AM daily
 
   private manualPhaseOverride: CircadianPhase | null = null;
+  /** Host-registered sleep-work hook — the LLM belief-revision pass
+   *  lives server-side (provider chain is a vite.config concern); this
+   *  fires once per sleep-work cycle with the material she dreamed on. */
+  private sleepWorkListener: ((ctx: {
+    dreamNarratives: string[];
+    episodes: AutobiographicalEpisode[];
+    sleepCycle: number;
+  }) => void) | null = null;
   /** Last time consolidation/dream generation actually ran — sleep work
    *  is throttled to ~20min cadence, not every 30s cycle tick. */
   private lastSleepWorkTs = 0;
@@ -72,6 +82,15 @@ export class AutonomousConsciousness {
     private affectiveSystem: AffectiveSystem,
     private selfModel: PersistentSelfModel
   ) {}
+
+  /** Register the post-sleep-work hook (belief revision synthesis). */
+  setSleepWorkListener(fn: ((ctx: {
+    dreamNarratives: string[];
+    episodes: AutobiographicalEpisode[];
+    sleepCycle: number;
+  }) => void) | null): void {
+    this.sleepWorkListener = fn;
+  }
 
   /**
    * Determine current circadian phase based on current time or synthetic schedule.
@@ -184,6 +203,8 @@ export class AutonomousConsciousness {
     let dreamNarratives: Array<{ narrative: string; sourceEpisodeId?: string }> = [];
     let episodesTriaged = 0;
     let incubationsGenerated = 0;
+    let beliefsReconciled: { promoted: number; retired: number } | undefined;
+    let sleepEpisodes: AutobiographicalEpisode[] = [];
     if (doSleepWork) {
       // Semantic retrieval: dreams recombine episodes relevant to what
       // is currently live — pending dream residue, salient affective
@@ -197,6 +218,7 @@ export class AutonomousConsciousness {
         ...Object.keys(this.selfModel.getUserModelSummary('primary_user')?.topics || {}).slice(0, 5),
       ].join(' · ').slice(0, 1500) || 'recent experience';
       const episodes = await this.selfModel.semanticSearchEpisodes(dreamCue, 6);
+      sleepEpisodes = episodes;
       const salientTags = this.affectiveSystem
         .getEmotionalTags()
         .filter((t) => t.salienceWeight > 0.8)
@@ -216,6 +238,17 @@ export class AutonomousConsciousness {
       // drain through governance. Both are persisted in the self-model.
       episodesTriaged = this.selfModel.triageEpisodes();
       incubationsGenerated = this.selfModel.runSleepIncubation().length;
+      // Belief revision: reconcile the ledger (promote/retire per the
+      // honesty gate), then hand the dream material to the registered
+      // synthesizer — it proposes, the self-model decides.
+      beliefsReconciled = this.selfModel.reconcileBeliefs();
+      try {
+        this.sleepWorkListener?.({
+          dreamNarratives: dreamNarratives.map((d) => d.narrative),
+          episodes: sleepEpisodes,
+          sleepCycle: this.selfModel.getBeliefLedger().sleepCycles as number,
+        });
+      } catch { /* belief synthesis is best-effort — sleep must not fail on it */ }
     }
 
     // 4. Free energy reduction
@@ -238,6 +271,7 @@ export class AutonomousConsciousness {
       rejuvenatedEnergy: 0.98,
       incubationsGenerated,
       episodesTriaged,
+      beliefsReconciled,
       timestamp: Date.now(),
     };
   }
@@ -367,6 +401,10 @@ export class AutonomousConsciousness {
     /** What her probes actually found — distilled findings, newest first,
      *  so 'what resists me' can be a concrete object, not an abstraction. */
     recentFindings?: Array<{ name: string; learned: string; timesUsed: number }>;
+    /** Self-authored beliefs that survived the honesty gate — hypotheses
+     *  she may speak from, each evidence-backed or explicitly candidate. */
+    beliefs?: Array<{ subject: string; statement: string; confidence: number }>;
+    beliefLedger?: Record<string, unknown>;
   } {
     return {
       circadianPhase: this.getCircadianPhase(),
@@ -395,6 +433,8 @@ export class AutonomousConsciousness {
         .filter((s) => s.summary && s.summary.trim().length > 20)
         .slice(0, 6)
         .map((s) => ({ name: s.name, learned: String(s.summary).slice(0, 300), timesUsed: s.timesUsed ?? 0 })),
+      beliefs: this.selfModel.getActiveBeliefs(8),
+      beliefLedger: this.selfModel.getBeliefLedger(),
     };
   }
 

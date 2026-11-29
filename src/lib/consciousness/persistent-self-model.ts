@@ -161,6 +161,40 @@ export interface CapabilityGapRecord {
   proposalId?: string;
 }
 
+/**
+ * Self-authored belief — the unit of sleep-time belief revision.
+ *
+ * Honesty contract (enforced by proposeBelief, not by the synthesizer):
+ * - 'active' requires ≥1 evidenceId (episode/contact/probe reference).
+ *   Pure LLM synthesis without evidence lands as 'candidate' with
+ *   confidence capped at 0.55 — she may hold it loosely but it is not
+ *   knowledge until evidence or repeated reinforcement promotes it.
+ * - 'core' beliefs (identity/value commitments) cannot be proposed or
+ *   retired by the sleep pass — host-authored only.
+ * - Every revision bumps `version` and keeps provenance: source,
+ *   evidence ids, which sleep cycle produced it.
+ */
+export type BeliefSubject = 'self' | 'user' | 'relationship' | 'world' | 'capability';
+export type BeliefSource = 'observation' | 'inference' | 'synthesis';
+
+export interface BeliefRecord {
+  id: string;
+  subject: BeliefSubject;
+  statement: string;
+  confidence: number;
+  status: 'active' | 'candidate' | 'contested' | 'retired';
+  provenance: {
+    source: BeliefSource;
+    evidenceIds: string[];
+    generatedAt: number;
+    sleepCycle: number;
+  };
+  core?: boolean;
+  version: number;
+  lastReinforcedAt: number;
+  retiredReason?: string;
+}
+
 export interface SelfModelSnapshot {
   narrativeIdentity: {
     coreValues: ValueDefinition[];
@@ -214,6 +248,9 @@ export interface SelfModelSnapshot {
   }>;
   /** Emotion tags keyed by pending-speech timestamp (survives restart). */
   speechPendingEmotion?: Record<string, string>;
+  /** Self-authored beliefs with provenance — the belief-revision ledger. */
+  beliefs?: BeliefRecord[];
+  beliefSleepCycles?: number;
 }
 
 export class PersistentSelfModel {
@@ -289,6 +326,8 @@ export class PersistentSelfModel {
   private speechPendingTs: number[] = [];
   private pendingSpeechEmotion = new Map<number, string>();
   private incubations = new Map<string, IncubationRecord>();
+  private beliefs: BeliefRecord[] = [];
+  private beliefSleepCycles = 0;
   private driveEvents: Array<{ kind: string; outcome: string; ts: number }> = [];
   private static readonly MAX_DRIVE_EVENTS = 100;
   private static readonly MAX_SPEECH_PENDING = 30;
@@ -777,6 +816,232 @@ export class PersistentSelfModel {
     const ema = Number(m?.epistemicBeliefs?.contactPredictionErrorEma || 0);
     this.consumedPredictionErrors = count;
     return ema;
+  }
+
+  // ── Belief revision ledger ─────────────────────────────────────────
+  // Sleep-time belief synthesis is only as honest as its gate. These
+  // methods are the gate: evidence requirements, confidence caps,
+  // core-belief protection, dedupe, contestation, and scheduled
+  // retirement. The LLM proposes; this store decides what may become
+  // knowledge she carries.
+
+  private static readonly MAX_BELIEFS = 60;
+  private static readonly BELIEF_SUBJECTS: BeliefSubject[] = ['self', 'user', 'relationship', 'world', 'capability'];
+
+  private normalizeStatement(s: string): string {
+    return s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+  }
+
+  private findLiveBelief(statement: string): BeliefRecord | undefined {
+    const n = this.normalizeStatement(statement);
+    // Includes retired records — proposeBelief has an explicit
+    // resurrection path that requires fresh evidence.
+    return this.beliefs.find((b) => this.normalizeStatement(b.statement) === n);
+  }
+
+  /**
+   * The honesty gate. Returns {accepted, id, reason} — callers (the
+   * sleep-time synthesizer) must surface rejections, not swallow them.
+   */
+  proposeBelief(input: {
+    subject: BeliefSubject;
+    statement: string;
+    confidence?: number;
+    source: BeliefSource;
+    evidenceIds?: string[];
+    core?: boolean;
+    sleepCycle?: number;
+  }): { accepted: boolean; id?: string; reason?: string } {
+    const statement = String(input.statement || '').trim().slice(0, 240);
+    if (!statement) return { accepted: false, reason: 'empty statement' };
+    if (!PersistentSelfModel.BELIEF_SUBJECTS.includes(input.subject)) {
+      return { accepted: false, reason: `unknown subject "${input.subject}"` };
+    }
+    if (input.core) return { accepted: false, reason: 'core beliefs are host-authored only' };
+
+    const evidence = [...new Set((input.evidenceIds || []).filter((e) => typeof e === 'string' && e.trim()))].slice(-12);
+    const hasEvidence = evidence.length > 0;
+    const source: BeliefSource = hasEvidence
+      ? (input.source === 'observation' || input.source === 'inference' ? input.source : 'inference')
+      : 'synthesis';
+    const status: BeliefRecord['status'] = hasEvidence ? 'active' : 'candidate';
+    let confidence = Math.max(0, Math.min(1, Number(input.confidence ?? 0.5) || 0));
+    if (!hasEvidence) confidence = Math.min(confidence, 0.55);
+    if (hasEvidence && input.source === 'synthesis') confidence = Math.min(confidence, 0.7);
+
+    const existing = this.findLiveBelief(statement);
+    if (existing) {
+      if (existing.status === 'retired') {
+        // A retired belief may only return on fresh evidence — never on
+        // the synthesizer's say-so alone.
+        if (!hasEvidence) return { accepted: false, reason: 'retired belief requires evidence to return', id: existing.id };
+        existing.status = 'active';
+        existing.version += 1;
+        existing.confidence = Math.min(0.95, Math.max(existing.confidence, confidence));
+        existing.provenance = {
+          source, evidenceIds: [...new Set([...existing.provenance.evidenceIds, ...evidence])].slice(-12),
+          generatedAt: Date.now(), sleepCycle: input.sleepCycle ?? this.beliefSleepCycles,
+        };
+        existing.lastReinforcedAt = Date.now();
+        existing.retiredReason = undefined;
+        this.persist();
+        return { accepted: true, id: existing.id };
+      }
+      // Dedupe: same statement → reinforce rather than duplicate.
+      const boosted = hasEvidence || confidence > existing.confidence;
+      if (boosted) {
+        existing.confidence = Math.min(0.95, hasEvidence ? Math.max(existing.confidence + 0.05, confidence) : confidence);
+        if (hasEvidence) existing.provenance.evidenceIds = [...new Set([...existing.provenance.evidenceIds, ...evidence])].slice(-12);
+        if (existing.status === 'candidate' && hasEvidence) existing.status = 'active';
+        if (existing.status === 'contested' && hasEvidence) existing.status = 'active';
+        existing.lastReinforcedAt = Date.now();
+        this.persist();
+      }
+      return { accepted: boosted, id: existing.id, reason: boosted ? undefined : 'duplicate' };
+    }
+
+    const id = `belief-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    this.beliefs.push({
+      id, subject: input.subject, statement, confidence, status,
+      provenance: {
+        source, evidenceIds: evidence,
+        generatedAt: Date.now(), sleepCycle: input.sleepCycle ?? this.beliefSleepCycles,
+      },
+      core: false, version: 1, lastReinforcedAt: Date.now(),
+    });
+    this.enforceBeliefCap();
+    this.persist();
+    return { accepted: true, id };
+  }
+
+  /** Flag a belief as contested — real evidence or her own reasoning
+   *  contradicted it. Contested beliefs stay visible but cannot be
+   *  cited as settled knowledge until re-activated. */
+  contestBelief(id: string, reason?: string): boolean {
+    const b = this.beliefs.find((x) => x.id === id);
+    if (!b || b.status === 'retired' || b.core) return false;
+    b.status = 'contested';
+    b.retiredReason = String(reason || 'contested').slice(0, 140);
+    b.version += 1;
+    this.persist();
+    return true;
+  }
+
+  /** Promote/strengthen a belief. Candidates need evidence (passed or
+   *  already attached) before they can become active. */
+  reinforceBelief(id: string, evidenceId?: string): boolean {
+    const b = this.beliefs.find((x) => x.id === id);
+    if (!b || b.status === 'retired') return false;
+    if (evidenceId) {
+      b.provenance.evidenceIds = [...new Set([...b.provenance.evidenceIds, evidenceId])].slice(-12);
+    }
+    if (b.status === 'candidate' && b.provenance.evidenceIds.length === 0) return false;
+    b.status = 'active';
+    b.confidence = Math.min(0.95, b.confidence + 0.08);
+    b.lastReinforcedAt = Date.now();
+    b.version += 1;
+    this.persist();
+    return true;
+  }
+
+  /**
+   * Sleep-time reconciliation — runs once per sleep-work cycle.
+   * Candidates expire unfounded after 3 cycles; faded actives retire;
+   * the cap trims lowest-confidence non-core records first.
+   */
+  reconcileBeliefs(): { promoted: number; retired: number } {
+    this.beliefSleepCycles++;
+    let promoted = 0, retired = 0;
+    const WEEK = 7 * 24 * 3600 * 1000;
+    for (const b of this.beliefs) {
+      if (b.status === 'retired' || b.core) continue;
+      const ageCycles = this.beliefSleepCycles - (b.provenance.sleepCycle || 0);
+      if (b.status === 'candidate') {
+        if (b.provenance.evidenceIds.length > 0 || b.confidence >= 0.6) {
+          b.status = 'active'; promoted++;
+        } else if (ageCycles >= 3) {
+          b.status = 'retired'; b.retiredReason = 'unfounded candidate expired'; retired++;
+        }
+      } else if (b.status === 'active' && b.confidence < 0.25 && Date.now() - b.lastReinforcedAt > WEEK) {
+        b.status = 'retired'; b.retiredReason = 'faded without reinforcement'; retired++;
+      }
+    }
+    this.enforceBeliefCap();
+    this.persist();
+    return { promoted, retired };
+  }
+
+  private enforceBeliefCap(): void {
+    const live = this.beliefs.filter((b) => b.status !== 'retired');
+    if (live.length <= PersistentSelfModel.MAX_BELIEFS) return;
+    // Trim order: candidates by lowest confidence/oldest first, then
+    // weakest actives. Core beliefs are untouchable.
+    const trimmable = live
+      .filter((b) => !b.core)
+      .sort((a, b) =>
+        (a.status === 'candidate' ? 0 : 1) - (b.status === 'candidate' ? 0 : 1)
+        || a.confidence - b.confidence
+        || a.lastReinforcedAt - b.lastReinforcedAt);
+    const excess = live.length - PersistentSelfModel.MAX_BELIEFS;
+    for (const b of trimmable.slice(0, excess)) {
+      b.status = 'retired';
+      b.retiredReason = 'belief cap reached';
+    }
+  }
+
+  /** Active beliefs for expression state — what she may speak from.
+   *  Sorted by confidence; capped for prompt budget. */
+  getActiveBeliefs(limit = 8): Array<{ subject: string; statement: string; confidence: number }> {
+    return this.beliefs
+      .filter((b) => b.status === 'active' && !b.core)
+      .sort((a, b) => b.confidence - a.confidence || b.lastReinforcedAt - a.lastReinforcedAt)
+      .slice(0, limit)
+      .map((b) => ({ subject: b.subject, statement: b.statement, confidence: Number(b.confidence.toFixed(2)) }));
+  }
+
+  /** Ledger stats for introspection — how much of what she believes is
+   *  evidence-backed vs. still candidate vs. contested. */
+  getBeliefLedger(): Record<string, unknown> {
+    const tally = { active: 0, candidate: 0, contested: 0, retired: 0, core: 0 };
+    let evidenceBacked = 0;
+    for (const b of this.beliefs) {
+      if (b.status in tally) (tally as any)[b.status]++;
+      if (b.core) tally.core++;
+      if (b.status === 'active' && b.provenance.evidenceIds.length > 0) evidenceBacked++;
+    }
+    return {
+      ...tally,
+      total: this.beliefs.length,
+      sleepCycles: this.beliefSleepCycles,
+      evidenceBackedActive: evidenceBacked,
+      evidenceRate: tally.active > 0 ? Number((evidenceBacked / tally.active).toFixed(3)) : null,
+    };
+  }
+
+  /** Host-facing: author a core belief directly (values, identity).
+   *  Bypasses the evidence gate by design — these are commitments, not
+   *  hypotheses — but still versioned and never sleep-retired. */
+  authorCoreBelief(subject: BeliefSubject, statement: string, confidence = 0.9): boolean {
+    const text = String(statement || '').trim().slice(0, 240);
+    if (!text || !PersistentSelfModel.BELIEF_SUBJECTS.includes(subject)) return false;
+    const existing = this.findLiveBelief(text);
+    if (existing) {
+      existing.confidence = Math.min(0.99, Math.max(existing.confidence, confidence));
+      existing.core = true;
+      existing.status = 'active';
+      existing.version += 1;
+      this.persist();
+      return true;
+    }
+    this.beliefs.push({
+      id: `belief-core-${Date.now().toString(36)}`,
+      subject, statement: text, confidence: Math.min(0.99, Math.max(0, confidence)),
+      status: 'active', core: true, version: 1,
+      provenance: { source: 'inference', evidenceIds: [], generatedAt: Date.now(), sleepCycle: this.beliefSleepCycles },
+      lastReinforcedAt: Date.now(),
+    });
+    this.persist();
+    return true;
   }
 
   /** She spoke on the channel — any pending contact counts as answered. */
@@ -1378,6 +1643,8 @@ export class PersistentSelfModel {
         for (const [k, v] of this.pendingSpeechEmotion.entries()) rec[String(k)] = v;
         return rec;
       })(),
+      beliefs: [...this.beliefs],
+      beliefSleepCycles: this.beliefSleepCycles,
     };
   }
 
@@ -1434,6 +1701,10 @@ export class PersistentSelfModel {
       for (const i of snapshot.incubations) {
         this.incubations.set(this.incubationKey(i.want), i);
       }
+    }
+    if (snapshot.beliefs) {
+      this.beliefs = snapshot.beliefs;
+      this.beliefSleepCycles = snapshot.beliefSleepCycles ?? 0;
     }
     if (snapshot.driveState) {
       this.driveStateSnapshot = {
