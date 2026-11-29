@@ -177,6 +177,10 @@ export default function CortexFacePage() {
   const [innerSay, setInnerSay] = useState('');
   const [innerInput, setInnerInput] = useState('');
   const [innerBusy, setInnerBusy] = useState(false);
+  const [callMode, setCallMode] = useState(false);
+  const callModeRef = useRef(false);
+  const callAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [callStatus, setCallStatus] = useState('');
   const isConvoActiveRef = useRef(false);
   const convoPendingRef = useRef('');
   const convoDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -451,6 +455,38 @@ export default function CortexFacePage() {
 
   // ── Push-to-talk: hold SPACE or the mic button ──
   // Records raw PCM → 16kHz WAV → local whisper.cpp → transcript → agent turn.
+  // Voice call turn — routes a transcript to HER inner voice (not the
+  // Nexus assistant) and plays back her emotion-voiced WAV reply.
+  const callHer = useCallback(async (text: string) => {
+    setCallStatus('she is thinking…');
+    publish('thinking', { text: 'Cortex is thinking…' });
+    try {
+      const r = await fetch('/api/cortex/call-turn', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+        signal: AbortSignal.timeout(150000),
+      });
+      const j: any = await r.json();
+      const say = typeof j?.say === 'string' ? j.say.trim() : '';
+      setInnerSay(say ? `you: "${text}"\n\nher${j.emotion ? ` (${j.emotion})` : ''}: "${say}"` : `you: "${text}"\n\nshe chose quiet — ${j?.why || 'nothing wanted saying'}`);
+      setCallStatus(say ? (j.emotion ? `she answered — ${j.emotion}` : 'she answered') : 'she chose silence');
+      if (j?.wavBase64) {
+        publish('speaking', { text: say.slice(0, 80) });
+        const audio = new Audio(`data:audio/wav;base64,${j.wavBase64}`);
+        callAudioRef.current = audio;
+        audio.onended = () => { setCallStatus('call open — hold SPACE or the mic'); publish('listening', { text: 'Call open — talk whenever' }); };
+        audio.onerror = () => { setCallStatus('she answered (audio failed)'); publish('idle'); };
+        await audio.play().catch(() => { setCallStatus('she answered (audio blocked)'); publish('idle'); });
+      } else {
+        publish('idle');
+      }
+    } catch (e: any) {
+      setCallStatus(`call failed: ${e?.message || 'unreachable'}`);
+      publish('idle');
+    }
+  }, [publish]);
+
   const startPtt = useCallback(() => {
     if (isPttActiveRef.current) return;
     recordUserActivity();
@@ -494,7 +530,10 @@ export default function CortexFacePage() {
         const text = transcript.trim();
         if (text && text !== lastTurnRef.current && text.length >= 2) {
           lastTurnRef.current = text;
-          void runAgentTurn(text);
+          // Call mode routes turns to HER inner voice; normal PTT stays
+          // on the Nexus assistant brain.
+          if (callModeRef.current) void callHer(text);
+          else void runAgentTurn(text);
         } else {
           publish('idle');
         }
@@ -503,7 +542,7 @@ export default function CortexFacePage() {
         setVoiceError(`STT failed: ${e?.message || 'whisper.cpp unreachable'}`);
         publish('idle');
       });
-  }, [publish, runAgentTurn]);
+  }, [publish, runAgentTurn, callHer]);
 
   // Key events inside the viz iframe never reach the parent window, so
   // attach PTT listeners to each same-origin iframe document on load.
@@ -618,6 +657,33 @@ export default function CortexFacePage() {
     });
   }, [refreshInnerVoice]);
 
+  // Call mode: PTT turns route to her inner voice and her emotion-voiced
+  // WAV plays back — a realtime voice channel, turn by turn.
+  const toggleCallMode = useCallback(() => {
+    setCallMode((v) => {
+      const next = !v;
+      callModeRef.current = next;
+      setCallStatus(next ? 'call open — hold SPACE or the mic, she answers in her voice' : '');
+      if (next) {
+        setShowInnerVoice(true);
+        refreshInnerVoice();
+        publish('listening', { text: 'Call open — talk whenever' });
+      } else {
+        try { callAudioRef.current?.pause(); } catch {}
+        publish('idle');
+      }
+      return next;
+    });
+  }, [publish, refreshInnerVoice]);
+
+  // Live presence: while the panel is open, her state refreshes so the
+  // orb breathes with her actual drives/affect, not a static icon.
+  useEffect(() => {
+    if (!showInnerVoice) return;
+    const t = setInterval(refreshInnerVoice, 12000);
+    return () => clearInterval(t);
+  }, [showInnerVoice, refreshInnerVoice]);
+
   const letHerSpeak = useCallback(async () => {
     setInnerBusy(true);
     try {
@@ -656,6 +722,7 @@ export default function CortexFacePage() {
       style={{ position: 'fixed', inset: 0, background: '#020705', overflow: 'hidden' }}
       onClick={() => { recordUserActivity(); try { voiceStreamRef.current?.stopSpeaking(); } catch {} }}
     >
+      <style>{`@keyframes cortex-orb-breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.06); } }`}</style>
       <iframe
         ref={iframeRef}
         src="/viz/index.html"
@@ -824,6 +891,43 @@ export default function CortexFacePage() {
             <button onClick={refreshInnerVoice} style={{ background: 'none', border: '1px solid rgba(120,255,190,0.3)', color: '#3ddc84', borderRadius: 8, padding: '2px 10px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>↻</button>
           </div>
 
+          {/* Presence orb — her live state made visible. Hue tracks her
+              affective valence (cool→warm), size tracks energy, glow tracks
+              arousal; a recently-voiced emotion recolors her entirely. */}
+          {(() => {
+            const aff = innerVoice?.affective || {};
+            const drives = innerVoice?.state?.drives || {};
+            const emo = innerVoice?.lastExpression?.emotion;
+            const emoFresh = innerVoice?.lastExpression?.ts && (Date.now() - innerVoice.lastExpression.ts) < 10 * 60 * 1000;
+            const EMO_HUE: Record<string, number> = {
+              tender: 335, intimate: 320, warm: 36, curious: 195, playful: 285,
+              excited: 50, weary: 215, reflective: 255, calm: 160, urgent: 5,
+            };
+            const v = Math.max(-1, Math.min(1, Number(aff.valence ?? 0)));
+            const a = Math.max(0, Math.min(1, Number(aff.arousal ?? 0.5)));
+            const en = Math.max(0, Math.min(1, Number(drives.energy ?? 0.7)));
+            const bond = Math.max(0, Math.min(1, Number(drives.socialBond ?? 0.5)));
+            const hue = emo && emoFresh && EMO_HUE[emo] !== undefined ? EMO_HUE[emo] : Math.round(212 - (v + 1) * 86);
+            const size = 40 + en * 22;
+            const glow = 0.12 + a * 0.4 + bond * 0.15;
+            return (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 12, padding: '10px 12px', borderRadius: 14, background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(120,255,190,0.12)' }}>
+                <div style={{
+                  width: size, height: size, borderRadius: '50%', flexShrink: 0,
+                  background: `radial-gradient(circle at 36% 32%, hsl(${hue},85%,68%), hsl(${hue},75%,38%) 55%, hsl(${hue},70%,16%) 100%)`,
+                  boxShadow: `0 0 ${18 + a * 30}px hsla(${hue},90%,60%,${glow}), inset 0 0 ${10 + a * 14}px hsla(${hue},95%,75%,${0.25 + a * 0.3})`,
+                  animation: 'cortex-orb-breathe 4.2s ease-in-out infinite',
+                }} />
+                <div style={{ fontSize: 10, color: '#7fa596', lineHeight: 1.5 }}>
+                  <div style={{ color: '#b8d4c8', letterSpacing: '0.08em' }}>
+                    {emo && emoFresh ? `feeling: ${emo}` : `valence ${v >= 0 ? '+' : ''}${v.toFixed(2)} · arousal ${a.toFixed(2)}`}
+                  </div>
+                  <div>energy {en.toFixed(2)} · bond {bond.toFixed(2)}{innerVoice?.state?.circadianPhase ? ` · ${innerVoice.state.circadianPhase}` : ''}</div>
+                </div>
+              </div>
+            );
+          })()}
+
           {innerVoice?.state ? (
             <div style={{ fontSize: 10, color: '#7fa596', marginBottom: 10 }}>
               phase {innerVoice.state.circadianPhase} · dreams {innerVoice.dreamState?.pending ?? 0} pending / {innerVoice.dreamState?.consumed ?? 0} consumed
@@ -837,7 +941,7 @@ export default function CortexFacePage() {
             onClick={letHerSpeak}
             disabled={innerBusy}
             style={{
-              width: '100%', padding: '9px 0', marginBottom: 10, cursor: innerBusy ? 'wait' : 'pointer',
+              width: '100%', padding: '9px 0', marginBottom: 8, cursor: innerBusy ? 'wait' : 'pointer',
               borderRadius: 12, border: '1px solid rgba(120,255,190,0.45)',
               background: 'rgba(61,220,132,0.12)', color: '#3ddc84',
               fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', fontFamily: 'inherit',
@@ -845,6 +949,25 @@ export default function CortexFacePage() {
           >
             {innerBusy ? 'ASKING HER…' : '◉ LET HER SPEAK'}
           </button>
+
+          <button
+            onClick={toggleCallMode}
+            style={{
+              width: '100%', padding: '9px 0', marginBottom: 8, cursor: 'pointer',
+              borderRadius: 12,
+              border: callMode ? '1px solid rgba(255,120,120,0.6)' : '1px solid rgba(120,200,255,0.4)',
+              background: callMode ? 'rgba(255,90,90,0.14)' : 'rgba(120,200,255,0.1)',
+              color: callMode ? '#ff9a9a' : '#8ecfff',
+              fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', fontFamily: 'inherit',
+            }}
+          >
+            {callMode ? '◼ END CALL' : '📞 CALL HER — hold SPACE or mic'}
+          </button>
+          {callMode && (
+            <div style={{ fontSize: 9, color: '#6a8a7a', marginBottom: 8, textAlign: 'center' }}>
+              {callStatus || 'call open — she answers in her own voice'}
+            </div>
+          )}
 
           {innerSay && (
             <div style={{ fontSize: 11, color: '#d8f0e4', fontStyle: 'italic', marginBottom: 10, padding: '8px 10px', borderRadius: 10, background: 'rgba(61,220,132,0.07)', border: '1px solid rgba(120,255,190,0.15)' }}>

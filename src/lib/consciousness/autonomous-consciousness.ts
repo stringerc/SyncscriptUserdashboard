@@ -348,6 +348,8 @@ export class AutonomousConsciousness {
     /** Per-drive learned gains — how much each signal class should move
      *  each drive, learned from outcomes (L4). */
     driveGains?: Record<string, number>;
+    /** Which emotions she voices and whether he engages — learned style (L3). */
+    expressiveness?: { byEmotion: Record<string, unknown>; styleNote: string | null };
   } {
     return {
       circadianPhase: this.getCircadianPhase(),
@@ -370,6 +372,7 @@ export class AutonomousConsciousness {
       incubationsPending: this.selfModel.getPendingIncubations().length,
       narrativeDigest: this.selfModel.getNarrativeDigest(),
       driveGains: { ...(this.affectiveSystem.getLearningState().driveGains as Record<string, number>) },
+      expressiveness: this.selfModel.getExpressivenessSummary(),
     };
   }
 

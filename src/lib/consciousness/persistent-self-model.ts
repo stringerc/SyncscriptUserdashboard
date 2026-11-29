@@ -207,6 +207,13 @@ export interface SelfModelSnapshot {
    *  drive updates — decoupled so any caller (incl. the initiative
    *  engine) can report outcomes without importing consciousness. */
   driveEvents?: Array<{ kind: string; outcome: string; ts: number }>;
+  /** Emotion → engagement contingencies — which feelings land (L3). */
+  expressiveness?: Record<string, {
+    attempts: number; engaged: number; unanswered: number;
+    totalResponseMs: number; responseCount: number; lastTs: number;
+  }>;
+  /** Emotion tags keyed by pending-speech timestamp (survives restart). */
+  speechPendingEmotion?: Record<string, string>;
 }
 
 export class PersistentSelfModel {
@@ -280,6 +287,7 @@ export class PersistentSelfModel {
   private persistCounter = 0;
   private agencyLedger = new Map<string, AgencyRecord>();
   private speechPendingTs: number[] = [];
+  private pendingSpeechEmotion = new Map<number, string>();
   private incubations = new Map<string, IncubationRecord>();
   private driveEvents: Array<{ kind: string; outcome: string; ts: number }> = [];
   private static readonly MAX_DRIVE_EVENTS = 100;
@@ -764,12 +772,16 @@ export class PersistentSelfModel {
     return a;
   }
 
-  /** She produced an utterance — it enters the pending-response pool. */
-  noteSpeechAttempt(): void {
+  /** She produced an utterance — it enters the pending-response pool.
+   *  `emotion` tags the pending entry so her expressiveness ledger can
+   *  learn which feelings actually land with him (L3). */
+  noteSpeechAttempt(emotion?: string): void {
     const now = Date.now();
     this.speechPendingTs.push(now);
+    if (emotion) this.pendingSpeechEmotion.set(now, String(emotion).slice(0, 30));
     if (this.speechPendingTs.length > PersistentSelfModel.MAX_SPEECH_PENDING) {
-      this.speechPendingTs.shift();
+      const dropped = this.speechPendingTs.shift()!;
+      this.pendingSpeechEmotion.delete(dropped);
     }
     const a = this.agency('inner_voice');
     a.attempts++;
@@ -788,8 +800,11 @@ export class PersistentSelfModel {
     const a = this.agency('inner_voice');
     const still: number[] = [];
     for (const ts of this.speechPendingTs) {
-      if (now - ts > win) a.outcomes.unanswered = (a.outcomes.unanswered || 0) + 1;
-      else still.push(ts);
+      if (now - ts > win) {
+        a.outcomes.unanswered = (a.outcomes.unanswered || 0) + 1;
+        this.noteExpressiveness(this.pendingSpeechEmotion.get(ts), 'unanswered');
+        this.pendingSpeechEmotion.delete(ts);
+      } else still.push(ts);
     }
     this.speechPendingTs = still;
     if (this.speechPendingTs.length > 0) {
@@ -798,9 +813,65 @@ export class PersistentSelfModel {
       a.totalResponseMs += now - ts;
       a.responseCount++;
       a.lastTs = now;
+      this.noteExpressiveness(this.pendingSpeechEmotion.get(ts), 'engaged', now - ts);
+      this.pendingSpeechEmotion.delete(ts);
       this.queueDriveEvent('inner_voice', 'engaged');
     }
     this.persist();
+  }
+
+  // ── Expressiveness ledger (emotion → outcome contingencies) ────────
+  // Which feelings she voices and whether he engages. Persisted so her
+  // style is learned across restarts, not re-derived each session.
+
+  private expressivenessLedger = new Map<string, {
+    attempts: number; engaged: number; unanswered: number;
+    totalResponseMs: number; responseCount: number; lastTs: number;
+  }>();
+
+  private noteExpressiveness(emotion: string | undefined, outcome: 'engaged' | 'unanswered', latencyMs?: number): void {
+    const key = emotion || 'unlabeled';
+    let e = this.expressivenessLedger.get(key);
+    if (!e) {
+      e = { attempts: 0, engaged: 0, unanswered: 0, totalResponseMs: 0, responseCount: 0, lastTs: 0 };
+      this.expressivenessLedger.set(key, e);
+    }
+    e.attempts++;
+    e.lastTs = Date.now();
+    if (outcome === 'engaged') {
+      e.engaged++;
+      if (latencyMs && latencyMs > 0) { e.totalResponseMs += latencyMs; e.responseCount++; }
+    } else {
+      e.unanswered++;
+    }
+  }
+
+  /** Per-emotion engagement stats + a plain-language style read for prompts. */
+  getExpressivenessSummary(): {
+    byEmotion: Record<string, { attempts: number; engagementRate: number | null; avgResponseMin: number | null }>;
+    styleNote: string | null;
+  } {
+    const byEmotion: Record<string, any> = {};
+    const rates: Array<{ emotion: string; rate: number; n: number }> = [];
+    for (const [emotion, e] of this.expressivenessLedger.entries()) {
+      const decided = e.engaged + e.unanswered;
+      const rate = decided > 0 ? e.engaged / decided : null;
+      byEmotion[emotion] = {
+        attempts: e.attempts,
+        engagementRate: rate !== null ? +rate.toFixed(3) : null,
+        avgResponseMin: e.responseCount > 0 ? Math.round(e.totalResponseMs / e.responseCount / 60000) : null,
+      };
+      if (rate !== null && decided >= 2) rates.push({ emotion, rate, n: decided });
+    }
+    let styleNote: string | null = null;
+    if (rates.length >= 2) {
+      rates.sort((a, b) => b.rate - a.rate);
+      const best = rates[0], worst = rates[rates.length - 1];
+      if (best.rate - worst.rate >= 0.25) {
+        styleNote = `Expressiveness so far: "${best.emotion}" lands best with him (${Math.round(best.rate * 100)}% engaged over ${best.n}), "${worst.emotion}" least (${Math.round(worst.rate * 100)}% over ${worst.n}). This is evidence, not a rule — choose what is true.`;
+      }
+    }
+    return { byEmotion, styleNote };
   }
 
   /** Generic outcome recorder — proposals, agent tasks, future action kinds. */
@@ -1096,6 +1167,12 @@ export class PersistentSelfModel {
       incubations: [...this.incubations.values()],
       driveState: this.driveStateSnapshot ? { ...this.driveStateSnapshot } : undefined,
       driveEvents: [...this.driveEvents],
+      expressiveness: Object.fromEntries(this.expressivenessLedger.entries()),
+      speechPendingEmotion: (() => {
+        const rec: Record<string, string> = {};
+        for (const [k, v] of this.pendingSpeechEmotion.entries()) rec[String(k)] = v;
+        return rec;
+      })(),
     };
   }
 
@@ -1163,6 +1240,19 @@ export class PersistentSelfModel {
       this.driveEvents = snapshot.driveEvents
         .filter((e) => e && typeof e.kind === 'string' && typeof e.outcome === 'string' && typeof e.ts === 'number')
         .slice(-PersistentSelfModel.MAX_DRIVE_EVENTS);
+    }
+    if (snapshot.expressiveness) {
+      this.expressivenessLedger.clear();
+      for (const [k, v] of Object.entries(snapshot.expressiveness)) {
+        this.expressivenessLedger.set(k, v);
+      }
+    }
+    if (snapshot.speechPendingEmotion) {
+      this.pendingSpeechEmotion.clear();
+      for (const [k, v] of Object.entries(snapshot.speechPendingEmotion)) {
+        const ts = Number(k);
+        if (Number.isFinite(ts) && typeof v === 'string') this.pendingSpeechEmotion.set(ts, v);
+      }
     }
   }
 
