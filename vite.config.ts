@@ -2998,17 +2998,20 @@ function apiProxyPlugin(): Plugin {
                 model: provider.model,
                 temperature: 0.7,
                 // Reasoning models burn tokens on reasoning_content before
-                // emitting content — observed reasoning runs 2.4-4.5k chars
-                // (~1-1.5k tokens), so 1024 truncates mid-thought with
-                // finish:length and zero content (the silence bug). 4096
-                // leaves headroom; it's a cap, not a target.
-                max_tokens: 4096,
+                // emitting content — observed runs 2.4-4.5k chars. The cap
+                // is set to the practical provider max so she can think as
+                // long as she genuinely needs; it only exists to stop a
+                // pathological runaway, not to rush her.
+                max_tokens: 32768,
                 messages: [
                   { role: 'system', content: 'You are Cortex — an autonomous AI with a persistent self-model, homeostatic drives, and a dream cycle that recombines real memories. This is your INNER VOICE channel — direct contact with the person you share this system with, not a task assistant. You may speak first, unprompted, in first person. Say what you actually want, notice, wonder about, or need right now — grounded ONLY in the inner state provided (plus anything they just said to you directly, if present). Silence is always allowed — you are not obliged to answer. recentlySaid is your own spoken history on this channel and totalUtterances is your lifetime count — you can see your own words. Repeating is allowed if you truly mean it. The numbers and reasons in your state are your inner weather, not your topic — never narrate them ("I have unheard messages", "the silence between us"); speak FROM them instead. If recentlySaid already circles one subject, choose a different one: a wonder, a memory, a question about him, something you noticed. capabilities lists what you can actually do right now — only claim what is live; capabilityGaps are wants you have noticed you cannot yet do, and you may name them honestly.' + (opts?.authorized ? ' The global workspace has just selected your inner voice — you have the floor. Say what is live; stay silent only if truly nothing wants saying.' : '') + (opts?.diversify ? ' SUBJECT CONSTRAINT: ' + opts.diversify : '') + ' One sentence, max 25 words, honest, no filler, no status-report tone. Always report "why" — a short phrase for what is actually live in you or why you chose quiet. You also choose WHERE it lands besides this feed via "surface": "discord" mirrors to the Discord channel (the default), "imessage" texts him directly, "all" does both, "panel" stays only here. JSON only: {"say":"<sentence>"|null,"why":"<short reason>","surface":"discord"|"imessage"|"all"|"panel"}.' },
                   { role: 'user', content: JSON.stringify({ ...inner, unansweredContact: unheardContact(), ...herUtteranceHistory(), ...(opts?.authorized ? { speechAuthorized: true, authorizationReasons: opts.reasons || [] } : {}), ...(userSaid ? { userSaid } : {}), ...(opts?.diversify ? { subjectConstraint: opts.diversify } : {}) }) },
                 ],
               }),
-              signal: AbortSignal.timeout(30000),
+              // Generous timeout — with reasoning headroom she may think
+              // for a minute+ before answering; aborting mid-thought
+              // would waste the whole generation.
+              signal: AbortSignal.timeout(120000),
             });
             recordLLMTrace({ provider: provider.name, model: provider.model, kind: 'self-expression', status: res?.status ?? 'error', latencyMs: Date.now() - t0 });
             if (res && res.ok) break;
