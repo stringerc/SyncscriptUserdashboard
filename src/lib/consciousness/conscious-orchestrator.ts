@@ -12,6 +12,10 @@
  * 4. 24/7 Autonomous Operation (Circadian rhythm, computational sleep, voluntary action generation)
  */
 
+import os from 'os';
+import fs from 'fs';
+import path from 'path';
+import { getSystemVitals } from '../cortex-agent/system-vitals';
 import { getCortexEngine, type CortexEngine, type CortexEvaluation } from '../cortex-engine';
 import { getGlobalWorkspace, type GlobalWorkspace } from '../global-workspace';
 import { getCortexOpenClawAdapter, type CortexOpenClawAdapter, type OpenClawToolDecisionRecord } from '../cortex-openclaw-adapter';
@@ -309,7 +313,7 @@ export class ConsciousOrchestrator {
                 // episode summary reads act.intent, so the note becomes
                 // part of what she remembers doing, not just what she wanted.
                 if (out.note) act.intent = `${act.intent} — ${out.note}`;
-                return this.perceiveOpenClawEnvironment();
+                return this.perceivePostActionState();
               }
             } catch { /* fall through to legacy path */ }
           }
@@ -325,8 +329,8 @@ export class ConsciousOrchestrator {
               // Fall through to environmental observation
             }
           }
-          // Return post-action perception
-          return this.perceiveOpenClawEnvironment();
+          // Return post-action perception — fresh sample, not cached
+          return this.perceivePostActionState();
         }
       );
     }
@@ -489,34 +493,117 @@ export class ConsciousOrchestrator {
     this.innerVoice.noteChosenSilence();
   }
 
-  private async perceiveOpenClawEnvironment(): Promise<SensoryState> {
+  // ── Real environmental perception ─────────────────────────────────
+  // Previously both channels returned hardcoded embeddings — the closure
+  // loop scored prediction error against FICTION, so generative-model
+  // learning and drive updates measured nothing. These now sample live
+  // host vitals, drives, memory state, and runtime-file freshness; the
+  // post-action executor re-samples so synchronous consequences (speech,
+  // file writes, task dispatches) register as real prediction error.
+
+  private vitalsCache: { at: number; v: any } | null = null;
+
+  private hostVitals(fresh = false): any {
+    if (!fresh && this.vitalsCache && Date.now() - this.vitalsCache.at < 10_000) return this.vitalsCache.v;
+    try {
+      const v = getSystemVitals();
+      this.vitalsCache = { at: Date.now(), v };
+      return v;
+    } catch {
+      this.vitalsCache = { at: Date.now(), v: null };
+      return null;
+    }
+  }
+
+  /** Newest .cortex-runtime state-file mtime age in minutes — a real
+   *  "the world changed" signal: her own loops write constantly, so a
+   *  stale runtime means the substrate itself is quiet. */
+  private runtimeFreshnessMinutes(): number {
+    try {
+      const dir = path.join(process.cwd(), '.cortex-runtime');
+      let newest = 0;
+      for (const f of ['self-model.json', 'inner-speech.jsonl', 'task-archive.jsonl', 'agent-flux.json', 'self-investigations.json']) {
+        try { newest = Math.max(newest, fs.statSync(path.join(dir, f)).mtimeMs); } catch {}
+      }
+      return newest ? (Date.now() - newest) / 60_000 : 999;
+    } catch { return 999; }
+  }
+
+  private clamp01(n: number): number {
+    return Number(Math.max(0, Math.min(0.9999, Number.isFinite(n) ? n : 0)).toFixed(4));
+  }
+
+  /** 16-dim embedding over REAL measured state. Two channel variants
+   *  weight different signal groups so visual/world_state stay distinct
+   *  for multimodal binding. */
+  private realEmbedding(channel: 'surface' | 'inner'): number[] {
+    const v: any = this.hostVitals();
+    const host = v?.host || {};
+    const srv = v?.server || {};
+    const git = v?.git || {};
+    const res = v?.resilience || {};
+    const drives = this.affective.getDrives();
+    const speech = this.autonomous.getSpeechContext();
+    let openGaps = 0, skills = 0, beliefs = 0, dreams = 0;
+    try {
+      openGaps = this.selfModel.getCapabilityGaps().filter((g: any) => g.status === 'open').length;
+      skills = this.selfModel.getAcquiredSkills().length;
+      beliefs = Number((this.selfModel.getBeliefLedger?.() as any)?.active) || 0;
+      dreams = this.selfModel.getPendingDreamInsights().length;
+    } catch {}
+
+    const load = this.clamp01((Number(host?.loadavg?.[0]) || 0) / Math.max(1, os.cpus().length * 2));
+    const free = this.clamp01((Number(host?.freePct) ?? 50) / 100);
+    const up = this.clamp01((Number(srv?.uptimeSec) || 0) / 172_800);
+    const dirty = this.clamp01((Number(git?.dirtyFiles) || 0) / 50);
+    const slos = this.clamp01((Number(res?.slosPassing) || 0) / Math.max(1, Number(res?.slosTotal) || 1));
+    const fresh = this.clamp01(Math.exp(-this.runtimeFreshnessMinutes() / 30));
+    const contact = this.clamp01(speech.unheardContact / 5);
+    const sinceSpeech = this.clamp01((speech.hoursSinceSpeech ?? 99) / 24);
+
+    const sig = channel === 'surface'
+      ? [load, free, up, dirty, slos, fresh, contact, sinceSpeech, openGaps / 10, skills / 20, beliefs / 10, dreams / 5, this.cycleCounter % 97 / 97, new Date().getHours() / 24, (Number(host?.loadavg?.[1]) || 0) / Math.max(1, os.cpus().length * 2), this.clamp01((Number(git?.ahead) || 0) / 20)]
+      : [drives.energy, drives.predictionAccuracy, drives.goalProgress, drives.socialBond, drives.autonomy, contact, sinceSpeech, openGaps / 10, skills / 20, beliefs / 10, dreams / 5, fresh, this.cycleCounter % 89 / 89, new Date().getMinutes() / 60, this.clamp01(speech.hoursSinceContact / 48), load];
+    return sig.map((n) => this.clamp01(n));
+  }
+
+  private realPerception(channel: 'surface' | 'inner', fresh = false): SensoryState {
+    const v: any = this.hostVitals(fresh);
+    const host = v?.host || {};
+    const drives = this.affective.getDrives();
+    const parts = [
+      `load=${(host?.loadavg?.[0] ?? '?')} mem=${host?.freePct ?? '?'}%free`,
+      `SLOs=${v?.resilience?.slosPassing ?? '?'}/${v?.resilience?.slosTotal ?? '?'}`,
+      `git=${v?.git?.dirtyFiles ?? '?'}dirty`,
+      `drives E${drives.energy.toFixed(2)} P${drives.predictionAccuracy.toFixed(2)} G${drives.goalProgress.toFixed(2)}`,
+    ];
     return {
-      id: `perceive-openclaw-${Date.now()}`,
-      modality: 'visual',
+      id: `perceive-real-${channel}-${Date.now()}`,
+      modality: channel === 'surface' ? 'visual' : 'world_state',
       features: {
-        visualEmbedding: [0.12, 0.45, 0.78, 0.23, 0.56, 0.89, 0.11, 0.34, 0.67, 0.90, 0.22, 0.44, 0.66, 0.88, 0.15, 0.35],
-        domStateHash: 'dom-root-canvas-syncscript',
-        worldStateSummary: 'Browser DOM and interactive workspace surface active',
-        confidence: 0.96,
+        visualEmbedding: this.realEmbedding(channel),
+        domStateHash: `real-${channel}-${Math.round((v?.ts || Date.now()) / 10_000)}`,
+        worldStateSummary: parts.join(' · '),
+        confidence: v ? 0.9 : 0.5,
         timestamp: Date.now(),
       },
       capturedAt: Date.now(),
     };
   }
 
+  private async perceiveOpenClawEnvironment(): Promise<SensoryState> {
+    return this.realPerception('surface');
+  }
+
   private async perceiveHermesWorldState(): Promise<SensoryState> {
-    return {
-      id: `perceive-hermes-${Date.now()}`,
-      modality: 'world_state',
-      features: {
-        visualEmbedding: new Array(16).fill(0.08),
-        domStateHash: 'hermes-filesystem-state-clean',
-        worldStateSummary: 'Hermes mutating tools connected, filesystem persistent, memory indexed',
-        confidence: 0.94,
-        timestamp: Date.now(),
-      },
-      capturedAt: Date.now(),
-    };
+    return this.realPerception('inner');
+  }
+
+  /** Post-action observation: fresh vitals (no 10s cache) so synchronous
+   *  consequences — speech written, files touched, tasks dispatched —
+   *  register as real prediction error instead of a cached snapshot. */
+  private async perceivePostActionState(): Promise<SensoryState> {
+    return this.realPerception('surface', true);
   }
 
   private dequeueNextAction(): ClosedLoopAction | null {
