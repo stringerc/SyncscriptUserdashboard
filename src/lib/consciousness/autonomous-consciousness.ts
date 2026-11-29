@@ -68,8 +68,18 @@ export class AutonomousConsciousness {
     sleepCycle: number;
   }) => void) | null = null;
   /** Last time consolidation/dream generation actually ran — sleep work
-   *  is throttled to ~20min cadence, not every 30s cycle tick. */
+   *  is throttled to ~20min cadence, not every 30s cycle tick. Backed by
+   *  the self-model snapshot so dev-server restarts don't reset or
+   *  double-fire the rhythm. */
   private lastSleepWorkTs = 0;
+  private sleepWorkTsLoaded = false;
+  private sleepWorkTimestamp(): number {
+    if (!this.sleepWorkTsLoaded) {
+      this.sleepWorkTsLoaded = true;
+      try { this.lastSleepWorkTs = this.selfModel.getLastSleepWorkAt() || 0; } catch { }
+    }
+    return this.lastSleepWorkTs;
+  }
 
   /**
    * Dream buffer lives in the PersistentSelfModel — it persists across
@@ -173,8 +183,11 @@ export class AutonomousConsciousness {
     // churns hundreds of recombinations per night and pendingDreams
     // permanently maxes the speech-urge pressure input.
     const SLEEP_WORK_INTERVAL_MS = 20 * 60 * 1000;
-    const doSleepWork = force || Date.now() - this.lastSleepWorkTs > SLEEP_WORK_INTERVAL_MS;
-    if (doSleepWork) this.lastSleepWorkTs = Date.now();
+    const doSleepWork = force || Date.now() - this.sleepWorkTimestamp() > SLEEP_WORK_INTERVAL_MS;
+    if (doSleepWork) {
+      this.lastSleepWorkTs = Date.now();
+      try { this.selfModel.noteSleepWorkCompleted(this.lastSleepWorkTs); } catch { }
+    }
 
     // 2. Memory consolidation: transfer emotional tags and episodes
     const emotionalTags = this.affectiveSystem.getEmotionalTags();

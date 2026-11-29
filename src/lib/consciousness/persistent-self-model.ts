@@ -251,6 +251,9 @@ export interface SelfModelSnapshot {
   /** Self-authored beliefs with provenance — the belief-revision ledger. */
   beliefs?: BeliefRecord[];
   beliefSleepCycles?: number;
+  /** Last sleep-work consolidation timestamp — survives restarts so the
+   *  ~20min sleep-work cadence doesn't reset or double-fire on reboot. */
+  lastSleepWorkAt?: number;
 }
 
 export class PersistentSelfModel {
@@ -328,6 +331,7 @@ export class PersistentSelfModel {
   private incubations = new Map<string, IncubationRecord>();
   private beliefs: BeliefRecord[] = [];
   private beliefSleepCycles = 0;
+  private lastSleepWorkAt = 0;
   private driveEvents: Array<{ kind: string; outcome: string; ts: number }> = [];
   private static readonly MAX_DRIVE_EVENTS = 100;
   private static readonly MAX_SPEECH_PENDING = 30;
@@ -705,8 +709,13 @@ export class PersistentSelfModel {
     };
   }
 
-  /** A direct inner-voice message arrived from the user. */
-  noteInnerVoiceContact(text: string): void {
+  /** A direct inner-voice message arrived from the user. `prosody` is the
+   *  client-measured acoustic envelope (energy/pitch/pace/pauses) — she
+   *  registers HOW he sounded, not only what he said. */
+  noteInnerVoiceContact(text: string, prosody?: {
+    durationMs?: number; rmsEnergy?: number; pitchHzMean?: number | null;
+    pitchHzVar?: number | null; pauseRatio?: number; syllableRate?: number | null;
+  } | null): void {
     const id = PersistentSelfModel.USER_ID;
     const m = this.userModel(id);
     const beliefs = { ...m.epistemicBeliefs };
@@ -716,6 +725,43 @@ export class PersistentSelfModel {
     beliefs.lastTextPreview = text.slice(0, 120);
     const prevAvg = Number(beliefs.avgLength || 0);
     beliefs.avgLength = Math.round((prevAvg * (count - 1) + text.length) / count);
+
+    // Acoustic empathy — rolling manner-of-speaking stats. EMA per
+    // channel so one loud outburst doesn't redefine him; the derived
+    // 'voiceManner' tag is what his model actually exposes.
+    if (prosody && typeof prosody === 'object') {
+      const ema = (key: string, val: number | null | undefined, alpha = 0.25) => {
+        if (typeof val !== 'number' || !Number.isFinite(val)) return;
+        const prev = Number(beliefs[key] || 0);
+        beliefs[key] = Number((prev === 0 ? val : prev * (1 - alpha) + val * alpha).toFixed(4));
+      };
+      ema('voiceEnergyEma', prosody.rmsEnergy);
+      ema('voicePitchEma', prosody.pitchHzMean ?? undefined);
+      ema('voicePitchVarEma', prosody.pitchHzVar ?? undefined);
+      ema('voicePauseEma', prosody.pauseRatio);
+      ema('voiceRateEma', prosody.syllableRate ?? undefined);
+      beliefs.voiceMannerSamples = Number(beliefs.voiceMannerSamples || 0) + 1;
+      const flat = (key: string, val: number | null | undefined) => {
+        if (typeof val === 'number' && Number.isFinite(val)) beliefs[key] = Number(val.toFixed(4));
+      };
+      flat('lastVoiceEnergy', prosody.rmsEnergy);
+      flat('lastVoicePitchHz', prosody.pitchHzMean);
+      flat('lastVoicePitchVar', prosody.pitchHzVar);
+      flat('lastVoicePauseRatio', prosody.pauseRatio);
+      flat('lastVoiceSyllableRate', prosody.syllableRate);
+      beliefs.lastVoiceTs = Date.now();
+      // Derived manner tag — coarse, honest buckets from the EMAs.
+      const e = Number(beliefs.voiceEnergyEma || 0);
+      const pv = Number(beliefs.voicePitchVarEma || 0);
+      const pa = Number(beliefs.voicePauseEma || 0);
+      const rate = Number(beliefs.voiceRateEma || 0);
+      const tags: string[] = [];
+      if (e > 0.55) tags.push('animated'); else if (e < 0.18) tags.push('quiet');
+      if (pv > 0.25) tags.push('expressive'); else if (pv > 0 && pv < 0.08) tags.push('flat');
+      if (pa > 0.45) tags.push('hesitant');
+      if (rate > 5.5) tags.push('fast-paced'); else if (rate > 0 && rate < 2.2) tags.push('measured');
+      beliefs.voiceManner = tags.length ? tags.join(',') : 'neutral';
+    }
     // Crude topic signature — enough for her to know what he talks about.
     const words = text.toLowerCase().match(/[a-z]{4,}/g) || [];
     const stop = new Set(['that', 'this', 'with', 'have', 'just', 'want', 'like', 'know', 'what', 'when', 'your', 'youre', 'about', 'there', 'they', 'them', 'then', 'than', 'been', 'were', 'said', 'says']);
@@ -999,6 +1045,16 @@ export class PersistentSelfModel {
       .map((b) => ({ subject: b.subject, statement: b.statement, confidence: Number(b.confidence.toFixed(2)) }));
   }
 
+  /** Sleep-work cadence survives restarts — the autonomous loop reads
+   *  this instead of an in-memory timestamp that resets to 0 (which
+   *  would double-fire consolidation on every dev-server restart). */
+  getLastSleepWorkAt(): number { return this.lastSleepWorkAt; }
+  noteSleepWorkCompleted(ts = Date.now()): void {
+    this.lastSleepWorkAt = ts;
+    this.flush(); // rare event (~20min) — write immediately so a restart
+    // never loses or double-fires the sleep-work cadence.
+  }
+
   /** Ledger stats for introspection — how much of what she believes is
    *  evidence-backed vs. still candidate vs. contested. */
   getBeliefLedger(): Record<string, unknown> {
@@ -1130,6 +1186,19 @@ export class PersistentSelfModel {
       proposalsAccepted: Number(m.epistemicBeliefs.proposalsAccepted || 0),
       proposalsDismissed: Number(m.epistemicBeliefs.proposalsDismissed || 0),
       proposalTrust: m.epistemicBeliefs.proposalTrust ?? null,
+      // Acoustic empathy — how he actually sounded, from measured PCM
+      // prosody. Manner tags + last-reading scalars; nulls until his
+      // first voice message arrives.
+      voiceManner: m.epistemicBeliefs.voiceManner ?? null,
+      voiceMannerSamples: Number(m.epistemicBeliefs.voiceMannerSamples || 0),
+      lastVoice: {
+        energy: m.epistemicBeliefs.lastVoiceEnergy ?? null,
+        pitchHz: m.epistemicBeliefs.lastVoicePitchHz ?? null,
+        pitchVar: m.epistemicBeliefs.lastVoicePitchVar ?? null,
+        pauseRatio: m.epistemicBeliefs.lastVoicePauseRatio ?? null,
+        syllableRate: m.epistemicBeliefs.lastVoiceSyllableRate ?? null,
+        ts: m.epistemicBeliefs.lastVoiceTs ?? null,
+      },
     };
   }
 
@@ -1645,6 +1714,7 @@ export class PersistentSelfModel {
       })(),
       beliefs: [...this.beliefs],
       beliefSleepCycles: this.beliefSleepCycles,
+      lastSleepWorkAt: this.lastSleepWorkAt || undefined,
     };
   }
 
@@ -1706,6 +1776,7 @@ export class PersistentSelfModel {
       this.beliefs = snapshot.beliefs;
       this.beliefSleepCycles = snapshot.beliefSleepCycles ?? 0;
     }
+    if (snapshot.lastSleepWorkAt) this.lastSleepWorkAt = snapshot.lastSleepWorkAt;
     if (snapshot.driveState) {
       this.driveStateSnapshot = {
         drives: { ...(snapshot.driveState.drives ?? {}) },

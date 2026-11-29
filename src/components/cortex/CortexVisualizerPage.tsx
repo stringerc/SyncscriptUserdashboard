@@ -27,6 +27,7 @@ import { getCortexProactiveInitiative } from '../../lib/cortex-proactive-initiat
 import { startBecomingLoop } from '../../lib/cortex-becoming-loop';
 import { agentsClient } from '../../lib/cortex-agents-client';
 import { cortexSpeak } from '../../lib/cortex-speech';
+import { analyzeVoiceProsody, type VoiceProsody } from '../../utils/voice-prosody';
 import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
 import { getGlobeEmbedUrl, configureGlobeBase, GLOBE_MODE_EVENT, setGlobeAvailable } from '../../lib/cortex-globe';
 import { neuroAudio } from '../../lib/cortex-neuro-audio';
@@ -591,7 +592,7 @@ export default function CortexVisualizerPage() {
     return () => clearInterval(id);
   }, [innerVoiceOpen, refreshInnerVoice]);
 
-  const sendToInnerVoice = useCallback(async (text: string) => {
+  const sendToInnerVoice = useCallback(async (text: string, prosody?: VoiceProsody) => {
     const t = text.trim();
     if (!t || innerBusy) return;
     setInnerBusy(true);
@@ -600,7 +601,7 @@ export default function CortexVisualizerPage() {
     // page itself no longer reloads on restart (server.hmr disabled).
     const post = () => fetch('/api/cortex/self-expression', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: t }), keepalive: true,
+      body: JSON.stringify({ text: t, ...(prosody ? { prosody } : {}) }), keepalive: true,
     });
     try {
       let r = await post().catch(() => null);
@@ -633,10 +634,14 @@ export default function CortexVisualizerPage() {
       if (!cap) return;
       const pcm = stopPcmCapture(cap);
       if (pcm.length < 1600) return; // <100ms — ignore accidental taps
+      // Acoustic empathy: measure how he sounded BEFORE the words reach
+      // her — energy, pitch movement, pace, pauses ride along with the
+      // transcript so her user-model registers manner, not just content.
+      const prosody = analyzeVoiceProsody(pcm, cap.sourceRate);
       setInnerBusy(true);
       try {
         const text = await transcribeInnerVoiceWav(encodeWav16k(pcm, cap.sourceRate));
-        if (text.trim()) void sendToInnerVoice(text.trim());
+        if (text.trim()) void sendToInnerVoice(text.trim(), prosody ?? undefined);
       } catch { }
       finally { setInnerBusy(false); }
       return;
