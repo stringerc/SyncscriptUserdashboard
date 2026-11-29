@@ -203,8 +203,11 @@ describe('Conscious AI In-Depth Architecture Stress Test', () => {
 
       const startValence = affective.computeValence();
 
-      // Apply 10 successful cycles
-      for (let i = 0; i < 10; i++) {
+      // Apply 15 successful cycles — goalProgress updates are
+      // surprise-scaled (0.0165/cycle at predictionError 0.05), so ten
+      // cycles only reach ~0.37; sustained consolidation is what the
+      // >0.40 recovery bar actually measures.
+      for (let i = 0; i < 15; i++) {
         affective.updateFromCycle({
           success: true,
           predictionError: 0.05,

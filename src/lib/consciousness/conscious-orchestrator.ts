@@ -16,6 +16,7 @@ import os from 'os';
 import fs from 'fs';
 import path from 'path';
 import { getSystemVitals } from '../cortex-agent/system-vitals';
+import { getIntegratedInformation } from '../integrated-information';
 import { getCortexEngine, type CortexEngine, type CortexEvaluation } from '../cortex-engine';
 import { getGlobalWorkspace, type GlobalWorkspace } from '../global-workspace';
 import { getCortexOpenClawAdapter, type CortexOpenClawAdapter, type OpenClawToolDecisionRecord } from '../cortex-openclaw-adapter';
@@ -109,6 +110,13 @@ export class ConsciousOrchestrator {
   private innerVoice: InnerVoiceSpecialist;
 
   private cycleCounter: number = 0;
+  /** IIT Φ refresh cadence — the MIP search is a real CPU spike, so it
+   *  runs every N consciousness cycles (~20min at 30s cadence) and the
+   *  result is cached between computes. Kept sparse so the 30s tick
+   *  stays inside its latency budget. */
+  private static readonly IIT_COMPUTE_EVERY = 40;
+  private iitCycleCounter = 0;
+  private cachedIitPhi: number | null = null;
   private cycleHistory: ConsciousnessCycleOutcome[] = [];
   private readonly maxCycleHistory = 100;
   private loopIntervalHandle: NodeJS.Timeout | null = null;
@@ -228,13 +236,34 @@ export class ConsciousOrchestrator {
     const broadcastId = broadcastResult
       ? `bcast-${broadcastResult.cycleId}`
       : `bcast-${this.cycleCounter}-${Date.now()}`;
-    const phiScore = this.workspace.computePhiApproximation() ||
-      Number((0.85 + Math.sin(this.cycleCounter * 0.1) * 0.15).toFixed(3));
 
     // 4. Stage 4: Free Energy & Variational Surprise Computation (FEP)
     const meanError = this.sensorimotor.getMeanPredictionError();
     const epistemicSurprise = Number((-Math.log(Math.max(0.01, 1 - meanError))).toFixed(4));
     const variationalFreeEnergy = Number((epistemicSurprise * 0.5 + meanError * 0.5).toFixed(4));
+
+    // Real IIT Φ (integrated-information.ts): feed this cycle's measured
+    // module activity into the shared estimator, then refresh the cached
+    // MIP-based Φ every IIT_COMPUTE_EVERY cycles — the exhaustive
+    // bipartition search is too heavy for every 30s tick. Until enough
+    // samples exist, fall back to the participation proxy; never to a
+    // fabricated value.
+    const iit = getIntegratedInformation();
+    const participationProxy = this.workspace.computePhiApproximation();
+    iit.recordSample('workspace-participation', participationProxy);
+    iit.recordSample('prediction-error', this.clamp01(meanError));
+    iit.recordSample('free-energy', this.clamp01(variationalFreeEnergy));
+    iit.recordSample('broadcast-ignition', ignited ? 1 : 0);
+    this.iitCycleCounter++;
+    if (this.iitCycleCounter >= ConsciousOrchestrator.IIT_COMPUTE_EVERY) {
+      this.iitCycleCounter = 0;
+      const res = iit.compute();
+      if (res.moduleCount > 0 && res.sampleCount >= 10) {
+        // Normalize: phi is in bits; per-module average bits → [0,1].
+        this.cachedIitPhi = Number(Math.min(1, res.phi / res.moduleCount).toFixed(4));
+      }
+    }
+    const phiScore = this.cachedIitPhi ?? participationProxy;
 
     // 5. Stage 5: Action Formulation & Affective Valence Gating
     let candidateAction: ClosedLoopAction | null = input?.targetAction || null;
