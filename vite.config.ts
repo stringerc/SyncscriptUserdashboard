@@ -33,6 +33,7 @@ import { getAutonomyMode, setAutonomyMode, AUTONOMY_DIRECTIVE, type AutonomyMode
 import { getContinuityBrief, recordContinuityTurn } from './src/lib/cortex-agent/continuity';
 import { precompileReflex } from './src/lib/cortex-agent/reflex';
 import { ensureSidecar, warmSidecar, warmVoiceStack, sweepIdleSidecars, sidecarStatus } from './src/lib/cortex-agent/sidecars';
+import { scanExternalWork } from './src/lib/cortex-agent/external-activity';
 import { startSelfRegulation } from './src/lib/cortex-agent/self-regulation';
 import { obsidianRestEnabled, obsidianRestStatus, obsidianRestList, obsidianRestRead, obsidianRestWrite, obsidianRestSearch } from './src/lib/cortex-obsidian-rest';
 import { imsgRpcChats, imsgRpcHistory, imsgRpcSend, imsgRpcHealth } from './src/lib/imsg-rpc';
@@ -3740,6 +3741,22 @@ function apiProxyPlugin(): Plugin {
         }
       };
 
+      // External work ingest: scan local agent transcripts (Devin CLI,
+      // Antigravity, Claude Code) for sessions he actually ran elsewhere.
+      // The digest lands in her expression state so goal measurement can
+      // distinguish "deviating from the goal" from "working toward it in
+      // a tool she can't otherwise see".
+      const ingestExternalWork = () => {
+        try {
+          const sm = getConsciousOrchestrator().getPersistentSelfModel();
+          const signals = scanExternalWork();
+          const added = sm.recordExternalWork(signals);
+          if (added) console.info(`[external-work] ${added} new cross-tool session(s) ingested (${signals.length} scanned)`);
+        } catch (e: any) {
+          console.warn('[external-work] ingest failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+
       // One sleep-work pass, shared by the circadian listener and the
       // on-demand /api/cortex/self/sleep-work endpoint — same material,
       // same gates, just triggered by her schedule or by request.
@@ -3747,6 +3764,7 @@ function apiProxyPlugin(): Plugin {
         await Promise.allSettled([reviseBeliefs(ctx), calibrateSelf(ctx)]);
         distillFailureRules();
         distillOutcomes();
+        ingestExternalWork();
         buildLoraDataset(ctx.sleepCycle);
         runEvalGate(ctx.sleepCycle);
         conveneAutonomousCounsel();

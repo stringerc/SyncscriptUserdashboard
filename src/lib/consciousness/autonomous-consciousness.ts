@@ -431,6 +431,10 @@ export class AutonomousConsciousness {
     learnedProcedures?: Array<{ kind: string; agentId: string; recipe: string; uses: number; successes: number }>;
     /** Entity graph facts — bi-temporal beliefs about the entities she knows. */
     entityFacts?: Array<{ entity: string; predicate: string; value: string; confidence: number }>;
+    /** What he worked on in other agent tools — Devin/Antigravity/Claude
+     *  transcripts scanned during sleep. Evidence that cross-tool work
+     *  is progress toward goals, not drift from them. */
+    externalWork?: Array<{ source: string; title: string; at: number }>;
     /** What her own self-directed investigations returned — sensed
      *  anomalies she dispatched as governed tasks and their real results. */
     selfInvestigations?: Array<{ signature: string; ok: boolean; summary: string; at: number }>;
@@ -477,6 +481,8 @@ export class AutonomousConsciousness {
         .map((p) => ({ kind: p.kind, agentId: p.agentId, recipe: p.recipe, uses: p.uses, successes: p.successes })),
       entityFacts: this.selfModel.getEntityFacts('user', 3)
         .map((f) => ({ entity: f.entity, predicate: f.predicate, value: f.value, confidence: f.confidence })),
+      externalWork: this.selfModel.getExternalWorkDigest(8)
+        .map((s) => ({ source: s.source, title: s.title, at: s.at })),
       selfInvestigations: (() => {
         try {
           const raw = JSON.parse(fs.readFileSync(

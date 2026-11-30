@@ -339,6 +339,10 @@ export interface SelfModelSnapshot {
   strategyPlaybook?: StrategyPlaybookEntry[];
   entityFacts?: EntityFact[];
   learnedProcedures?: LearnedProcedure[];
+  /** What he actually worked on in other agent tools — Devin CLI,
+   *  Antigravity, Claude Code transcripts scanned during sleep. This is
+   *  the evidence that cross-tool work is progress, not drift. */
+  externalWorkDigest?: Array<{ source: string; sessionId: string; at: number; title: string }>;
 }
 
 export class PersistentSelfModel {
@@ -420,6 +424,7 @@ export class PersistentSelfModel {
   private strategyPlaybook = new Map<string, StrategyPlaybookEntry>();
   private entityFacts: EntityFact[] = [];
   private learnedProcedures = new Map<string, LearnedProcedure>();
+  private externalWorkDigest: Array<{ source: string; sessionId: string; at: number; title: string }> = [];
   private beliefSleepCycles = 0;
   /** Last sleep cycle's dream narratives — persisted so belief evidenceIds
    *  of the form "dream-N" remain resolvable after the cycle ends. */
@@ -1167,6 +1172,39 @@ export class PersistentSelfModel {
       .filter((p) => p.uses >= 3 && p.successes / p.uses >= 0.6)
       .sort((a, b) => (b.successes / b.uses) - (a.successes / a.uses) || b.uses - a.uses)
       .slice(0, limit);
+  }
+
+  // ── External work digest ───────────────────────────────────────────
+  // What he worked on in Devin CLI / Antigravity / Claude Code, scanned
+  // from local transcripts during sleep. Deduped by source+session,
+  // newest first — evidence that cross-tool work is progress, not drift.
+
+  recordExternalWork(signals: Array<{ source: string; sessionId: string; at: number; title: string }>): number {
+    const known = new Set(this.externalWorkDigest.map((s) => `${s.source}:${s.sessionId}`));
+    let added = 0;
+    for (const s of signals) {
+      const key = `${s.source}:${s.sessionId}`;
+      if (known.has(key)) continue;
+      known.add(key);
+      this.externalWorkDigest.push({
+        source: String(s.source).slice(0, 24),
+        sessionId: String(s.sessionId).slice(0, 80),
+        at: Number(s.at) || Date.now(),
+        title: String(s.title).slice(0, 200),
+      });
+      added++;
+    }
+    if (added) {
+      this.externalWorkDigest.sort((a, b) => b.at - a.at);
+      this.externalWorkDigest = this.externalWorkDigest.slice(0, 30);
+      this.persist();
+    }
+    return added;
+  }
+
+  /** Recent cross-tool work signals for expression state — newest first. */
+  getExternalWorkDigest(limit = 8): Array<{ source: string; sessionId: string; at: number; title: string }> {
+    return this.externalWorkDigest.slice(0, limit);
   }
 
   // ── Belief revision ledger ─────────────────────────────────────────
@@ -2076,6 +2114,7 @@ export class PersistentSelfModel {
       strategyPlaybook: [...this.strategyPlaybook.values()],
       entityFacts: this.entityFacts.slice(-400),
       learnedProcedures: [...this.learnedProcedures.values()],
+      externalWorkDigest: this.externalWorkDigest.slice(-30),
     };
   }
 
@@ -2161,6 +2200,11 @@ export class PersistentSelfModel {
       for (const p of snapshot.learnedProcedures) {
         if (p && typeof p.kind === 'string') this.learnedProcedures.set(`${p.agentId}:${p.kind}`, { ...p });
       }
+    }
+    if (Array.isArray(snapshot.externalWorkDigest)) {
+      this.externalWorkDigest = snapshot.externalWorkDigest
+        .filter((s) => s && typeof s.title === 'string' && typeof s.sessionId === 'string')
+        .slice(-30);
     }
     if (snapshot.driveState) {
       this.driveStateSnapshot = {
