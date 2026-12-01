@@ -2329,10 +2329,16 @@ discordRoutes.get('/provisioning-state', async (c) => {
 //
 //   POST /discord/cortex-interactions          — Discord → queue (public, sig-verified)
 //   GET  /discord/cortex-interactions/pending  — Cortex poller drain (service token)
+//                                                ?node=<id> claims each item with a
+//                                                90s lease so parallel drainers
+//                                                (Mac + Oracle during soak) can't
+//                                                double-process; expired leases
+//                                                are reclaimable after a crash.
 //   POST /discord/cortex-interactions/done     — mark fulfilled (service token)
 
 const CORTEX_INBOX_PREFIX = 'cortex_discord_inbox:';
 const CORTEX_INBOX_MAX_AGE_MS = 14 * 60 * 1000; // interaction tokens die at 15m
+const CORTEX_CLAIM_LEASE_MS = 90 * 1000; // drainer crash → item re-claimable
 
 function isCortexRelayService(authHeader: string | undefined): boolean {
   const serviceToken = Deno.env.get('HERMES_SERVICE_TOKEN') || '';
@@ -2390,14 +2396,35 @@ discordRoutes.get('/cortex-interactions/pending', async (c) => {
     return c.json({ error: 'unauthorized' }, 401);
   }
   try {
+    const node = String(c.req.query('node') || '').slice(0, 80);
     const cutoff = Date.now() - CORTEX_INBOX_MAX_AGE_MS;
+    const now = Date.now();
     const items = await kv.getKeyValueByPrefix(CORTEX_INBOX_PREFIX);
     const pending = items
       .map((entry) => entry.value as any)
       .filter((v) => v && !v.done && typeof v.receivedAt === 'number' && v.receivedAt >= cutoff)
-      .sort((a, b) => a.receivedAt - b.receivedAt)
-      .slice(0, 10);
-    return c.json({ ok: true, pending });
+      .sort((a, b) => a.receivedAt - b.receivedAt);
+
+    if (!node) {
+      // Legacy drain (no node identity): peek only, no claiming.
+      return c.json({ ok: true, pending: pending.slice(0, 10) });
+    }
+
+    // Claim pass: an item is claimable when unclaimed, lease-expired, or
+    // already ours. Claiming writes claimedBy/claimExpires back to kv so
+    // a second concurrent drainer sees it as taken on its next poll.
+    const claimed: any[] = [];
+    for (const v of pending) {
+      if (claimed.length >= 10) break;
+      const claimLive = v.claimedBy && typeof v.claimExpires === 'number' && v.claimExpires > now;
+      if (claimLive && v.claimedBy !== node) continue;
+      const next = { ...v, claimedBy: node, claimExpires: now + CORTEX_CLAIM_LEASE_MS, claimAt: now };
+      try {
+        await kv.set(`${CORTEX_INBOX_PREFIX}${v.id}`, next);
+        claimed.push(next);
+      } catch { /* kv write failed — skip, next poll retries */ }
+    }
+    return c.json({ ok: true, pending: claimed, node });
   } catch (error: any) {
     return c.json({ ok: false, error: String(error?.message || error) }, 500);
   }

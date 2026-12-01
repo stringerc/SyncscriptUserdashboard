@@ -22824,9 +22824,13 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
       if (discordReady() && relayToken) {
         const relayBase = 'https://kwhnrlzibgfedtxpkbgb.supabase.co/functions/v1/make-server-57781ad9/discord/cortex-interactions';
         const relayHeaders = { 'Content-Type': 'application/json', Authorization: `Bearer ${relayToken}` };
+        // Node identity for relay claims — parallel drainers (Mac + Oracle
+        // during soak) lease items so the same interaction can't be
+        // processed twice; a crashed claimant's lease expires in 90s.
+        const relayNodeId = String(process.env.CORTEX_NODE_ID || `${os.hostname()}-${process.pid}`).slice(0, 80);
         const drainDiscordRelay = async () => {
           try {
-            const r = await fetch(`${relayBase}/pending`, { headers: relayHeaders, signal: AbortSignal.timeout(8000) });
+            const r = await fetch(`${relayBase}/pending?node=${encodeURIComponent(relayNodeId)}`, { headers: relayHeaders, signal: AbortSignal.timeout(8000) });
             if (!r.ok) return;
             const j: any = await r.json().catch(() => ({}));
             const pending = Array.isArray(j?.pending) ? j.pending : [];
@@ -22851,6 +22855,19 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
                 console.info(`[cortex-discord] relay interaction ${iid} → type=${result.type}`);
               } catch (e) {
                 console.warn('[cortex-discord] relay fulfill error:', String(e).slice(0, 160));
+                // Deferred ACK leaves Discord on "thinking…" forever if we
+                // don't fulfill — PATCH a fallback so the user isn't stuck,
+                // then /done still marks it handled (no retry storms).
+                try {
+                  const appId2 = String(payload?.application_id || dval('DISCORD_APPLICATION_ID') || '1468755723587420300');
+                  const tok2 = String(payload?.token || '');
+                  if (tok2) {
+                    await discordApi('PATCH', `/webhooks/${appId2}/${tok2}/messages/@original`, {
+                      token: dval('DISCORD_BOT_TOKEN'),
+                      body: { content: 'Something went wrong handling that — please try again.', flags: 64 },
+                    });
+                  }
+                } catch { }
               } finally {
                 fetch(`${relayBase}/done`, { method: 'POST', headers: relayHeaders, body: JSON.stringify({ id: iid }) }).catch(() => { });
               }
