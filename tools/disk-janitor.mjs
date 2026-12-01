@@ -30,6 +30,10 @@ const NOW = Date.now();
 const DAY = 24 * 3600 * 1000;
 
 const NCC_MAX_AGE_DAYS = Number(process.env.JANITOR_NCC_DAYS || 7);
+// Weekly age-purge can't keep up when the cache grows faster than the
+// schedule (observed 53 GB accumulated in one week, 2026-11-30). Hard size
+// cap: evict oldest-first regardless of age once over NCC_MAX_GB.
+const NCC_MAX_GB = Number(process.env.JANITOR_NCC_MAX_GB || 8);
 const CLONE_MAX_AGE_DAYS = Number(process.env.JANITOR_CLONE_DAYS || 2);
 const XR_TMP_MAX_AGE_DAYS = Number(process.env.JANITOR_XR_DAYS || 1);
 const BUNDLE_MAX_AGE_DAYS = 1;
@@ -142,6 +146,33 @@ function main() {
     const freed = r.freed + nested.freed, removed = r.removed + nested.removed;
     totalFreed += freed;
     log(`node-compile-cache: ${removed} entr${removed === 1 ? 'y' : 'ies'} older than ${NCC_MAX_AGE_DAYS}d → ${(freed / 1e9).toFixed(2)} GB`);
+
+    // Size cap — evict oldest cache files until under NCC_MAX_GB.
+    const sizeBytes = dirSizeBytes(nccDir);
+    if (sizeBytes > NCC_MAX_GB * 1e9) {
+      const files = [];
+      const walk = (d) => {
+        let ents; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
+        for (const e of ents) {
+          const fp = path.join(d, e.name);
+          try {
+            if (e.isDirectory()) walk(fp);
+            else { const st = fs.statSync(fp); files.push({ fp, size: st.size, mtime: st.mtimeMs }); }
+          } catch { }
+        }
+      };
+      walk(nccDir);
+      files.sort((a, b) => a.mtime - b.mtime);
+      const target = NCC_MAX_GB * 1e9;
+      let cur = files.reduce((s, f) => s + f.size, 0), capFreed = 0, capRemoved = 0;
+      for (const f of files) {
+        if (cur <= target) break;
+        capFreed += f.size; capRemoved++; cur -= f.size;
+        if (!DRY_RUN) rmrfSafe(f.fp);
+      }
+      totalFreed += capFreed;
+      log(`node-compile-cache size cap (${NCC_MAX_GB} GB): evicted ${capRemoved} oldest files → ${(capFreed / 1e9).toFixed(2)} GB (was ${(sizeBytes / 1e9).toFixed(1)} GB)`);
+    }
   }
 
   // 2. Chrome code_sign_clone — clones older than CLONE_MAX_AGE_DAYS
