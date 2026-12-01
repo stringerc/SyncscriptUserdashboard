@@ -196,7 +196,7 @@ export interface AcquiredSkill {
    *  the search returned only off-topic sources — the skill records the
    *  QUESTION she asked (valid self-knowledge) but must not surface as a
    *  finding in recentFindings. */
-  evidenceQuality?: 'grounded' | 'thin' | 'none';
+  evidenceQuality?: 'grounded' | 'thin' | 'none' | 'unproven';
   timesUsed: number;
   lastUsedTs: number;
 }

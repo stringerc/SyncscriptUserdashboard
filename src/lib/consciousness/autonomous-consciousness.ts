@@ -18,6 +18,7 @@ import type { ClosedLoopAction, HomeostaticDrives } from './sensorimotor-loop';
 import type { AffectiveSystem, IntrinsicMotivation, EmotionalMemoryTag } from './affective-valence';
 import type { PersistentSelfModel, AutobiographicalEpisode } from './persistent-self-model';
 import { summaryAdmitsIrrelevance } from './persistent-self-model';
+import { listLearnedSkills } from '../cortex-agent/learned-skills';
 
 export type CircadianPhase = 'wake' | 'dream' | 'deep_sleep' | 'transition';
 
@@ -399,6 +400,9 @@ export class AutonomousConsciousness {
     motivations: Array<{ type: string; intensity: number; targetAction: string; rationale: string }>;
     userModel?: Record<string, unknown> | null;
     acquiredSkills?: Array<{ id: string; name: string; domain: string; timesUsed: number; learned?: string }>;
+    /** Self-taught SKILL.md packages — procedures she researched and compiled
+     *  herself. Names+descriptions only; bodies load on task match. */
+    learnedSkills?: Array<{ name: string; description: string }>;
     capabilities?: { live: Array<{ id: string; name: string; affordance: string }>; attention: Array<{ id: string; name: string; status: string; evidence?: string }>; unverified: string[] };
     capabilityGaps?: Array<{ want: string; timesNoticed: number; status: string }>;
     /** What happens when she acts — per-kind attempts/outcomes/latency. */
@@ -451,6 +455,7 @@ export class AutonomousConsciousness {
         id: s.id, name: s.name, domain: s.domain, timesUsed: s.timesUsed,
         ...(s.summary ? { learned: s.summary.slice(0, 200) } : {}),
       })),
+      learnedSkills: listLearnedSkills().slice(0, 15).map((s) => ({ name: s.name, description: s.description.slice(0, 160) })),
       capabilities: this.selfModel.getCapabilitySummary(),
       capabilityGaps: this.selfModel.getCapabilityGaps()
         .filter((g) => g.status === 'open' || g.status === 'proposed')

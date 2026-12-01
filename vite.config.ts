@@ -34,6 +34,7 @@ import { getContinuityBrief, recordContinuityTurn } from './src/lib/cortex-agent
 import { precompileReflex } from './src/lib/cortex-agent/reflex';
 import { ensureSidecar, warmSidecar, warmVoiceStack, sweepIdleSidecars, sidecarStatus } from './src/lib/cortex-agent/sidecars';
 import { scanExternalWork } from './src/lib/cortex-agent/external-activity';
+import { saveLearnedSkill, loadLearnedSkill, listLearnedSkills, matchLearnedSkill } from './src/lib/cortex-agent/learned-skills';
 import { startSelfRegulation } from './src/lib/cortex-agent/self-regulation';
 import { obsidianRestEnabled, obsidianRestStatus, obsidianRestList, obsidianRestRead, obsidianRestWrite, obsidianRestSearch } from './src/lib/cortex-obsidian-rest';
 import { imsgRpcChats, imsgRpcHistory, imsgRpcSend, imsgRpcHealth } from './src/lib/imsg-rpc';
@@ -686,10 +687,12 @@ const CORTEX_TOOLS = [
         properties: {
           action: {
             type: 'string',
-            enum: ['search_skills', 'inspect_skill', 'install_skill', 'list_installed_skills'],
-            description: 'Action: search_skills (multi-source discovery), inspect_skill (evaluate README/license/code), install_skill (adopt skill with Libet Veto protection), list_installed_skills'
+            enum: ['search_skills', 'inspect_skill', 'install_skill', 'list_installed_skills', 'learn_skill'],
+            description: 'Action: search_skills (multi-source discovery), inspect_skill (evaluate README/license/code), install_skill (adopt skill with Libet Veto protection), list_installed_skills, learn_skill (self-teach a procedure: research → synthesize SKILL.md → register in repertoire)'
           },
-          query: { type: 'string', description: 'Search term or technical objective (e.g. "typescript ast", "browser automation", "chart visualization")' },
+          query: { type: 'string', description: 'Search term or technical objective (e.g. "typescript ast", "browser automation", "chart visualization"). For learn_skill this is ignored — use topic.' },
+          topic: { type: 'string', description: 'learn_skill: what to teach yourself, phrased as a capability (e.g. "build a website like a digital garden", "parse SEC EDGAR filings")' },
+          referenceUrl: { type: 'string', description: 'learn_skill: optional URL of a reference implementation/site to study' },
           source: { type: 'string', enum: ['all', 'github', 'clawhub', 'npm'], description: 'Optional source filter (default "all")' },
           identifier: { type: 'string', description: 'Package/repo identifier for inspect or install (e.g. "sdcb/TypeScriptAST", "agent-browser", "d3")' },
           skillName: { type: 'string', description: 'Target skill name for installation' }
@@ -1872,7 +1875,25 @@ function apiProxyPlugin(): Plugin {
         rt.setTaskDecorator((input) => {
           const stamped = stampTaskGoal(input);
           const pc = planContextFor(stamped);
-          return pc ? { ...stamped, planContext: pc } : stamped;
+          const base = pc ? { ...stamped, planContext: pc } : stamped;
+          // Learned-skill retrieval (progressive disclosure): if this task's
+          // text matches a self-taught SKILL.md, attach its full procedure so
+          // the worker executes her own compiled knowledge, not a fresh guess.
+          try {
+            const hay = `${base.title || ''} ${base.query || ''} ${typeof base.prompt === 'string' ? base.prompt : ''} ${JSON.stringify(base.input || '')}`.slice(0, 600);
+            const hit = matchLearnedSkill(hay);
+            if (hit) {
+              const skill = loadLearnedSkill(hit.slug);
+              if (skill) {
+                (base as any).skillPlaybook = {
+                  name: skill.meta.name,
+                  description: skill.meta.description,
+                  instructions: skill.body.slice(0, 4000),
+                };
+              }
+            }
+          } catch { }
+          return base;
         });
         rt.setResolutionAnnotator((task) => goalProgressDelta(task));
       } catch (e: any) {
@@ -3764,6 +3785,82 @@ function apiProxyPlugin(): Plugin {
       // The digest lands in her expression state so goal measurement can
       // distinguish "deviating from the goal" from "working toward it in
       // a tool she can't otherwise see".
+      // ── Self-taught skills: research → synthesize SKILL.md → register ──
+      // She can teach herself any procedure: a topic goes to scout research,
+      // an LLM distills the findings into an agentskills.io-format SKILL.md
+      // (progressive disclosure — description rides context, body loads on
+      // match), and the package lands in .cortex-runtime/learned-skills/ plus
+      // her acquired-skills repertoire. First successful application is what
+      // upgrades it from 'unproven' — honest epistemics, no fake mastery.
+      // (llmComplete is defined below in this scope — pipeline calls it at
+      // runtime, after configureServer finishes initializing.)
+      const awaitTaskTerminal = async (taskId: string, timeoutMs = 6 * 60 * 1000): Promise<any | null> => {
+        const deadline = Date.now() + timeoutMs;
+        while (Date.now() < deadline) {
+          const snap = agentRuntime.snapshot();
+          const t = (snap.tasks || []).find((x: any) => x.id === taskId);
+          if (t && ['completed', 'failed', 'vetoed', 'cancelled'].includes(String(t.status))) return t;
+          await new Promise((r) => setTimeout(r, 15000));
+        }
+        return null;
+      };
+
+      const learnSkillPipeline = async (topic: string, referenceUrl?: string): Promise<{ ok: boolean; slug?: string; error?: string; researchTaskId?: string }> => {
+        const cleanTopic = String(topic || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+        if (cleanTopic.length < 8) return { ok: false, error: 'topic too short' };
+        const topicKey = cleanTopic.toLowerCase();
+        const existing = listLearnedSkills().find((s) =>
+          s.description.toLowerCase().includes(topicKey.slice(0, 40))
+          || s.name.toLowerCase().includes(topicKey.split(' ').slice(0, 3).join(' ')));
+        if (existing) return { ok: true, slug: existing.slug };
+
+        // Stage 1 — research through the governed scout pipeline.
+        const res = agentRuntime.submitTask('scout' as any, 'research',
+          `Learn skill: ${cleanTopic.slice(0, 80)}`,
+          { query: `How to ${cleanTopic}${referenceUrl ? ` — reference: ${referenceUrl}` : ''}`, depth: 2, selfTaught: true });
+        if (!res?.ok) return { ok: false, error: res?.error || 'research dispatch rejected' };
+        const researchTaskId = String(res.task?.id || '');
+        const task = await awaitTaskTerminal(researchTaskId);
+        if (!task || task.status !== 'completed') {
+          return { ok: false, error: `research ${task?.status || 'timed out'}`, researchTaskId };
+        }
+
+        // Stage 2 — distill findings into an agentskills.io SKILL.md.
+        const findings = typeof task.result === 'string' ? task.result : JSON.stringify(task.result ?? '').slice(0, 6000);
+        const synth = await llmComplete(
+          'You compile research findings into a reusable agent skill. Reply with JSON only: {"name":"kebab-case-name","description":"one sentence: what it does and when to use it","body":"markdown procedure: numbered steps, key techniques, pitfalls, verification checklist"}. Body under 120 lines. No prose outside the JSON.',
+          `TOPIC: ${cleanTopic}\nREFERENCE: ${referenceUrl || 'none'}\n\nRESEARCH FINDINGS:\n${String(findings).slice(0, 5500)}`,
+          1600,
+        );
+        if (!synth) return { ok: false, error: 'skill synthesis failed (no provider)', researchTaskId };
+        let parsed: any = null;
+        try { parsed = JSON.parse(synth.replace(/^```(?:json)?|```$/g, '').trim()); } catch { }
+        if (!parsed?.name || !parsed?.body) {
+          // Fallback: treat whole reply as body, derive name from topic.
+          parsed = { name: cleanTopic.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40), description: `Self-taught procedure for: ${cleanTopic}`, body: synth.slice(0, 6000) };
+        }
+
+        // Stage 3 — persist + register in her repertoire.
+        const saved = saveLearnedSkill({
+          name: parsed.name, description: parsed.description, body: parsed.body,
+          source: `research:${researchTaskId}`,
+        });
+        if (!saved.ok) return { ok: false, error: saved.error, researchTaskId };
+        try {
+          getConsciousOrchestrator().getPersistentSelfModel().addAcquiredSkill({
+            id: `learned-${saved.slug}`,
+            name: `learned: ${cleanTopic.slice(0, 60)}`,
+            domain: 'self-taught',
+            sourceTaskId: researchTaskId,
+            summary: String(parsed.description || '').slice(0, 300),
+            evidenceQuality: 'unproven',
+          });
+        } catch { }
+        ambientPush('ambient', `I taught myself a skill: "${cleanTopic.slice(0, 70)}" — packaged as ${saved.slug}, ready to use. (Research task ${researchTaskId})`);
+        console.info(`[learn-skill] ${cleanTopic.slice(0, 60)} → ${saved.slug} (research ${researchTaskId})`);
+        return { ok: true, slug: saved.slug, researchTaskId };
+      };
+
       const ingestExternalWork = () => {
         try {
           const sm = getConsciousOrchestrator().getPersistentSelfModel();
@@ -5594,6 +5691,40 @@ function apiProxyPlugin(): Plugin {
             material: { dreamNarratives: dreamNarratives.length, episodes: episodes.length },
             ledger: sm.getBeliefLedger(),
           }));
+        } catch (e: any) {
+          res.statusCode = 500;
+          res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+        }
+      });
+
+      // ── Learned skills (/api/cortex/self/learned-skills) ──
+      // GET lists her self-taught SKILL.md packages; POST {topic, referenceUrl?}
+      // starts the learn pipeline (scout research → SKILL.md synthesis →
+      // repertoire registration); GET ?load=<slug> returns one full body.
+      server.middlewares.use('/api/cortex/self/learned-skills', async (req: any, res: any) => {
+        agentCors(req, res);
+        res.setHeader('Content-Type', 'application/json');
+        try {
+          const url = new URL(req.url || '/', 'http://localhost');
+          const loadSlug = url.searchParams.get('load');
+          if (req.method === 'GET' && loadSlug) {
+            const skill = loadLearnedSkill(loadSlug);
+            res.end(JSON.stringify(skill ? { ok: true, ...skill } : { ok: false, error: 'not found' }));
+            return;
+          }
+          if (req.method === 'GET') {
+            res.end(JSON.stringify({ ok: true, skills: listLearnedSkills() }));
+            return;
+          }
+          if (req.method !== 'POST') { res.statusCode = 405; res.end(JSON.stringify({ error: 'GET or POST only' })); return; }
+          let body: any = {};
+          try { body = JSON.parse(await readBody(req) || '{}'); } catch { }
+          const topic = String(body.topic || body.query || '').trim();
+          if (topic.length < 8) { res.statusCode = 400; res.end(JSON.stringify({ ok: false, error: 'topic required (min 8 chars)' })); return; }
+          void learnSkillPipeline(topic, body.referenceUrl || undefined).catch((e: any) => {
+            console.warn('[learn-skill] endpoint pipeline error:', e?.message || e);
+          });
+          res.end(JSON.stringify({ ok: true, status: 'learning', topic, note: 'Research → SKILL.md synthesis → registration. Ambient notice when packaged.' }));
         } catch (e: any) {
           res.statusCode = 500;
           res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
@@ -10077,6 +10208,26 @@ end tell`;
                 'Content-Type': 'application/json',
                 'Access-Control-Allow-Origin': '*',
               });
+
+              // ACTION 0: learn_skill — self-taught procedure pipeline.
+              // Fire-and-forget: research runs as a governed scout task,
+              // SKILL.md synthesis follows, ambient notice reports back.
+              if (action === 'learn_skill') {
+                const topic = String(args?.topic || args?.query || '').trim();
+                const referenceUrl = String(args?.identifier || args?.referenceUrl || '').trim() || undefined;
+                if (topic.length < 8) {
+                  return res.end(JSON.stringify({ ok: false, error: 'topic required (min 8 chars), e.g. "build a website like a digital garden"' }));
+                }
+                void learnSkillPipeline(topic, referenceUrl).catch((e: any) => {
+                  console.warn('[learn-skill] pipeline error:', e?.message || e);
+                });
+                return res.end(JSON.stringify({
+                  ok: true, tool, action, status: 'learning',
+                  topic,
+                  note: 'Self-teaching started: scout research → SKILL.md synthesis → repertoire registration. You will get an ambient notice when the skill is packaged.',
+                  durationMs: Date.now() - startMs,
+                }));
+              }
 
               // ACTION 1: list_installed_skills
               if (action === 'list_installed_skills') {

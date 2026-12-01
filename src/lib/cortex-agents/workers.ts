@@ -1199,7 +1199,7 @@ const scoutWorker: WorkerHandler = async (ctx) => {
     messages: [
       {
         role: 'system',
-        content: 'You are SCOUT, Cortex\'s research operative. Produce a tight, factual research brief from the provided sources. Cite source numbers. If sources conflict, say so. No filler.' + rulesBlock(query, 'constraints learned from accepted agent outcomes — follow unless they conflict with the research task'),
+        content: 'You are SCOUT, Cortex\'s research operative. Produce a tight, factual research brief from the provided sources. Cite source numbers. If sources conflict, say so. No filler.' + rulesBlock(query, 'constraints learned from accepted agent outcomes — follow unless they conflict with the research task') + (ctx.task.input?.skillPlaybook ? `\n\nLEARNED PROCEDURE (she taught herself this — follow it):\n${String((ctx.task.input.skillPlaybook as any).instructions || '').slice(0, 3000)}` : ''),
       },
       {
         role: 'user',

@@ -1,0 +1,130 @@
+/**
+ * Learned skills — self-taught procedural knowledge store.
+ *
+ * Follows the agentskills.io open format: each skill is a directory
+ * containing SKILL.md with YAML frontmatter (name + description) and a
+ * markdown body of instructions. Progressive disclosure, lite edition:
+ * names+descriptions ride the expression state; full bodies load only
+ * when a task matches.
+ *
+ * Storage: .cortex-runtime/learned-skills/<slug>/SKILL.md — durable,
+ * survives restarts, portable (any agentskills-compatible tool can read it).
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = () => path.join(process.cwd(), '.cortex-runtime', 'learned-skills');
+
+export interface LearnedSkillMeta {
+  name: string;
+  slug: string;
+  description: string;
+  updatedAt: number;
+}
+
+export function slugifySkill(name: string): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'skill';
+}
+
+function skillDir(slug: string): string {
+  return path.join(ROOT(), slug);
+}
+
+function parseFrontmatter(raw: string): { name: string; description: string; body: string } {
+  const m = raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  if (!m) return { name: '', description: '', body: raw };
+  const fm = m[1];
+  const get = (key: string) => {
+    const line = fm.split('\n').find((l) => l.startsWith(`${key}:`));
+    return line ? line.slice(key.length + 1).trim().replace(/^["']|["']$/g, '') : '';
+  };
+  return { name: get('name'), description: get('description'), body: m[2].trim() };
+}
+
+export function saveLearnedSkill(opts: {
+  name: string;
+  description: string;
+  body: string;
+  source?: string;
+}): { ok: boolean; slug?: string; error?: string } {
+  try {
+    const slug = slugifySkill(opts.name);
+    const dir = skillDir(slug);
+    fs.mkdirSync(dir, { recursive: true });
+    const fm = [
+      '---',
+      `name: ${slug}`,
+      `description: ${String(opts.description).replace(/\n/g, ' ').slice(0, 500)}`,
+      'metadata:',
+      `  source: ${opts.source || 'cortex-self-taught'}`,
+      `  learnedAt: ${new Date().toISOString()}`,
+      '---',
+      '',
+      String(opts.body).trim(),
+      '',
+    ].join('\n');
+    fs.writeFileSync(path.join(dir, 'SKILL.md'), fm);
+    return { ok: true, slug };
+  } catch (e: any) {
+    return { ok: false, error: String(e?.message || e) };
+  }
+}
+
+export function loadLearnedSkill(slugOrName: string): { meta: LearnedSkillMeta; body: string } | null {
+  try {
+    const slug = slugifySkill(slugOrName);
+    const file = path.join(skillDir(slug), 'SKILL.md');
+    if (!fs.existsSync(file)) return null;
+    const raw = fs.readFileSync(file, 'utf8');
+    const { name, description, body } = parseFrontmatter(raw);
+    return {
+      meta: { name: name || slug, slug, description, updatedAt: fs.statSync(file).mtimeMs },
+      body,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function listLearnedSkills(): LearnedSkillMeta[] {
+  try {
+    const root = ROOT();
+    if (!fs.existsSync(root)) return [];
+    const out: LearnedSkillMeta[] = [];
+    for (const ent of fs.readdirSync(root, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const loaded = loadLearnedSkill(ent.name);
+      if (loaded) out.push(loaded.meta);
+    }
+    return out.sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch {
+    return [];
+  }
+}
+
+const STOP = new Set(['the', 'and', 'for', 'with', 'how', 'what', 'when', 'where', 'that', 'this', 'from', 'into', 'your', 'you', 'are', 'can', 'could', 'should', 'would', 'about', 'using', 'use', 'make', 'build', 'create', 'like', 'new', 'any', 'all']);
+
+function tokens(s: string): Set<string> {
+  return new Set(s.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').split(/[\s-]+/).filter((w) => w.length > 3 && !STOP.has(w)));
+}
+
+/** Progressive-disclosure matcher: score a task/request text against every
+ *  learned skill's name+description. Returns the best match over threshold,
+ *  or null. Cheap enough to run inside the submitTask decorator. */
+export function matchLearnedSkill(text: string, threshold = 0.34): { slug: string; score: number } | null {
+  const q = tokens(String(text || ''));
+  if (q.size < 3) return null;
+  let best: { slug: string; score: number } | null = null;
+  for (const meta of listLearnedSkills()) {
+    const d = tokens(`${meta.name} ${meta.description}`);
+    if (d.size === 0) continue;
+    let overlap = 0;
+    for (const w of q) if (d.has(w)) overlap++;
+    const score = overlap / Math.min(q.size, d.size);
+    if (overlap >= 3 && score >= threshold && (!best || score > best.score)) {
+      best = { slug: meta.slug, score };
+    }
+  }
+  return best;
+}
