@@ -34,6 +34,9 @@ export interface LifeEvent {
   evidence: { source: string; ref: string; quote: string }[];
   status: LifeEventStatus;
   proposalId?: string;
+  // Direction for kind='commitment': who owes whom. 'user' = the operator.
+  commitmentDir?: 'user_owes' | 'they_owe' | 'unknown';
+  commitmentWho?: string;    // counterparty name when known
   createdAt: number;
   updatedAt: number;
 }
@@ -119,6 +122,8 @@ export function normalizeMentions(
       people: Array.isArray(m?.people) ? m.people.map(String).slice(0, 6) : [],
       recurrence: m?.recurrence === 'yearly' ? 'yearly' : undefined,
       evidence: [{ source, ref: String(m?.ref || 'extract').slice(0, 80), quote: quote.slice(0, 200) }],
+      commitmentDir: ['user_owes', 'they_owe', 'unknown'].includes(String(m?.commitmentDir)) ? String(m.commitmentDir) as LifeEvent['commitmentDir'] : undefined,
+      commitmentWho: String(m?.commitmentWho || '').trim().slice(0, 60) || undefined,
       status: 'candidate',
       createdAt: now,
       updatedAt: now,
@@ -154,7 +159,8 @@ export function buildExtractionPrompt(sourceLabel: string, text: string, todayIS
       'Extract ONLY concrete, dated or datable items a personal chief-of-staff should track:',
       'court dates, filing deadlines, appointments, birthdays, anniversaries, promises the user made, calls to make, events with times.',
       'Return STRICT JSON array. Each item:',
-      '{"kind":"hard_date|deadline|birthday|commitment|logistics","title":"short label","dateStart":epochMs|null,"dateEnd":epochMs|null,"dateText":"verbatim date phrase","confidence":0..1,"people":["names"],"recurrence":"yearly"|null,"quote":"VERBATIM span from the source text","ref":"source pointer"}',
+      '{"kind":"hard_date|deadline|birthday|commitment|logistics","title":"short label","dateStart":epochMs|null,"dateEnd":epochMs|null,"dateText":"verbatim date phrase","confidence":0..1,"people":["names"],"recurrence":"yearly"|null,"quote":"VERBATIM span from the source text","ref":"source pointer","commitmentDir":"user_owes|they_owe|unknown","commitmentWho":"counterparty name or empty"}',
+      'For kind="commitment" ONLY, also set commitmentDir: "user_owes" when the USER promised to do/send/give something, "they_owe" when someone else promised the USER, "unknown" when direction is unclear. commitmentWho = the other person\'s name.',
       'RULES: every item MUST include "quote" copied EXACTLY from the source (it will be verified).',
       'No quote = item discarded. No dates = use dateStart null and say so in dateText.',
       'confidence: 0.9 explicit date+event, 0.7 implied soon, 0.5 vague — below 0.6 is wasted output.',

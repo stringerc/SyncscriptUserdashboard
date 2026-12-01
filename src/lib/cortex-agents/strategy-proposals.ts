@@ -385,6 +385,46 @@ export function fileCalendarProposal(opts: {
   return true;
 }
 
+/**
+ * File a commitment follow-up proposal (approve-each). Approval dispatches
+ * kind 'message_send' to RUNNER — the worker resolves the counterparty to
+ * an iMessage chat and sends the drafted text via imsg-rpc. Dedupe: one
+ * proposal per commitment per NUDGE_EVERY_MS window (caller enforces).
+ */
+export function fileCommitmentFollowupProposal(opts: {
+  commitmentId: string;
+  counterparty: string;
+  draftText: string;
+  evidence: string[];
+}): boolean {
+  const all = readAll();
+  const proposalId = `followup-${opts.commitmentId}`.slice(0, 80);
+  if (all.some((p) => p.id === proposalId && (p.status === 'pending' || p.status === 'approved'))) return false;
+  if (all.filter((p) => p.status === 'pending').length >= MAX_PENDING) return false;
+  const proposal: StrategyProposal = {
+    id: proposalId,
+    planNote: 'commitment-intel',
+    planTaskId: 'radar',
+    actionIndex: 0,
+    title: `Follow up with ${opts.counterparty}: ${opts.draftText.slice(0, 60)}`,
+    actionClass: 'comms',
+    agentId: 'runner',
+    kind: 'message_send',
+    instruction: `Send this iMessage to ${opts.counterparty}: "${opts.draftText}". Commitment: ${opts.commitmentId}.`,
+    evidence: opts.evidence.slice(0, 4),
+    status: 'pending',
+    createdAt: Date.now(),
+    taskInput: {
+      messageSend: { to: opts.counterparty, text: opts.draftText, channel: 'imessage' },
+      commitmentId: opts.commitmentId,
+    },
+  };
+  all.push(proposal);
+  writeAll(all);
+  notifyProposalFiled(proposal);
+  return true;
+}
+
 export function listStrategyProposals(status?: string): StrategyProposal[] {
   const all = readAll();
   const filtered = status ? all.filter((p) => p.status === status) : all;

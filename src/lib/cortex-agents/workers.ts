@@ -2117,6 +2117,49 @@ const runnerWorker: WorkerHandler = async (ctx) => {
     };
   }
 
+  // message_send — approved commitment follow-ups. Resolves the
+  // counterparty name to a live iMessage chat and sends via imsg-rpc.
+  // Mac-only; honest failure elsewhere (no silent drop).
+  if (kind === 'message_send') {
+    const ms = (ctx.task.input.messageSend || {}) as any;
+    const to = String(ms.to || ctx.task.input.to || '').trim();
+    const text = String(ms.text || '').trim();
+    if (!to || !text) throw new Error('message_send requires input.messageSend.{to,text}');
+    if (process.platform !== 'darwin') {
+      throw new Error('message_send requires macOS imsg-rpc — unavailable on this host');
+    }
+    ctx.progress(0.2);
+    const { imsgRpcChats, imsgRpcSend } = await import('../imsg-rpc');
+    const chats = await imsgRpcChats(60);
+    if (!chats.ok) throw new Error(`imsg chats unavailable: ${chats.error || 'rpc down'}`);
+    const needle = to.toLowerCase();
+    const chat = (chats.data || []).find((c: any) =>
+      String(c?.name || '').toLowerCase().includes(needle) ||
+      String(c?.identifier || c?.chatIdentifier || '').toLowerCase().includes(needle));
+    if (!chat) {
+      const names = (chats.data || []).map((c: any) => c?.name || c?.identifier).filter(Boolean).slice(0, 10).join(', ');
+      throw new Error(`no iMessage chat matching "${to}" — recent: ${names || 'none'}`);
+    }
+    ctx.progress(0.5);
+    const sent = await imsgRpcSend({ chat_id: Number(chat.id), text });
+    if (!sent.ok) throw new Error(`imsg send failed: ${sent.error || 'unknown'}`);
+    ctx.progress(1);
+    // Close the loop: mark the originating commitment kept-ish? No —
+    // sending a nudge doesn't resolve the promise. Record the nudge on
+    // the commitment note instead via resolve-free annotation.
+    try {
+      const cid = String(ctx.task.input.commitmentId || '');
+      if (cid) {
+        const { appendFileSync, mkdirSync } = await import('node:fs');
+        const { join } = await import('node:path');
+        const dir = process.env.CORTEX_AGENTS_STATE_DIR || join(process.cwd(), '.cortex-runtime');
+        mkdirSync(dir, { recursive: true });
+        appendFileSync(join(dir, 'commitment-nudges.jsonl'), JSON.stringify({ ts: Date.now(), commitmentId: cid, to, text: text.slice(0, 200), taskId: ctx.task.id }) + '\n');
+      }
+    } catch {}
+    return { sent: true, to, chat: chat.name || chat.identifier || String(chat.id), text: text.slice(0, 200) };
+  }
+
   const command = str(ctx.task.input.command || ctx.task.input.cmd);
   const effective = kind === 'test' ? (command || 'npm test') : command;
   if (!effective) throw new Error(`runner ${kind} requires input.command`);

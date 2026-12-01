@@ -246,6 +246,25 @@ async function gatherBriefData(now: number): Promise<{ data: BriefData; raw: Rec
     }));
   coverage.push({ source: 'life-radar', ok: true });
 
+  // ── Commitment intelligence: open promises, both directions ──
+  try {
+    const { commitmentDigest } = await import('../cortex-agent/commitment-intel');
+    const cd = commitmentDigest(now);
+    for (const c of cd.youOwe.filter((x) => x.state !== 'open').slice(0, 3)) {
+      watchItems.push({
+        text: `You owe ${c.who}: ${c.text.slice(0, 60)}${c.dueAt ? ` (${c.state === 'overdue' ? 'was due' : 'due'} ${new Date(c.dueAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })})` : ''}`,
+        severity: c.state === 'overdue' ? 'warn' : 'info',
+      });
+    }
+    for (const c of cd.waitingOn.slice(0, 3)) {
+      watchItems.push({
+        text: `Waiting on ${c.who} (${c.ageDays}d): ${c.text.slice(0, 60)}`,
+        severity: 'info',
+      });
+    }
+    coverage.push({ source: 'commitment-ledger', ok: cd.openCount > 0, note: cd.openCount ? `${cd.openCount} open` : 'no open commitments' });
+  } catch {}
+
   // ── Greeting: anti-repeat via state file ──
   const greetState = readJson<{ recent: string[] }>(path.join(BRIEFS_DIR, 'greeting-state.json'), { recent: [] });
   const greeting = pickGreeting(dayKey, greetState.recent || []);

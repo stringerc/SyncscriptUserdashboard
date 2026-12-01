@@ -16,7 +16,8 @@ import {
   buildExtractionPrompt, parseExtractionResponse,
   type LifeEvent,
 } from '../cortex-life-radar';
-import { fileCalendarProposal } from './strategy-proposals';
+import { fileCalendarProposal, fileCommitmentFollowupProposal } from './strategy-proposals';
+import { ingestCommitmentEvents, nudgeEligible, markNudged } from '../cortex-agent/commitment-intel';
 
 const execFileAsync = promisify(execFile);
 const PORT = process.env.PORT ? parseInt(process.env.PORT) : 5173;
@@ -207,6 +208,35 @@ export function makeRadarSweepWorker(deps: {
     ledger.lastSweepAt = now;
     ledger.coverage = coverage;
     saveLedger(ledger);
+
+    // ── Commitment intelligence: directional promises → shared ledger,
+    // then age-based follow-up nudges filed as approval-gated proposals.
+    let commitmentsRecorded = 0, nudgesFiled = 0;
+    try {
+      const ing = ingestCommitmentEvents(allNew, now);
+      commitmentsRecorded = ing.recorded;
+      for (const c of nudgeEligible(now).slice(0, 3)) {
+        try {
+          const draft = await ctx.llm({
+            tier: 'fast',
+            maxTokens: 120,
+            messages: [
+              { role: 'system', content: 'Draft a short, warm, low-pressure iMessage follow-up (under 30 words, no emoji spam, first person as the user). The recipient owes the user something. Return ONLY the message text.' },
+              { role: 'user', content: `Recipient: ${c.promiser}\nCommitment: ${c.text}\nMade: ${new Date(c.madeAt).toLocaleDateString()} (${Math.floor((now - c.madeAt) / 86400000)}d ago)\nDue: ${c.dueAt ? new Date(c.dueAt).toLocaleDateString() : 'no date'}` },
+            ],
+          });
+          const text = String(draft || '').trim().replace(/^["']|["']$/g, '').slice(0, 300);
+          if (text.length < 10) continue;
+          const filed = fileCommitmentFollowupProposal({
+            commitmentId: c.id,
+            counterparty: c.promiser,
+            draftText: text,
+            evidence: [`commitment:${c.id}`, `promised: ${c.text.slice(0, 80)}`, `source: ${c.note || 'life-radar'}`],
+          });
+          if (filed) { markNudged(c.id); nudgesFiled++; }
+        } catch { /* per-nudge failure is honest — next sweep retries */ }
+      }
+    } catch { /* intel failure must never break the sweep */ }
     ctx.progress(1);
 
     return {
@@ -216,6 +246,8 @@ export function makeRadarSweepWorker(deps: {
       rawMentions: allNew.length,
       newEvents: allNew.length,
       proposalsFiled,
+      commitmentsRecorded,
+      nudgesFiled,
       drops,
       ledgerSize: ledger.events.length,
       coverage,
