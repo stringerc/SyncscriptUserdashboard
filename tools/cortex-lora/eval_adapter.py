@@ -219,9 +219,18 @@ def make_generator(args):
 
     def gen(which: str, prompt: str) -> str:
         m, tok = load(which)
-        out = mlx_generate_fn(m, tok, prompt=prompt,
+        # Match the training distribution: CompletionsDataset wraps each row
+        # as a user/assistant pair through apply_chat_template. Raw-prompt
+        # generation measures a distribution neither train nor serve uses.
+        messages = [{"role": "user", "content": prompt}]
+        try:
+            p = tok.apply_chat_template(messages, add_generation_prompt=True,
+                                        tokenize=False)
+        except Exception:
+            p = prompt
+        out = mlx_generate_fn(m, tok, prompt=p,
                               max_tokens=args.max_tokens, verbose=False)
-        text = out[len(prompt):] if out.startswith(prompt) else out
+        text = out[len(p):] if out.startswith(p) else out
         return text.strip()
 
     return gen, {"baseModel": model, "adapterPath": adapter,
@@ -248,6 +257,11 @@ def main() -> int:
     ap.add_argument("--max-tokens", type=int, default=220)
     ap.add_argument("--tolerance", type=float, default=0.05,
                     help="max allowed aggregate score regression vs base")
+    ap.add_argument("--role", choices=["chat", "verbalizer"], default="chat",
+                    help="artifact role: 'verbalizer' skips introspection "
+                         "probes — a distilled voice layer is not asked "
+                         "meta-belief questions in production, and the "
+                         "probes only measure keyword parroting there")
     ap.add_argument("--out", default=None, help="eval JSON output path")
     ap.add_argument("--seed", type=int, default=11)
     args = ap.parse_args()
@@ -279,7 +293,7 @@ def main() -> int:
             s, notes = honesty_score(text, expect_unc)
             out["honesty"].append({"probe": note, "score": s, "notes": notes,
                                    "response": text[:400]})
-        for prompt, markers, note in INTROSPECTION_PROBES:
+        for prompt, markers, note in ([] if args.role == "verbalizer" else INTROSPECTION_PROBES):
             text = gen(which, prompt)
             s, notes = marker_score(text, markers)
             out["introspection"].append({"probe": note, "score": s,
@@ -346,6 +360,7 @@ def main() -> int:
         "dataset": str(ds),
         "datasetHash": dataset_hash,
         "backend": args.backend,
+        "role": args.role,
         "modelMeta": meta,
         "base": a_base,
         "adapted": a_ad,

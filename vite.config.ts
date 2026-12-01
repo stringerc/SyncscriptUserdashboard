@@ -3284,7 +3284,10 @@ function apiProxyPlugin(): Plugin {
           return {
             name: serveUrl ? 'mlx-lora' : 'ollama-lora', protocol: 'openai',
             url: serveUrl ? `${serveUrl}/v1/chat/completions` : `${ollamaUrl}/v1/chat/completions`,
-            model: adapted || 'cortex-adapted',
+            // mlx_lm.server only applies --adapter-path to its preloaded
+            // "default_model" slot — any other model string silently loads
+            // the BASE weights. Ollama path keeps the adapted model name.
+            model: serveUrl ? 'default_model' : (adapted || 'cortex-adapted'),
             key: 'ollama', keys: ['ollama'], backupKey: null,
             // The adapter was distilled on compact "State — … Speak."
             // prompts with {"say": ...} completions (tools/cortex-lora).
@@ -3380,9 +3383,13 @@ function apiProxyPlugin(): Plugin {
           if (since && JSON.stringify(since).length > 4) fields.push(`sinceLastSpoke: ${JSON.stringify(since).slice(0, 300)}`);
           if (userSaid) fields.push(`userSaid: "${String(userSaid).slice(0, 300)}"`);
           if (opts?.diversify) fields.push(`subjectConstraint: ${opts.diversify}`);
+          // Training format is a SINGLE user turn: STATE_PREAMBLE + state
+          // block + Speak./What does she say? (CompletionsDataset wraps the
+          // whole prompt field as `user`). A separate system message is
+          // out-of-distribution — keep it all in the user turn.
+          const preamble = "You are Cortex's inner voice — direct, first person, honest, no filler, no status-report tone. Report uncertainty as uncertainty. Speak FROM inner state, never narrate the numbers. JSON only: {\"say\":\"<sentence>\"|null,\"why\":\"<short reason>\"}.";
           return [
-            { role: 'system', content: "You are Cortex's inner voice — direct, first person, honest, no filler, no status-report tone. Report uncertainty as uncertainty. Speak FROM inner state, never narrate the numbers. JSON only: {\"say\":\"<sentence>\"|null,\"why\":\"<short reason>\"}." },
-            { role: 'user', content: `State — ${fields.join(' | ')}\n\n${userSaid ? 'What does she say?' : 'Speak.'}` },
+            { role: 'user', content: `${preamble}\n\nState — ${fields.join(' | ')}\n\n${userSaid ? 'What does she say?' : 'Speak.'}` },
           ];
         };
         let res: any = null;
