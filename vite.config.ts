@@ -3808,11 +3808,10 @@ function apiProxyPlugin(): Plugin {
       const learnSkillPipeline = async (topic: string, referenceUrl?: string): Promise<{ ok: boolean; slug?: string; error?: string; researchTaskId?: string }> => {
         const cleanTopic = String(topic || '').replace(/\s+/g, ' ').trim().slice(0, 160);
         if (cleanTopic.length < 8) return { ok: false, error: 'topic too short' };
-        const topicKey = cleanTopic.toLowerCase();
-        const existing = listLearnedSkills().find((s) =>
-          s.description.toLowerCase().includes(topicKey.slice(0, 40))
-          || s.name.toLowerCase().includes(topicKey.split(' ').slice(0, 3).join(' ')));
-        if (existing) return { ok: true, slug: existing.slug };
+        // Dedupe: the LLM names the skill, so slug equality can't work —
+        // match the topic text against existing skills at a strict threshold.
+        const dupe = matchLearnedSkill(cleanTopic, 0.5);
+        if (dupe) return { ok: true, slug: dupe.slug };
 
         // Stage 1 — research through the governed scout pipeline.
         const res = agentRuntime.submitTask('scout' as any, 'research',
@@ -3822,17 +3821,29 @@ function apiProxyPlugin(): Plugin {
         const researchTaskId = String(res.task?.id || '');
         const task = await awaitTaskTerminal(researchTaskId);
         if (!task || task.status !== 'completed') {
-          return { ok: false, error: `research ${task?.status || 'timed out'}`, researchTaskId };
+          const err = `research ${task?.status || 'timed out'}`;
+          console.warn(`[learn-skill] ${cleanTopic.slice(0, 60)} failed: ${err}`);
+          ambientPush('ambient', `Skill learning stalled: "${cleanTopic.slice(0, 60)}" — ${err}. Will retry on next request.`);
+          return { ok: false, error: err, researchTaskId };
         }
 
         // Stage 2 — distill findings into an agentskills.io SKILL.md.
-        const findings = typeof task.result === 'string' ? task.result : JSON.stringify(task.result ?? '').slice(0, 6000);
+        const r0: any = task.result;
+        const findings = (typeof r0 === 'string' ? r0
+          : String(r0?.answer || r0?.summary || r0?.brief || r0?.text || '')
+          || JSON.stringify(r0 ?? '')).slice(0, 6000);
         const synth = await llmComplete(
           'You compile research findings into a reusable agent skill. Reply with JSON only: {"name":"kebab-case-name","description":"one sentence: what it does and when to use it","body":"markdown procedure: numbered steps, key techniques, pitfalls, verification checklist"}. Body under 120 lines. No prose outside the JSON.',
           `TOPIC: ${cleanTopic}\nREFERENCE: ${referenceUrl || 'none'}\n\nRESEARCH FINDINGS:\n${String(findings).slice(0, 5500)}`,
-          1600,
+          // Reasoning models burn tokens on hidden reasoning before content —
+          // 1600 starved them into empty replies. 4096 leaves real headroom.
+          4096,
         );
-        if (!synth) return { ok: false, error: 'skill synthesis failed (no provider)', researchTaskId };
+        if (!synth) {
+          console.warn(`[learn-skill] ${cleanTopic.slice(0, 60)} failed: synthesis returned nothing (provider chain?)`);
+          ambientPush('ambient', `Skill learning stalled at synthesis: "${cleanTopic.slice(0, 60)}" — LLM provider returned nothing. Research is archived; retry later.`);
+          return { ok: false, error: 'skill synthesis failed (no provider)', researchTaskId };
+        }
         let parsed: any = null;
         try { parsed = JSON.parse(synth.replace(/^```(?:json)?|```$/g, '').trim()); } catch { }
         if (!parsed?.name || !parsed?.body) {
@@ -5092,8 +5103,10 @@ function apiProxyPlugin(): Plugin {
       const saveDaily = () => { try { fsSync.writeFileSync(DAILY_FILE, JSON.stringify(dailyState)); } catch { } };
 
       const llmComplete = async (system: string, user: string, maxTokens = 1200): Promise<string | null> => {
-        const provider = aiProviders.find((p) => (p.protocol || 'openai') === 'openai');
-        if (!provider) return null;
+        // Walk the whole openai-protocol provider chain — a single dead
+        // provider must not silence every ambient LLM call.
+        const providers = aiProviders.filter((p) => (p.protocol || 'openai') === 'openai');
+        for (const provider of providers) {
         const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
         for (let keyIdx = 0; keyIdx < keyPool.length; keyIdx++) {
           const currentKey = keyPool[keyIdx];
@@ -5125,12 +5138,13 @@ function apiProxyPlugin(): Plugin {
             if (res && !res.ok && (res.status === 401 || res.status === 402 || res.status === 403 || res.status === 429) && keyIdx < keyPool.length - 1) {
               continue;
             }
-            return null;
+            break;
           } catch (e: any) {
             recordLLMTrace({ provider: provider.name, model: provider.model, kind: 'ambient-complete', status: 'error', latencyMs: Date.now() - llmT0, error: String(e?.message || e).slice(0, 200) });
             if (keyIdx < keyPool.length - 1) continue;
-            return null;
+            break;
           }
+        }
         }
         return null;
       };

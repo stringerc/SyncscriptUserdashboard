@@ -106,7 +106,12 @@ export function listLearnedSkills(): LearnedSkillMeta[] {
 const STOP = new Set(['the', 'and', 'for', 'with', 'how', 'what', 'when', 'where', 'that', 'this', 'from', 'into', 'your', 'you', 'are', 'can', 'could', 'should', 'would', 'about', 'using', 'use', 'make', 'build', 'create', 'like', 'new', 'any', 'all']);
 
 function tokens(s: string): Set<string> {
-  return new Set(s.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').split(/[\s-]+/).filter((w) => w.length > 3 && !STOP.has(w)));
+  return new Set(s.toLowerCase().replace(/[^a-z0-9\s-]/g, ' ').split(/[\s-]+/)
+    // Light plural stemming so 'filings' matches 'filing', 'factors' matches
+    // 'factor' — exact-token matching missed every inflected form. ('ing' is
+    // deliberately NOT stripped: 'filing'→'fil' would drop below the length floor.)
+    .map((w) => w.replace(/(ies|es|s)$/, (m) => (m === 'ies' ? 'y' : '')))
+    .filter((w) => w.length > 3 && !STOP.has(w)));
 }
 
 /** Progressive-disclosure matcher: score a task/request text against every
