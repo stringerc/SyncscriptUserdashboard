@@ -114,6 +114,24 @@ function tokens(s: string): Set<string> {
     .filter((w) => w.length > 3 && !STOP.has(w)));
 }
 
+/** Chat-path injection: given the user's latest message, return a system-
+ *  prompt block listing her self-taught skills — full procedure inline when
+ *  one matches, names-only otherwise so she knows the capability exists and
+ *  can load it via GET /api/cortex/self/learned-skills?load=<slug>. */
+export function learnedSkillDigest(userText: string): string {
+  const all = listLearnedSkills();
+  if (!all.length) return '';
+  const roster = all.slice(0, 12)
+    .map((s) => `- ${s.name}: ${s.description.slice(0, 120)}`)
+    .join('\n');
+  const hit = matchLearnedSkill(userText, 0.3);
+  const matched = hit ? loadLearnedSkill(hit.slug) : null;
+  const matchedBlock = matched
+    ? `\n\nMATCHED PROCEDURE — follow this; she taught herself it:\n${matched.body.slice(0, 3500)}`
+    : '';
+  return `\n\n[LEARNED SKILLS — procedures she researched and compiled herself. When a task matches one, follow its steps instead of improvising. Load any full body via GET /api/cortex/self/learned-skills?load=<slug>.]\n${roster}${matchedBlock}`;
+}
+
 /** Progressive-disclosure matcher: score a task/request text against every
  *  learned skill's name+description. Returns the best match over threshold,
  *  or null. Cheap enough to run inside the submitTask decorator. */

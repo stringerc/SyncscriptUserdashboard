@@ -106,4 +106,56 @@ describe('proposal lifecycle', () => {
       expect(p.source).toBe('engine');
     });
   });
+
+  it('remembers executed cooldowns even after >50 proposals evict the original card', async () => {
+    const first = engine().submitProposal({
+      category: 'system_resonance',
+      title: 'Persistent condition',
+      summary: 'desc',
+      why: 'test',
+      urgency: 'medium',
+      suggestedTool: 'cortex_goals',
+      suggestedArgs: {},
+      requiresApproval: true,
+      autonomyTier: 2,
+      epistemicConfidence: 0.8,
+      dedupeKey: 'evict_test_key',
+    });
+    expect(first).not.toBeNull();
+    engine().acceptProposal(first!.id);
+    engine().markExecuted(first!.id, { ok: true, summary: 'done' });
+
+    // Push 55 distinct proposals so the 50-item activeProposals cap evicts `first`.
+    for (let i = 0; i < 55; i++) {
+      const extra = engine().submitProposal({
+        category: 'system_resonance',
+        title: `Filler ${i}`,
+        summary: 'desc',
+        why: 'test',
+        urgency: 'low',
+        suggestedTool: 'cortex_goals',
+      suggestedArgs: {},
+        requiresApproval: true,
+        autonomyTier: 2,
+        epistemicConfidence: 0.7,
+        dedupeKey: `filler_${i}`,
+      });
+      if (extra) engine().dismissProposal(extra.id);
+    }
+
+    const dup = engine().submitProposal({
+      category: 'system_resonance',
+      title: 'Persistent condition again',
+      summary: 'desc',
+      why: 'test',
+      urgency: 'medium',
+      suggestedTool: 'cortex_goals',
+      suggestedArgs: {},
+      requiresApproval: true,
+      autonomyTier: 2,
+      epistemicConfidence: 0.8,
+      dedupeKey: 'evict_test_key',
+    });
+    expect(dup).toBeNull();
+  });
 });
