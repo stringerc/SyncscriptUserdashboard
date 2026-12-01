@@ -23225,8 +23225,9 @@ export default defineConfig({
     // Always-on Oracle deploy: edge token set ⇒ served via Cloudflare tunnel,
     // so allow trycloudflare hosts (vite 6 DNS-rebinding guard) and don't
     // try to pop a browser on the headless VM.
+    allowedHosts: ['.trycloudflare.com', '.tailc088d4.ts.net', 'cortex-oracle.tailc088d4.ts.net'],
     ...(process.env.CORTEX_EDGE_TOKEN
-      ? { allowedHosts: ['.trycloudflare.com'], open: false }
+      ? { open: false }
       : { open: true }),
     // Local Cortana companion bridge — same-origin so browser audio works without CORS host mismatch
     proxy: {
