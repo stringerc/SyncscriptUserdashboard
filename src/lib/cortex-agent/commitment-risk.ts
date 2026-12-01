@@ -125,7 +125,7 @@ export function evaluateCommitments(now = Date.now()): { scores: RiskScore[]; lo
   let logged = 0;
   try {
     fs.mkdirSync(RUNTIME, { recursive: true });
-    for (const s of scores.filter((x) => x.intervention !== 'none')) {
+    for (const s of scores) {
       fs.appendFileSync(DECISIONS, JSON.stringify({ ts: now, ...s }) + '\n');
       logged++;
     }
