@@ -3296,7 +3296,7 @@ function apiProxyPlugin(): Plugin {
         } catch { return null; }
       };
 
-      const generateSelfExpression = async (userSaid?: string, opts?: { authorized?: boolean; reasons?: string[]; diversify?: string; retried?: boolean; formatRetry?: boolean }): Promise<{ say: string | null; why: string; surface?: string; voice?: boolean; emotion?: string }> => {
+      const generateSelfExpression = async (userSaid?: string, opts?: { authorized?: boolean; reasons?: string[]; diversify?: string; retried?: boolean; formatRetry?: boolean; skipCompactVoice?: boolean }): Promise<{ say: string | null; why: string; surface?: string; voice?: boolean; emotion?: string }> => {
         const NONE = { say: null, why: 'unreachable' };
         let inner: any = null;
         let auditActive: string[] = [];
@@ -3351,7 +3351,11 @@ function apiProxyPlugin(): Plugin {
           aiProviders.find((p) => p.name === preferredName),
           aiProviders.find((p) => p.name === 'freellmapi'),
           aiProviders.find((p) => (p.protocol || 'openai') === 'openai'),
-        ].filter((p, i, a): p is NonNullable<typeof p> => !!p && a.indexOf(p) === i);
+        ].filter((p, i, a): p is NonNullable<typeof p> => !!p && a.indexOf(p) === i)
+          // A compactVoice provider that already broke the JSON contract
+          // once gets skipped on retry — the reasoner chain takes over
+          // rather than paying a second local timeout for the same miss.
+          .filter((p) => !(opts?.skipCompactVoice && (p as any)?.compactVoice));
         if (!providerChain.length) return { ...NONE, why: 'no provider' };
         // Compact request for the distilled verbalizer — same shape the
         // LoRA dataset was built on (STATE_PREAMBLE + "State — k: v | …"
@@ -3470,9 +3474,14 @@ function apiProxyPlugin(): Plugin {
           if (!parsed) {
             // Contract violation (usually prose instead of JSON): one
             // format-retry before declaring silence — her content was
-            // often good, only the envelope broke.
+            // often good, only the envelope broke. When the distilled
+            // verbalizer was the one that broke it, the retry skips it:
+            // the reasoner chain serves instead of a second local miss.
             if (!opts?.retried) {
-              const alt = await generateSelfExpression(userSaid, { ...opts, retried: true, formatRetry: true });
+              const alt = await generateSelfExpression(userSaid, {
+                ...opts, retried: true, formatRetry: true,
+                skipCompactVoice: (activeProvider as any)?.compactVoice ? true : opts?.skipCompactVoice,
+              });
               return alt;
             }
             return { say: null, why: `unparseable response (finish:${finishReason || '?'}, content:${rawContent.length}ch, reasoning:${rawReasoning.length}ch)` };
