@@ -2824,6 +2824,7 @@ function apiProxyPlugin(): Plugin {
           const parsed = extractSayJson(ambContent, ambReasoning);
           if (ambReasoning.length > 40 || ambContent.length > 0) {
             persistDeliberation('ambient-voice', {
+              model: data?.model || null,
               finishReason: data?.choices?.[0]?.finish_reason || null,
               usage: usageOf(data), reasoning: ambReasoning, content: ambContent,
               said: String(parsed?.say || ''),
@@ -3348,7 +3349,7 @@ function apiProxyPlugin(): Plugin {
           selfExprRawLog({
             ts: Date.now(), direct: !!userSaid, finishReason,
             contentLen: rawContent.length, reasoningLen: rawReasoning.length,
-            usage: usageOf(data),
+            model: data?.model || null, usage: usageOf(data),
             content: rawContent, reasoning: rawReasoning,
             parsed: !!parsed,
           });
@@ -3359,6 +3360,7 @@ function apiProxyPlugin(): Plugin {
           if (rawReasoning.length > 40 || rawContent.length > 0) {
             try {
               persistDeliberation('self-expression', {
+                model: data?.model || null,
                 direct: !!userSaid, finishReason, usage: usageOf(data),
                 reasoning: rawReasoning, content: rawContent,
                 said: String(parsed?.say || ''),
@@ -3565,7 +3567,7 @@ function apiProxyPlugin(): Plugin {
               const msg = data?.choices?.[0]?.message || {};
               const raw = String(msg.content || '');
               const bReasoning = reasoningOf(msg);
-              if (bReasoning.length > 40) persistDeliberation('belief-synthesis', { reasoning: bReasoning, content: raw.slice(0, 4000), usage: usageOf(data) });
+              if (bReasoning.length > 40) persistDeliberation('belief-synthesis', { model: data?.model || null, reasoning: bReasoning, content: raw.slice(0, 4000), usage: usageOf(data) });
               const m = raw.match(/\{[\s\S]*\}/);
               if (m) { try { parsed = JSON.parse(m[0]); } catch { parsed = null; } }
               if (parsed) break;
@@ -4449,7 +4451,7 @@ function apiProxyPlugin(): Plugin {
             const msg = d?.choices?.[0]?.message || {};
             const finishReason = d?.choices?.[0]?.finish_reason || '';
             const nReasoning = reasoningOf(msg);
-            if (nReasoning.length > 40) persistDeliberation('novelty-probe', { reasoning: nReasoning, usage: usageOf(d) });
+            if (nReasoning.length > 40) persistDeliberation('novelty-probe', { model: data?.model || null, reasoning: nReasoning, usage: usageOf(d) });
             // Only accept a clean, complete question from content — a
             // truncated finish or reasoning fragment is not a probe.
             const q = String(msg.content || '').trim().split('\n')[0].replace(/^["']|["']$/g, '').slice(0, 140);
