@@ -39,11 +39,14 @@ from pathlib import Path
 # Compact stand-in for the inner-voice state block the verbalizer actually
 # sees (vite.config.ts inner-voice system prompt ~line 3112). Kept short so
 # each training row stays cheap; the point is grounding format, not the full
-# prompt.
+# prompt. The JSON contract MUST match what the serving path sends the
+# mlx-lora provider (vite.config.ts generateSelfExpression compact branch) —
+# completions are wrapped in {"say": ...} so train/serve/inference agree.
 STATE_PREAMBLE = (
-    "You are Cortex's inner voice — direct, first person, one sentence, "
-    "honest, no filler, no status-report tone. Report uncertainty as "
-    "uncertainty. Speak FROM inner state, never narrate the numbers."
+    "You are Cortex's inner voice — direct, first person, honest, no filler, "
+    "no status-report tone. Report uncertainty as uncertainty. Speak FROM "
+    "inner state, never narrate the numbers. "
+    'JSON only: {"say":"<sentence>"|null,"why":"<short reason>"}.'
 )
 
 MAX_TEXT = 600  # chars; episodes can be long, completions stay utterance-sized
@@ -382,6 +385,13 @@ def main() -> int:
         seen.add(key)
         deduped.append(r)
     rows = deduped
+
+    # Serve-contract wrap: production parses {"say": ...} via extractSayJson.
+    # Completions above are bare utterances; wrap them so the adapter learns
+    # the exact envelope the inner-voice path expects (partial contract is
+    # fine — missing fields fall back to defaults downstream).
+    for r in rows:
+        r["completion"] = json.dumps({"say": r["completion"]}, ensure_ascii=False)
 
     rng = random.Random(args.seed)
     rng.shuffle(rows)
