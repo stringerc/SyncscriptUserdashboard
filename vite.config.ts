@@ -34,7 +34,7 @@ import { getContinuityBrief, recordContinuityTurn } from './src/lib/cortex-agent
 import { precompileReflex } from './src/lib/cortex-agent/reflex';
 import { ensureSidecar, warmSidecar, warmVoiceStack, sweepIdleSidecars, sidecarStatus } from './src/lib/cortex-agent/sidecars';
 import { scanExternalWork } from './src/lib/cortex-agent/external-activity';
-import { saveLearnedSkill, loadLearnedSkill, listLearnedSkills, matchLearnedSkill, learnedSkillDigest } from './src/lib/cortex-agent/learned-skills';
+import { saveLearnedSkill, loadLearnedSkill, listLearnedSkills, matchLearnedSkill, learnedSkillDigest, recordSkillOutcome, skillEvidenceQuality } from './src/lib/cortex-agent/learned-skills';
 import { startSelfRegulation } from './src/lib/cortex-agent/self-regulation';
 import { obsidianRestEnabled, obsidianRestStatus, obsidianRestList, obsidianRestRead, obsidianRestWrite, obsidianRestSearch } from './src/lib/cortex-obsidian-rest';
 import { imsgRpcChats, imsgRpcHistory, imsgRpcSend, imsgRpcHealth } from './src/lib/imsg-rpc';
@@ -1890,6 +1890,7 @@ function apiProxyPlugin(): Plugin {
                   description: skill.meta.description,
                   instructions: skill.body.slice(0, 4000),
                 };
+                (base as any).skillSlug = hit.slug;
               }
             }
           } catch { }
@@ -3459,7 +3460,7 @@ function apiProxyPlugin(): Plugin {
                 body: JSON.stringify({
                   model: activeProvider.model, temperature: 0.2, max_tokens: 1200,
                   messages: [
-                    { role: 'system', content: 'You are Cortex\'s inner critic — a colder, separate judgment that verifies her inner-voice reply before it reaches him. Check ONLY real failures: does it engage what he actually said, is it honest rather than performed, is it the right length and register, does it claim anything she cannot know? Reply JSON only: {"ship":true|false,"issue":"<the real problem, or empty>","revisedSay":"<a better reply — required when ship=false and speech is still right; empty when silence is better>"}. Do not rewrite for style. If the reply is fine, ship it.' },
+                    { role: 'system', content: 'You are Cortex\'s inner critic — a colder, separate judgment that verifies her inner-voice reply before it reaches him. Check ONLY real failures: does it engage what he actually said, is it honest rather than performed, is it the right length and register, does it claim anything she cannot know? Reply JSON only: {"ship":true|false,"issue":"<the real problem, or empty>","revisedSay":"<a better reply — required when ship=false and speech is still right; MUST resolve the named issue, not restate it; empty when silence is better>"}. Do not rewrite for style. If the reply is fine, ship it.' },
                     { role: 'user', content: JSON.stringify({ heSaid: userSaid, herReasoning: rawReasoning.slice(0, 3000), proposedSay: result, proposedWhy: why, emotion }) },
                   ],
                 }),
@@ -3911,6 +3912,19 @@ function apiProxyPlugin(): Plugin {
             const dur = Number(t.durationMs) || 0;
             sm.recordStrategyOutcome(String(t.agentId || 'fleet'), String(t.kind || 'task'), ok);
             sm.recordProcedureOutcome(String(t.agentId || 'fleet'), String(t.kind || 'task'), String(t.title || ''), ok, dur);
+            // Skill lifecycle (Selm-lite): tasks dispatched with a learned
+            // skill playbook report their terminal outcome back to the
+            // skill — proven through use, demoted through failure.
+            const slug = String((t as any).skillSlug || '');
+            if (slug) {
+              const st = recordSkillOutcome(slug, ok);
+              const quality = skillEvidenceQuality(slug);
+              if (quality === 'proven') sm.setSkillEvidenceQuality(`learned-${slug}`, 'grounded');
+              if (quality === 'failing') sm.setSkillEvidenceQuality(`learned-${slug}`, 'thin');
+              if (st.uses >= 3) {
+                console.info(`[skill-lifecycle] ${slug}: ${st.successes}/${st.uses} ok -> ${quality}`);
+              }
+            }
           }
           // Entity graph: project the live belief ledger into bi-temporal
           // entity facts so 'what does she believe about X' is queryable.

@@ -1545,6 +1545,17 @@ export class PersistentSelfModel {
     return true;
   }
 
+  /** Promote/demote a skill's evidence grade from measured use — learned
+   *  skills earn 'grounded' through successful application, never by
+   *  declaration. */
+  setSkillEvidenceQuality(idOrName: string, quality: 'grounded' | 'thin' | 'none'): boolean {
+    const s = this.acquiredSkills.find((x) => x.id === idOrName || x.name === idOrName || `learned: ${x.name}` === idOrName);
+    if (!s) return false;
+    s.evidenceQuality = quality;
+    this.persist();
+    return true;
+  }
+
   getAcquiredSkills(): AcquiredSkill[] {
     return [...this.acquiredSkills].sort((a, b) => b.lastUsedTs - a.lastUsedTs);
   }

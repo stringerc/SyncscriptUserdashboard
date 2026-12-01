@@ -87,6 +87,48 @@ export function loadLearnedSkill(slugOrName: string): { meta: LearnedSkillMeta; 
   }
 }
 
+export interface SkillStats {
+  uses: number;
+  successes: number;
+  failures: number;
+  lastUsed: number;
+  lastOutcome: 'success' | 'failure' | null;
+}
+
+function statsFile(slug: string): string {
+  return path.join(skillDir(slug), 'stats.json');
+}
+
+export function getSkillStats(slug: string): SkillStats {
+  try {
+    return { uses: 0, successes: 0, failures: 0, lastUsed: 0, lastOutcome: null, ...JSON.parse(fs.readFileSync(statsFile(slug), 'utf8')) };
+  } catch {
+    return { uses: 0, successes: 0, failures: 0, lastUsed: 0, lastOutcome: null };
+  }
+}
+
+/** Selm-lite lifecycle: every dispatched task carrying a skillSlug reports
+ *  its terminal outcome here. Promotion is earned, not declared — a skill
+ *  proves itself through use, and chronic failure demotes it out of
+ *  retrieval entirely. */
+export function recordSkillOutcome(slug: string, ok: boolean): SkillStats {
+  const st = getSkillStats(slug);
+  st.uses += 1;
+  if (ok) st.successes += 1; else st.failures += 1;
+  st.lastUsed = Date.now();
+  st.lastOutcome = ok ? 'success' : 'failure';
+  try { fs.mkdirSync(skillDir(slug), { recursive: true }); fs.writeFileSync(statsFile(slug), JSON.stringify(st)); } catch { }
+  return st;
+}
+
+export function skillEvidenceQuality(slug: string): 'proven' | 'unproven' | 'failing' | 'suspect' {
+  const st = getSkillStats(slug);
+  if (st.uses >= 3 && st.successes / st.uses < 0.34) return 'failing';
+  if (st.uses >= 3 && st.successes / st.uses < 0.6) return 'suspect';
+  if (st.successes >= 2 && st.successes / Math.max(1, st.uses) >= 0.6) return 'proven';
+  return 'unproven';
+}
+
 export function listLearnedSkills(): LearnedSkillMeta[] {
   try {
     const root = ROOT();
@@ -140,11 +182,18 @@ export function matchLearnedSkill(text: string, threshold = 0.34): { slug: strin
   if (q.size < 3) return null;
   let best: { slug: string; score: number } | null = null;
   for (const meta of listLearnedSkills()) {
+    // Lifecycle gate: chronically failing skills stop matching — a bad
+    // procedure is worse than none. 'suspect' keeps matching but loses
+    // to any healthier competitor on tie-breaks.
+    const q_ = skillEvidenceQuality(meta.slug);
+    if (q_ === 'failing') continue;
     const d = tokens(`${meta.name} ${meta.description}`);
     if (d.size === 0) continue;
     let overlap = 0;
     for (const w of q) if (d.has(w)) overlap++;
-    const score = overlap / Math.min(q.size, d.size);
+    let score = overlap / Math.min(q.size, d.size);
+    if (q_ === 'proven') score += 0.05; // earned trust earns retrieval priority
+    if (q_ === 'suspect') score -= 0.05;
     if (overlap >= 3 && score >= threshold && (!best || score > best.score)) {
       best = { slug: meta.slug, score };
     }

@@ -18,7 +18,7 @@ import type { ClosedLoopAction, HomeostaticDrives } from './sensorimotor-loop';
 import type { AffectiveSystem, IntrinsicMotivation, EmotionalMemoryTag } from './affective-valence';
 import type { PersistentSelfModel, AutobiographicalEpisode } from './persistent-self-model';
 import { summaryAdmitsIrrelevance } from './persistent-self-model';
-import { listLearnedSkills } from '../cortex-agent/learned-skills';
+import { listLearnedSkills, getSkillStats, skillEvidenceQuality } from '../cortex-agent/learned-skills';
 
 export type CircadianPhase = 'wake' | 'dream' | 'deep_sleep' | 'transition';
 
@@ -402,7 +402,7 @@ export class AutonomousConsciousness {
     acquiredSkills?: Array<{ id: string; name: string; domain: string; timesUsed: number; learned?: string }>;
     /** Self-taught SKILL.md packages — procedures she researched and compiled
      *  herself. Names+descriptions only; bodies load on task match. */
-    learnedSkills?: Array<{ name: string; description: string }>;
+    learnedSkills?: Array<{ name: string; description: string; evidence?: string; uses?: number; successes?: number }>;
     capabilities?: { live: Array<{ id: string; name: string; affordance: string }>; attention: Array<{ id: string; name: string; status: string; evidence?: string }>; unverified: string[] };
     capabilityGaps?: Array<{ want: string; timesNoticed: number; status: string }>;
     /** What happens when she acts — per-kind attempts/outcomes/latency. */
@@ -455,7 +455,7 @@ export class AutonomousConsciousness {
         id: s.id, name: s.name, domain: s.domain, timesUsed: s.timesUsed,
         ...(s.summary ? { learned: s.summary.slice(0, 200) } : {}),
       })),
-      learnedSkills: listLearnedSkills().slice(0, 15).map((s) => ({ name: s.name, description: s.description.slice(0, 160) })),
+      learnedSkills: listLearnedSkills().slice(0, 15).map((s) => { const st = getSkillStats(s.slug); return { name: s.name, description: s.description.slice(0, 160), evidence: skillEvidenceQuality(s.slug), uses: st.uses, successes: st.successes }; }),
       capabilities: this.selfModel.getCapabilitySummary(),
       capabilityGaps: this.selfModel.getCapabilityGaps()
         .filter((g) => g.status === 'open' || g.status === 'proposed')
