@@ -319,6 +319,7 @@ import { runResilienceHarness, getResilienceReport } from './src/lib/cortex-agen
 import { authenticateTenant, createTenant, listTenants, updateTenant, contractCheck, contractSummary, recordDispatch, tenantIntentLookup, validateDispatchTarget } from './src/lib/cortex-agent/tenants';
 import { recordCommitment, reconcileCommitments, sweepOverdue, listCommitments, trustScores, resolveCommitment } from './src/lib/cortex-agent/commitments';
 import { commitmentStateLine, commitmentDigest } from './src/lib/cortex-agent/commitment-intel';
+import { riskStateLine } from './src/lib/cortex-agent/commitment-risk';
 
 // Unhandled-rejection guard: Node crashes the ENTIRE process on any
 // unhandled rejection. AbortError rejections are routine cancellation
@@ -3385,6 +3386,7 @@ function apiProxyPlugin(): Plugin {
           if (lastVoiceProvider) fields.push(`lastVoiceProvider: ${lastVoiceProvider}`);
           const csl = commitmentStateLine();
           if (csl) fields.push(csl);
+          try { const rsl = riskStateLine(); if (rsl) fields.push(rsl); } catch {}
           const hist = herUtteranceHistory(1500);
           const lastSaid = hist?.recentlySaid?.slice(-1)[0];
           if (lastSaid) fields.push(`recentlySaid: "${String(lastSaid).slice(0, 120)}"`);
@@ -17078,6 +17080,38 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
           }
           const { getLiveGmailInbox } = await import('./scripts/cortex-gmail-live.mjs');
           const data = await getLiveGmailInbox();
+          res.writeHead(200, {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store, no-cache, must-revalidate',
+          });
+          res.end(JSON.stringify(data));
+        } catch (err: any) {
+          res.writeHead(500, {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+          });
+          res.end(JSON.stringify({ ok: false, error: err.message }));
+        }
+      });
+
+      // ── Live Gmail Sent-Mail Endpoint (promises the user already made) ──
+      server.middlewares.use('/api/cortex/gmail/live-sent', async (req: any, res: any, next: any) => {
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type',
+          });
+          return res.end();
+        }
+        try {
+          if (process.platform !== 'darwin') {
+            res.writeHead(503, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+            return res.end(JSON.stringify({ ok: false, error: 'gmail live-sent requires macOS (AppleScript Chrome bridge) — unavailable on this host' }));
+          }
+          const { getLiveGmailSent } = await import('./scripts/cortex-gmail-live.mjs');
+          const data = await getLiveGmailSent();
           res.writeHead(200, {
             'Content-Type': 'application/json',
             'Access-Control-Allow-Origin': '*',

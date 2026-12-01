@@ -16,8 +16,10 @@ import {
   buildExtractionPrompt, parseExtractionResponse,
   type LifeEvent,
 } from '../cortex-life-radar';
-import { fileCalendarProposal, fileCommitmentFollowupProposal } from './strategy-proposals';
+import { fileCalendarProposal, fileCommitmentFollowupProposal, fileCommitmentRescueProposal } from './strategy-proposals';
 import { ingestCommitmentEvents, nudgeEligible, markNudged } from '../cortex-agent/commitment-intel';
+import { evaluateCommitments, rescueCandidates, markRescue } from '../cortex-agent/commitment-risk';
+import { listCommitments } from '../cortex-agent/commitments';
 
 const execFileAsync = promisify(execFile);
 const PORT = process.env.PORT ? parseInt(process.env.PORT) : 5173;
@@ -44,12 +46,13 @@ interface SourceResult {
 /** Gather source texts. Each failure is honest coverage, not a crash. */
 async function gatherSources(deps: {
   fetchInbox: () => Promise<any>;
+  fetchSent?: () => Promise<any>;
   searchMemory: (q: string) => Promise<any>;
   toolExecute: (name: string, args: Record<string, unknown>, timeoutMs?: number, telemetry?: any) => Promise<any>;
 }): Promise<SourceResult[]> {
   const out: SourceResult[] = [];
 
-  // ── Gmail: inbox threads (sent-mail extraction is a later phase) ──
+  // ── Gmail inbox threads ──
   try {
     const inbox = await deps.fetchInbox();
     const threads: any[] = Array.isArray(inbox?.threads) ? inbox.threads : [];
@@ -62,6 +65,25 @@ async function gatherSources(deps: {
     });
   } catch (e: any) {
     out.push({ source: 'gmail', label: 'gmail', ok: false, note: String(e?.message || 'fetch failed').slice(0, 80), text: '' });
+  }
+
+  // ── Gmail SENT threads — promises the user already made. The sender
+  // cell shows the recipient; the label tells the extractor the user is
+  // the promiser so commitmentDir resolves to user_owes. ──
+  if (deps.fetchSent) {
+    try {
+      const sent = await deps.fetchSent();
+      const threads: any[] = Array.isArray(sent?.threads) ? sent.threads : [];
+      const text = threads.slice(0, 25).map((t: any) =>
+        `TO ${t?.to || t?.recipient || 'unknown'} | ${t?.subject || ''} | ${t?.date || ''}\n${String(t?.snippet || '').slice(0, 600)}`
+      ).join('\n---\n');
+      out.push({
+        source: 'gmail-sent', label: 'gmail sent mail — USER is the sender; commitments here are user_owes', ok: text.length > 0,
+        note: text.length ? undefined : 'no sent threads', text, ref: 'live-sent',
+      });
+    } catch (e: any) {
+      out.push({ source: 'gmail-sent', label: 'gmail sent', ok: false, note: String(e?.message || 'fetch failed').slice(0, 80), text: '' });
+    }
   }
 
   // ── iMessage — prefer the imsg-rpc daemon (single long-lived `imsg rpc`
@@ -128,6 +150,7 @@ function whenLabel(e: { dateStart?: number; dateText?: string; recurrence?: stri
 export function makeRadarSweepWorker(deps: {
   toolExecute: (name: string, args: Record<string, unknown>, timeoutMs?: number, telemetry?: any) => Promise<any>;
   fetchInbox: () => Promise<any>;
+  fetchSent?: () => Promise<any>;
 }): WorkerHandler {
   return async (ctx) => {
     const now = Date.now();
@@ -137,6 +160,7 @@ export function makeRadarSweepWorker(deps: {
     const ledger = loadLedger();
     const sources = await gatherSources({
       fetchInbox: deps.fetchInbox,
+      fetchSent: deps.fetchSent,
       searchMemory: async (q) => {
         const r = await deps.toolExecute('cortex_memory', { action: 'search', query: q, limit: 8 }, 20_000, ctx.telemetry);
         return r;
@@ -212,6 +236,7 @@ export function makeRadarSweepWorker(deps: {
     // ── Commitment intelligence: directional promises → shared ledger,
     // then age-based follow-up nudges filed as approval-gated proposals.
     let commitmentsRecorded = 0, nudgesFiled = 0;
+    let riskSummary: { evaluated: number; logged: number; rescuesFiled: number; worst: { text: string; direction: string; score: number } | null } | null = null;
     try {
       const ing = ingestCommitmentEvents(allNew, now);
       commitmentsRecorded = ing.recorded;
@@ -236,6 +261,31 @@ export function makeRadarSweepWorker(deps: {
           if (filed) { markNudged(c.id); nudgesFiled++; }
         } catch { /* per-nudge failure is honest — next sweep retries */ }
       }
+
+      // ── Commitment risk engine: score every open promise, log the
+      // decision, file rescue drafts for high-risk you-owe items while
+      // there's still time to act (predict → intervene → replayable log).
+      const risk = evaluateCommitments(now);
+      let rescuesFiled = 0;
+      const byId = new Map(listCommitments({ status: 'open' }).map((c) => [c.id, c]));
+      for (const r of rescueCandidates(now).slice(0, 2)) {
+        const c = byId.get(r.commitmentId);
+        if (!c) continue;
+        const who = c.promisee === 'user' ? '?' : c.promisee;
+        if (fileCommitmentRescueProposal({
+          commitmentId: r.commitmentId,
+          counterparty: who,
+          commitmentText: r.text,
+          dueAt: c.dueAt,
+          riskScore: r.score,
+          drivers: r.drivers,
+        })) {
+          markRescue(r.commitmentId);
+          rescuesFiled++;
+        }
+      }
+      riskSummary = { evaluated: risk.scores.length, logged: risk.logged, rescuesFiled,
+        worst: risk.scores.filter((s) => s.score >= 0.5).sort((a, b) => b.score - a.score)[0] || null };
     } catch { /* intel failure must never break the sweep */ }
     ctx.progress(1);
 
@@ -248,6 +298,7 @@ export function makeRadarSweepWorker(deps: {
       proposalsFiled,
       commitmentsRecorded,
       nudgesFiled,
+      riskSummary,
       drops,
       ledgerSize: ledger.events.length,
       coverage,

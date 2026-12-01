@@ -10,6 +10,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { ladderAllows, recordProposalOutcome } from '../cortex-agent/autonomy-ladder';
 
 function getStateDir(): string {
   return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
@@ -425,6 +426,46 @@ export function fileCommitmentFollowupProposal(opts: {
   return true;
 }
 
+/**
+ * File a commitment rescue proposal (Priora/Nous pattern): a high-risk
+ * you-owe commitment gets a pre-drafted deliverable task so approval is
+ * one tap, not a blank page. Always human-gated — class 'task' is not
+ * in the auto-triage safe set and can never climb the ladder.
+ */
+export function fileCommitmentRescueProposal(opts: {
+  commitmentId: string;
+  counterparty: string;
+  commitmentText: string;
+  dueAt?: number;
+  riskScore: number;
+  drivers: string[];
+}): boolean {
+  const all = readAll();
+  const proposalId = `rescue-${opts.commitmentId}`.slice(0, 80);
+  if (all.some((p) => p.id === proposalId && (p.status === 'pending' || p.status === 'approved'))) return false;
+  if (all.filter((p) => p.status === 'pending').length >= MAX_PENDING) return false;
+  const dueStr = opts.dueAt ? new Date(opts.dueAt).toLocaleDateString() : 'no date';
+  const proposal: StrategyProposal = {
+    id: proposalId,
+    planNote: 'commitment-risk',
+    planTaskId: 'radar',
+    actionIndex: 0,
+    title: `Rescue: ${opts.commitmentText.slice(0, 60)}`,
+    actionClass: 'task',
+    agentId: 'builder',
+    kind: 'task',
+    instruction: `Draft the deliverable for this at-risk promise to ${opts.counterparty}: "${opts.commitmentText}" (due ${dueStr}, miss-risk ${opts.riskScore}). Produce a concrete draft the user can review and send — not a plan, the actual artifact.`,
+    evidence: [`commitment:${opts.commitmentId}`, `risk:${opts.riskScore}`, ...opts.drivers.slice(0, 2)],
+    status: 'pending',
+    createdAt: Date.now(),
+    taskInput: { commitmentId: opts.commitmentId, rescueRisk: opts.riskScore },
+  };
+  all.push(proposal);
+  writeAll(all);
+  notifyProposalFiled(proposal);
+  return true;
+}
+
 export function listStrategyProposals(status?: string): StrategyProposal[] {
   const all = readAll();
   const filtered = status ? all.filter((p) => p.status === status) : all;
@@ -443,6 +484,9 @@ export function decideStrategyProposal(id: string, decision: 'approved' | 'dismi
   if (note) p.decisionNote = note.slice(0, 300);
   if (dispatchedTaskId) p.dispatchedTaskId = dispatchedTaskId;
   writeAll(all);
+  // Earned-autonomy ledger: executed/failed/dismissed move the class's
+  // trust level; bare 'approved' is neutral until the task resolves.
+  recordProposalOutcome(p, decision);
   return p;
 }
 
@@ -483,11 +527,13 @@ export function reconcileStrategyProposals(
       p.decidedAt = Date.now();
       changed++;
       try { onExecuted?.(p); } catch { /* requeue hook must never break reads */ }
+      recordProposalOutcome(p, 'executed');
     } else if (['failed', 'vetoed', 'cancelled'].includes(t.status)) {
       p.status = 'failed';
       p.decidedAt = Date.now();
       p.decisionNote = `task ${t.status}${t.error ? `: ${String(t.error).slice(0, 200)}` : ''}`;
       changed++;
+      recordProposalOutcome(p, 'failed');
     }
   }
   if (changed) writeAll(all);
@@ -560,9 +606,13 @@ export async function autoApproveSafeStrategyProposals(
       continue;
     }
 
-    // Safe action classes
+    // Safe action classes — now gated by the earned-autonomy ladder:
+    // a class only auto-approves while its track record holds level.
+    // NEVER_AUTO floor (message_send, devin_task, destructive ops)
+    // can never climb regardless of streaks.
     const safeClasses = new Set(['rule', 'prompt', 'eval', 'process', 'config', 'skill']);
-    const isSafe = safeClasses.has(p.actionClass.toLowerCase()) || p.title.startsWith('Investigate stale incident:');
+    const isSafe = (safeClasses.has(p.actionClass.toLowerCase()) || p.title.startsWith('Investigate stale incident:'))
+      && ladderAllows({ actionClass: p.actionClass, kind: p.kind, title: p.title });
 
     if (isSafe) {
       // Determine best agent dynamically

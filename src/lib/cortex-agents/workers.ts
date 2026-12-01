@@ -1105,6 +1105,13 @@ const radarSweep = makeRadarSweepWorker({
       return res.json();
     } catch { return null; }
   },
+  fetchSent: async () => {
+    try {
+      const res = await fetch(`${BASE}/api/cortex/gmail/live-sent`, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) return null;
+      return res.json();
+    } catch { return null; }
+  },
 });
 
 // Scraped engines treat a leading interrogative as the search term —
@@ -3663,6 +3670,31 @@ export function registerAgentWorkers(runtime: AgentRuntime) {
   for (const r of COGNITION_ROUTINES) {
     runtime.addRoutine({ agentId: r.agentId, kind: r.kind, title: r.title, input: r.input, everyMinutes: r.everyMinutes, enabled: true });
   }
+
+  // ── User-defined standing routines ──
+  // .cortex-runtime/user-routines.json — the operator (or Cortex herself
+  // via an approved proposal) can add standing sweeps without a code
+  // change. Schema: [{ agentId, kind, title, everyMinutes, input? }].
+  // Same dedupe + enabled semantics as code-seeded routines; malformed
+  // entries are skipped honestly, never crash registration.
+  try {
+    const uf = path.join(process.env.CORTEX_AGENTS_STATE_DIR || '.cortex-runtime', 'user-routines.json');
+    const userRoutines = JSON.parse(fs.readFileSync(uf, 'utf8'));
+    if (Array.isArray(userRoutines)) {
+      let added = 0;
+      for (const r of userRoutines.slice(0, 20)) {
+        if (!r || typeof r.agentId !== 'string' || typeof r.kind !== 'string' || typeof r.title !== 'string') continue;
+        const mins = Math.max(15, Math.min(10080, Number(r.everyMinutes) || 60));
+        runtime.addRoutine({
+          agentId: r.agentId, kind: r.kind, title: String(r.title).slice(0, 120),
+          input: r.input && typeof r.input === 'object' ? r.input : undefined,
+          everyMinutes: mins, enabled: r.enabled !== false,
+        });
+        added++;
+      }
+      if (added) console.log(`[cortex-agents] user-routines: ${added} standing routine(s) registered`);
+    }
+  } catch { /* absent or malformed file = no user routines, not an error */ }
   registerWardenWorker(runtime);
   runtime.registerWorker('strategist', makeStrategistWorker(runtime));
   runtime.registerWorker('brief', makeBriefWorker());

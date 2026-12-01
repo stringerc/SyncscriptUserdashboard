@@ -263,6 +263,18 @@ async function gatherBriefData(now: number): Promise<{ data: BriefData; raw: Rec
       });
     }
     coverage.push({ source: 'commitment-ledger', ok: cd.openCount > 0, note: cd.openCount ? `${cd.openCount} open` : 'no open commitments' });
+
+    // Risk layer: highest-scoring you-owe items surface even when the
+    // digest state alone wouldn't flag them (aging, congestion drivers).
+    const { riskStateLine } = await import('../cortex-agent/commitment-risk');
+    const risk = riskStateLine(now);
+    if (risk) {
+      const m = risk.match(/"([^"]+)" p=([\d.]+)/);
+      if (m) watchItems.push({
+        text: `Highest-risk promise: "${m[1]}" (miss-risk ${m[2]})`,
+        severity: 'warn',
+      });
+    }
   } catch {}
 
   // ── Greeting: anti-repeat via state file ──
