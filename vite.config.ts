@@ -2064,6 +2064,24 @@ function apiProxyPlugin(): Plugin {
       // failure evidence survive the 200-task in-memory eviction window.
       agentRuntime.setTaskFinishedHook((task, agent) => {
         archiveTask(task, agent?.name);
+        // Research return: when a user-facing research/probe task completes,
+        // surface a one-line finding so autonomous work comes back to chat
+        // instead of only landing in the archive. Rate-limited — findings
+        // batch into the ambient stream, never a storm.
+        try {
+          const RESEARCH_KINDS = new Set(['research', 'novelty_probe', 'agent_ideas', 'reddit_scan', 'github_trend_scan']);
+          if (task.status === 'completed' && RESEARCH_KINDS.has(task.kind)) {
+            const r: any = task.result;
+            const finding = String(
+              r?.summary || r?.finding || r?.text || r?.answer
+              || (typeof r === 'string' ? r : '')
+              || JSON.stringify(r ?? '')
+            ).replace(/\s+/g, ' ').trim().slice(0, 180);
+            if (finding.length >= 20 && !ambientRecentKind('research', 2 * 60 * 60 * 1000)) {
+              ambientPush('ambient', `Research returned (${task.kind}): "${String(task.title).slice(0, 80)}" — ${finding}`);
+            }
+          }
+        } catch { /* notification must never break the hook chain */ }
         try { socialToM.observe(task as any); } catch {}
         // Corrective-mission verification: a task carrying
         // input.correctiveFor just resolved — mark its goal+kind for
