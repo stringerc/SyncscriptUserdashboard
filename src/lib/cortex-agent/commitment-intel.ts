@@ -135,12 +135,16 @@ export function commitmentDigest(now = Date.now()): CommitmentDigest {
   return { youOwe, waitingOn, openCount: open.length, keptRate: null };
 }
 
-/** One-line state for prompts: "commitments: 2 you-owe (1 due soon), 3 waiting-on" */
+/** One-line state for prompts: "commitments: 2 you-owe (1 due soon), 3 waiting-on"
+ *  Names the most pressing you-owe item so compact-voice providers (the
+ *  1.5B verbalizer) can speak the actual promise, not just a count. */
 export function commitmentStateLine(now = Date.now()): string | null {
   const d = commitmentDigest(now);
   if (!d.openCount) return null;
   const pressing = d.youOwe.filter((c) => c.state !== 'open').length;
-  return `commitments: ${d.youOwe.length} you-owe${pressing ? ` (${pressing} overdue/due-soon)` : ''}, ${d.waitingOn.length} waiting-on-you, ${d.openCount} open total`;
+  const top = d.youOwe[0];
+  const named = top ? ` — top: "${top.text.slice(0, 60)}" → ${top.who}` : '';
+  return `commitments: ${d.youOwe.length} you-owe${pressing ? ` (${pressing} overdue/due-soon)` : ''}, ${d.waitingOn.length} waiting-on-you, ${d.openCount} open total${named}`;
 }
 
 /** they-owe commitments eligible for a follow-up nudge proposal. */

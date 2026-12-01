@@ -68,7 +68,12 @@ export function scoreCommitment(c: Commitment, now = Date.now(), cal: { title: s
   const drivers: string[] = [];
   let score = 0;
 
-  const direction = c.promiser === 'user' ? 'you_owe' : c.promisee === 'user' ? 'they_owe' : 'other';
+  // Direction must match commitmentDigest semantics: promisee='user' only
+  // counts as they_owe when the promiser is a real counterparty — an
+  // 'unknown' promiser is genuinely unknown, not a social debt.
+  const direction = c.promiser === 'user' ? 'you_owe'
+    : c.promisee === 'user' && c.promiser !== 'unknown' ? 'they_owe'
+    : 'other';
 
   // Time pressure — the dominant factor.
   if (c.dueAt) {

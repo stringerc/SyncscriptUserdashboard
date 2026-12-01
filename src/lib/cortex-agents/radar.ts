@@ -74,7 +74,7 @@ async function gatherSources(deps: {
     try {
       const sent = await deps.fetchSent();
       const threads: any[] = Array.isArray(sent?.threads) ? sent.threads : [];
-      const text = threads.slice(0, 25).map((t: any) =>
+      const text = threads.slice(0, 15).map((t: any) =>
         `TO ${t?.to || t?.recipient || 'unknown'} | ${t?.subject || ''} | ${t?.date || ''}\n${String(t?.snippet || '').slice(0, 600)}`
       ).join('\n---\n');
       out.push({
