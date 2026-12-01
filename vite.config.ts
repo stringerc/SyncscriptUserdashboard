@@ -3347,6 +3347,8 @@ function apiProxyPlugin(): Plugin {
         ].filter((p, i, a): p is NonNullable<typeof p> => !!p && a.indexOf(p) === i);
         if (!providerChain.length) return { ...NONE, why: 'no provider' };
         let res: any = null;
+        let activeProvider: any = null;
+        let activeKeys: string[] = [];
         for (const provider of providerChain) {
         const keyPool = provider.keys && provider.keys.length > 0 ? provider.keys : (provider.backupKey ? [provider.key, provider.backupKey] : [provider.key]);
         for (let keyIdx = 0; keyIdx < keyPool.length; keyIdx++) {
@@ -3385,7 +3387,7 @@ function apiProxyPlugin(): Plugin {
             break;
           }
         }
-        if (res && res.ok) break;
+        if (res && res.ok) { activeProvider = provider; activeKeys = keyPool; break; }
         res = null;
         }
         if (!res || !res.ok) return { ...NONE, why: `provider ${res?.status || 'error'}` };
@@ -3434,6 +3436,51 @@ function apiProxyPlugin(): Plugin {
           const voice = parsed?.voice === false ? false : true;
           const emotion = typeof parsed?.emotion === 'string' ? parsed.emotion.trim().toLowerCase().slice(0, 20) : undefined;
           let why = typeof parsed?.why === 'string' && parsed.why.trim() ? parsed.why.trim().slice(0, 140) : (result ? 'wanted to say it' : 'chose quiet');
+          // Self-Refine critic: on direct contact, one cold verification
+          // pass before commit — generate→verify→revise, bounded to a
+          // single revision. The critic is a separate judgment, not her
+          // own rationalization: it sees the proposal and may ship it,
+          // revise it, or flag silence as better. Uses the provider that
+          // actually served the generation; failure degrades to ship.
+          if (result && userSaid && activeProvider) {
+            try {
+              const critRes = await fetch(activeProvider.url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${activeKeys[0] || activeProvider.key}` },
+                body: JSON.stringify({
+                  model: activeProvider.model, temperature: 0.2, max_tokens: 1200,
+                  messages: [
+                    { role: 'system', content: 'You are Cortex\'s inner critic — a colder, separate judgment that verifies her inner-voice reply before it reaches him. Check ONLY real failures: does it engage what he actually said, is it honest rather than performed, is it the right length and register, does it claim anything she cannot know? Reply JSON only: {"ship":true|false,"issue":"<the real problem, or empty>","revisedSay":"<a better reply — required when ship=false and speech is still right; empty when silence is better>"}. Do not rewrite for style. If the reply is fine, ship it.' },
+                    { role: 'user', content: JSON.stringify({ heSaid: userSaid, herReasoning: rawReasoning.slice(0, 3000), proposedSay: result, proposedWhy: why, emotion }) },
+                  ],
+                }),
+                signal: AbortSignal.timeout(60000),
+              });
+              if (critRes.ok) {
+                const cd: any = await critRes.json();
+                const cmsg = cd?.choices?.[0]?.message || {};
+                const cc = String(cmsg.content || '');
+                const jm = cc.match(/\{[\s\S]*\}/);
+                const cv = jm ? JSON.parse(jm[0]) : null;
+                const proposedSay = result;
+                let revisedSay: string | null = null;
+                if (cv && cv.ship === false) {
+                  const rev = typeof cv.revisedSay === 'string' ? cv.revisedSay.trim() : '';
+                  if (rev.length > 3) revisedSay = rev.slice(0, 600);
+                }
+                persistDeliberation('self-expression-critique', {
+                  model: cd?.model || activeProvider.model, usage: usageOf(cd),
+                  reasoning: reasoningOf(cmsg), content: cc,
+                  ship: cv?.ship ?? null, issue: String(cv?.issue || '').slice(0, 300),
+                  proposedSay, said: revisedSay,
+                });
+                if (revisedSay) {
+                  result = revisedSay;
+                  why = `revised after self-critique (${String(cv?.issue || 'unspecified').slice(0, 80)})`;
+                }
+              }
+            } catch { }
+          }
           // Episodic future thinking: before a guarded-stance utterance
           // commits — or while a contested council motive is in play —
           // roll the candidate branches forward and keep the one with
@@ -3446,7 +3493,7 @@ function apiProxyPlugin(): Plugin {
           // chose quiet or speech in the expression pass itself — a
           // second rollout veto over a direct question reads as her
           // not answering at all. The evaluation still logs for audit.
-          if (stance || suppressedBids.length) {
+          if (stance || suppressedBids.length || userSaid) {
             try {
               const verdict = await getEpisodicFutureThinking().decide({
                 context: {
@@ -3471,13 +3518,14 @@ function apiProxyPlugin(): Plugin {
                 // council bid exists). Empty/failed response degrades
                 // honestly to the heuristic proxy inside the module.
                 scorer: async (prompt: string) => {
-                  for (const key of keyPool) {
+                  if (!activeProvider) return '';
+                  for (const key of activeKeys.length ? activeKeys : [activeProvider.key]) {
                     try {
-                      const r = await fetch(provider.url, {
+                      const r = await fetch(activeProvider.url, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
                         body: JSON.stringify({
-                          model: provider.model, temperature: 0.3, max_tokens: 900,
+                          model: activeProvider.model, temperature: 0.3, max_tokens: 900,
                           messages: [{ role: 'user', content: prompt }],
                         }),
                         signal: AbortSignal.timeout(60000),
@@ -4008,7 +4056,7 @@ function apiProxyPlugin(): Plugin {
       // which kinds of thinking run shallow, and write the lesson where her
       // next self-expression can read it. This is reflexion applied to her
       // cognition — she reviews HOW she thought, not just what she concluded.
-      const distillDeliberation = () => {
+      const distillDeliberation = async () => {
         try {
           const lines = fsSync.readFileSync(DELIB_FILE, 'utf8').split('\n').filter(Boolean).slice(-500);
           if (lines.length < 10) return;
@@ -4026,6 +4074,36 @@ function apiProxyPlugin(): Plugin {
             shallowRate: +(v.shallow / v.n).toFixed(2),
           })).sort((a, b) => a.avg - b.avg);
           const weakest = kinds[0];
+          // LLM judge pass: the heuristic measures structure; a reasoner
+          // measures meaning. Sample up to 6 traces across kinds and ask
+          // for calibrated 0-10 depth scores — stored beside the heuristic
+          // so divergence between them is itself measurable.
+          let llmJudgment: any = null;
+          try {
+            const sample: any[] = [];
+            const kinds = [...new Set(lines.map((l) => { try { return JSON.parse(l)?.kind || '?'; } catch { return '?'; } }))];
+            for (const k of kinds.slice(0, 6)) {
+              const hit = [...lines].reverse().find((l) => { try { return JSON.parse(l)?.kind === k; } catch { return false; } });
+              if (hit) sample.push(JSON.parse(hit));
+            }
+            if (sample.length) {
+              const judgeOut = await llmComplete(
+                'You are a strict judge of machine reasoning traces. Score each trace 0-10 for genuine deliberative depth: does it monitor the situation, weigh alternatives, use real evidence, admit uncertainty, and reach a decision — vs. reactive restatement or prompt-mechanics narration? Reply JSON only: {"scores":[{"i":0,"score":N,"oneLine":"<max 12 words>"},...]}.',
+                sample.map((r, i) => `TRACE ${i} [${r.kind}]:\n${String(r.reasoning || '').slice(0, 1500)}`).join('\n\n---\n\n'),
+                900,
+              );
+              const jm = judgeOut?.match(/\{[\s\S]*\}/);
+              const jv = jm ? JSON.parse(jm[0]) : null;
+              const scores = Array.isArray(jv?.scores) ? jv.scores.map((s: any) => Number(s?.score)).filter((n: number) => Number.isFinite(n)) : [];
+              if (scores.length) {
+                llmJudgment = {
+                  at: Date.now(), n: scores.length,
+                  avg: +(scores.reduce((a: number, b: number) => a + b, 0) / scores.length).toFixed(2),
+                  perTrace: sample.map((r, i) => ({ kind: r.kind, score: scores[i] ?? null })),
+                };
+              }
+            }
+          } catch { }
           let st: any = {};
           try { st = JSON.parse(fsSync.readFileSync(THINKING_QUALITY_FILE, 'utf8')); } catch { }
           st.sleepDigest = {
@@ -4034,6 +4112,7 @@ function apiProxyPlugin(): Plugin {
             lesson: weakest && weakest.avg < 4
               ? `Your ${weakest.kind} reasoning averaged ${weakest.avg}/10 depth — it restates mechanics instead of weighing alternatives. Think harder there or accept it is a reflex, not deliberation.`
               : 'Your reasoning depth is holding across kinds.',
+            llmJudgment,
           };
           fsSync.writeFileSync(THINKING_QUALITY_FILE, JSON.stringify(st));
         } catch { }
@@ -4042,7 +4121,7 @@ function apiProxyPlugin(): Plugin {
       const sleepWorkPass = async (ctx: { dreamNarratives: string[]; episodes: any[]; sleepCycle: number }) => {
         await Promise.allSettled([reviseBeliefs(ctx), calibrateSelf(ctx)]);
         distillFailureRules();
-        distillDeliberation();
+        await distillDeliberation();
         distillOutcomes();
         ingestExternalWork();
         buildLoraDataset(ctx.sleepCycle);

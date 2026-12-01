@@ -271,6 +271,65 @@ def tasks_from_jsonl(runtime: Path, min_confidence: float = 0.0):
         )
 
 
+def deliberations_from_jsonl(runtime: Path, max_rows: int = 300):
+    """Inner-voice deliberation traces -> prompt/completion rows.
+
+    self-expression records: completion is her chosen utterance (`said`),
+    prompt carries the situation (direct contact vs spontaneous) plus a
+    trimmed slice of her own reasoning as state — she learns to turn
+    deliberation into voice, not to recite chain-of-thought.
+    self-expression-critique records: completion is the revised reply,
+    prompt carries the proposal + the critic's issue — she learns
+    self-correction, the highest-value signal in the file.
+    """
+    n = 0
+    for _ln, d in jlines(runtime / "deliberation.jsonl") or []:
+        if not isinstance(d, dict) or n >= max_rows:
+            continue
+        kind = str(d.get("kind") or "")
+        said = str(d.get("said") or "").strip()
+        if kind == "self-expression" and said:
+            prompt = state_block(
+                channel="inner-voice",
+                direct=bool(d.get("direct")),
+                reasoningDepth=d.get("dscore"),
+                situation=("he spoke to her directly" if d.get("direct") else "she spoke first, unprompted"),
+                context="her own deliberation before speaking",
+            )
+            yield row(
+                f"{STATE_PREAMBLE}\n\nState — {prompt}\n\nWhat does she say?",
+                trim(said, 300),
+                "deliberation",
+                f"delib-{d.get('ts') or n}",
+                dscore=d.get("dscore"),
+                timestamp=d.get("ts"),
+            )
+            n += 1
+        elif kind == "self-expression-critique":
+            # Reconstruct the revision: the critique record stores the
+            # proposal; the NEXT self-expression record is not linkable,
+            # so train on proposal->issue awareness via completion = the
+            # issue-aware rewrite when present in `said`, else skip.
+            issue = str(d.get("issue") or "").strip()
+            proposed = str(d.get("proposedSay") or "").strip()
+            revised = said  # critique rows may carry the revised utterance in said
+            if proposed and revised and revised != proposed:
+                prompt = state_block(
+                    channel="inner-voice-critique",
+                    issue=trim(issue, 160),
+                    context="her inner critic flagged this reply before it reached him",
+                )
+                yield row(
+                    f"{STATE_PREAMBLE}\n\nState — {prompt}\n\nWhat should she say instead?",
+                    trim(revised, 300),
+                    "critique",
+                    f"crit-{d.get('ts') or n}",
+                    issue=issue[:160],
+                    timestamp=d.get("ts"),
+                )
+                n += 1
+
+
 # ── Driver ─────────────────────────────────────────────────────────────────
 
 
@@ -285,6 +344,9 @@ def main() -> int:
     ap.add_argument("--no-dreams", action="store_true")
     ap.add_argument("--no-findings", action="store_true")
     ap.add_argument("--no-tasks", action="store_true")
+    ap.add_argument("--no-deliberations", action="store_true")
+    ap.add_argument("--max-deliberations", type=int, default=300,
+                    help="cap deliberation/critique rows from deliberation.jsonl")
     ap.add_argument("--max-tasks", type=int, default=400,
                     help="cap task rows (archive is large; most recent N kept)")
     ap.add_argument("--holdout", type=float, default=0.15,
@@ -308,6 +370,8 @@ def main() -> int:
     if not args.no_tasks:
         tasks = list(tasks_from_jsonl(runtime))
         rows += tasks[-args.max_tasks:] if args.max_tasks else tasks
+    if not args.no_deliberations:
+        rows += list(deliberations_from_jsonl(runtime, args.max_deliberations))
 
     # Deterministic dedupe on (prompt, completion); keep first provenance.
     seen, deduped = set(), []
