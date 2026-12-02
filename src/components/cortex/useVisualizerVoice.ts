@@ -1869,10 +1869,15 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         }
       }
       // Token-cap truncation or mid-flight drop: the stream ended early, not
-      // complete. Continue the partial reply (cap 3 — the production-standard
-      // bound for output continuation) so she finishes her thought instead of
-      // stopping mid-sentence. Degenerate continuations (<30 chars) break early.
-      for (let cont = 0; cont < 3 && streamTruncated && !cancelled && !state.interruptRequested; cont++) {
+      // complete. Continue the partial reply so she finishes her thought.
+      // Industry caps continuation at 3 hops as a COST guard — we replace the
+      // count proxy with the real constraints: keep going while the model is
+      // still producing substantial new content, stop on degenerate output,
+      // repeated tails (stall), or a total-size budget. A genuinely long
+      // answer earns up to 6 hops; a loop dies at hop 1.
+      const MAX_CONTINUATIONS = 6;
+      const MAX_REPLY_CHARS = 48000;
+      for (let cont = 0; cont < MAX_CONTINUATIONS && streamTruncated && finalReply.length < MAX_REPLY_CHARS && !cancelled && !state.interruptRequested; cont++) {
         const tail = finalReply.slice(-600);
         historyRef.current.push({
           role: 'user',
@@ -1889,6 +1894,10 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         });
         const contText = cleanSpeech(stripResidualToolCalls(contReply));
         if (!contText || EMPTY_RESPONSE_RE.test(contText) || contText.length < 30) break;
+        // Stall guard: continuation opening by replaying the reply's tail is
+        // the model looping, not progressing — stop rather than speak a repeat.
+        const overlapProbe = contText.slice(0, 80).toLowerCase();
+        if (overlapProbe.length > 20 && finalReply.slice(-400).toLowerCase().includes(overlapProbe)) break;
         finalReply = `${finalReply} ${contText}`.replace(/\s+/g, ' ').trim();
       }
       return finalReply;
