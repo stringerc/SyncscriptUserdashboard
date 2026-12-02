@@ -168,7 +168,11 @@ Builds inject **`<!-- syncscript-build:&lt;sha&gt; -->`** in `index.html` and **
 - `TasksGoalsPage.tsx` 4,107 — ProjectsPage/TaskManagementSection/GoalManagementSection split possible (huge prop interfaces).
 - `CalendarEventsPage.tsx` 3,902 — view components (Day/Week/Month/Timeline/EventCard ~850 lines) extractable.
 - Skip: InteractiveWebsite/UserDashboard (figma-generated).
+- Session 5 (FINAL god-component pass): `CortexFoundryNav.tsx` 4,571 → 3,794 (+ `cortex-foundry-nav-ui.tsx` 146 palette/nav-kit + `cortex-foundry-nav-drawers.tsx` 766 — six render closures verbatim via scope-object pattern, SetStateAction typing). `CortexDemo.tsx` 4,985 → 3,458 (+ `cortex-demo-sections.tsx` 1,813 — six JSX sections verbatim: stream ticker, trace shelf, somatic/mission drawers, dream modal, workspace body). Commits d3ea2540, dccd05f2, 0506c4b3.
+- **Phase 3 god-component program COMPLETE**: every file ≤ ~4.9k→split; largest remaining component files are ProjectsOperatingSystem 4,928 / CortexFoundryNav 3,794 / CortexDemo 3,458 — all further splits need state-decomposition (custom hooks), not block moves.
+- Phase 5 untouched: a11y, virtualization, dead routes (needs real module-graph analysis — basename heuristic gives 397 false positives), branding.
+
 - Session 4: `CalendarEventsPage.tsx` 3,902 → 2,871 + `calendar-events-views.tsx` (543) — ALSO deleted ~660 lines dead views (Weekly/Month/Timeline/EventCard/getEventsForDate/getLegacyEventsForDate, superseded by calendar/*View + PrecisionDayView). `TasksGoalsPage.tsx` 4,107 → 1,600 + `tasks-goals-sections.tsx` (2,445) + `tasks-goals-shared.ts` (173: lazy tabs, due-date helpers, Task/TaskSubtaskItem types). Commits 1bc28406, 2d65daf6.
-- Remaining god-components: `CortexDemo.tsx` 4,985 and `CortexFoundryNav.tsx` 4,571 are BOTH single ~4.4k-line components — need inner render-closure → prop-threaded component decomposition (renderNewTaskDrawer/renderNewGoalDrawer/renderPipelineBody/renderPagesBody/renderComputersBody/renderVoiceBody in FoundryNav). Multi-hour surgical jobs, not block moves. Skip InteractiveWebsite/UserDashboard (figma).
+- Remaining god-components (SUPERSEDED — see session 5 below): `CortexDemo.tsx` 4,985 and `CortexFoundryNav.tsx` 4,571 are BOTH single ~4.4k-line components — need inner render-closure → prop-threaded component decomposition (renderNewTaskDrawer/renderNewGoalDrawer/renderPipelineBody/renderPagesBody/renderComputersBody/renderVoiceBody in FoundryNav). Multi-hour surgical jobs, not block moves. Skip InteractiveWebsite/UserDashboard (figma).
 
 
