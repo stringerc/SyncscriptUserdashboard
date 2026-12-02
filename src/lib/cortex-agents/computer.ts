@@ -44,8 +44,9 @@ const NAME_PREFIX = 'cortex-comp-';
 const IMAGE = 'cortex-computer:latest';
 const FALLBACK_IMAGE = process.env.CORTEX_COMPUTER_IMAGE || 'node:22-alpine';
 const BUILD_DIR = path.join(process.cwd(), 'deploy', 'computer-image');
-const MEM = '512m';
+const MEM = '2g';
 const CPUS = '0.5';
+const PIDS_LIMIT = '512';
 // Run containers as the HOST uid/gid: cap-drop ALL strips CAP_DAC_OVERRIDE,
 // so root inside can't write bind mounts owned by the host user (Oracle
 // hit exactly this — /workspace is uid-1001, container root got EACCES).
@@ -61,6 +62,7 @@ const DESK_PORT_SPAN = 200;
 
 export const COMPUTER_EXEC_KIND = 'computer_exec';
 export const COMPUTER_SHOT_KIND = 'computer_screenshot';
+export const COMPUTER_BROWSER_KIND = 'browser_exec';
 
 interface ComputerRecord { port: number; deskPort?: number; image: string; imageId?: string; createdAt: number; hasDesktop?: boolean }
 type PortMap = Record<string, ComputerRecord>;
@@ -185,7 +187,12 @@ export async function ensureComputer(agentId: string): Promise<{ ok: boolean; er
       const wrongUser = RUN_UID !== 0 && await docker(['inspect', '-f', '{{.Config.User}}', name], 10_000)
         .then((r) => r.ok && r.out.trim() !== `${RUN_UID}:${RUN_GID}`);
       const missingDesk = rec?.image === IMAGE && rec.hasDesktop !== false && !(await containerHasDesktop(name));
-      if (staleImage || wrongUser || (rec?.image === IMAGE && rec.hasDesktop !== false && missingDesk)) {
+      // c) containers created under the old 512m/128-pid budget can't run
+      //    chromium (fork-bomb guard starves the browser) → recreate
+      const limits = await docker(['inspect', '-f', '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}', name], 10_000);
+      const [pids, mem] = limits.ok ? limits.out.trim().split(/\s+/).map(Number) : [0, 0];
+      const tightLimits = (pids > 0 && pids < Number(PIDS_LIMIT)) || (mem > 0 && mem < 2 * 1024 * 1024 * 1024);
+      if (staleImage || wrongUser || tightLimits || (rec?.image === IMAGE && rec.hasDesktop !== false && missingDesk)) {
         await docker(['rm', '-f', name], 30_000);
         delete ports[agentId];
         savePorts(ports);
@@ -214,7 +221,7 @@ export async function ensureComputer(agentId: string): Promise<{ ok: boolean; er
     '--memory', MEM, '--cpus', CPUS,
     '--security-opt', 'no-new-privileges',
     '--cap-drop', 'ALL',
-    '--pids-limit', '128',
+    '--pids-limit', PIDS_LIMIT,
     '-e', 'HOME=/home/agent',
     '-e', 'DISPLAY=:0',
     '-u', `${RUN_UID}:${RUN_GID}`,
@@ -285,20 +292,73 @@ export function computerPort(agentId: string): number | null {
 
 /** Desktop (noVNC) endpoint: proxied URL for the Foundry live-desktop UI.
  *  Unlike the terminal this is a real GUI — mouse + keyboard work
- *  natively in the iframe, so "take control" is inherent. */
+ *  natively in the iframe, so "take control" is inherent. Waits briefly
+ *  for websockify so the first DESKTOP click doesn't land on a booting
+ *  desktop (Xvfb→fluxbox→x11vnc→websockify chain takes a few seconds). */
 export async function computerDesktop(agentId: string): Promise<{ ok: boolean; url?: string; port?: number; error?: string }> {
   const ensured = await ensureComputer(agentId);
   if (!ensured.ok) return { ok: false, error: ensured.error };
   if (!ensured.desktop) return { ok: false, error: 'computer image lacks the desktop stack — rebuild cortex-computer image' };
   const rec = loadPorts()[agentId];
   if (!rec?.deskPort) return { ok: false, error: 'no desktop port allocated' };
+  await waitForHttp(`http://127.0.0.1:${rec.deskPort}/vnc.html`, 12_000);
   return { ok: true, url: `/computer-desk/${agentId}/vnc.html?autoconnect=true&resize=scale`, port: rec.deskPort };
+}
+
+/** Poll a URL until it returns <500 or the deadline passes. Used to ride
+ *  out container service startup (websockify, ttyd, CDP). */
+async function waitForHttp(url: string, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(1500) });
+      if (r.status < 500) return true;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
 }
 
 /** Sync desk-port lookup for the WS upgrade handler. */
 export function computerDeskPort(agentId: string): number | null {
   const rec = loadPorts()[agentId];
   return rec?.image === IMAGE && rec.hasDesktop !== false ? (rec.deskPort ?? null) : null;
+}
+
+const CDP_PORT = 9223;
+
+/** Drive the in-computer chromium over CDP. Ensures a headed chromium
+ *  instance is running with remote debugging (persistent for the life of
+ *  the container), then runs the bundled browser-cdp.mjs driver.
+ *  spec: {action: nav|eval|text|shot|click|type|keys, ...} */
+export async function computerBrowserExec(agentId: string, spec: Record<string, unknown>): Promise<{ ok: boolean; result?: any; error?: string }> {
+  const ensured = await ensureComputer(agentId);
+  if (!ensured.ok) return { ok: false, error: ensured.error };
+  if (!ensured.desktop) return { ok: false, error: 'browser requires the cortex-computer image (chromium + CDP)' };
+  const name = containerName(agentId);
+  // Ensure CDP endpoint is live; launch chromium headed on Xvfb if not.
+  const probe = await docker(['exec', '-u', `${RUN_UID}:${RUN_GID}`, name, 'sh', '-c', `curl -sf -m 2 http://127.0.0.1:${CDP_PORT}/json/version >/dev/null && echo up || echo down`], 10_000);
+  if (!probe.ok || !probe.out.includes('up')) {
+    await computerExec(agentId,
+      `pkill -f 'remote-debugging-port=${CDP_PORT}' 2>/dev/null; ` +
+      // /home/agent is a persistent bind mount — a dead container's
+      // chromium leaves Singleton* locks that block relaunch.
+      `rm -f /home/agent/.chromium-profile/SingletonLock /home/agent/.chromium-profile/SingletonCookie /home/agent/.chromium-profile/SingletonSocket; ` +
+      `nohup chromium --remote-debugging-port=${CDP_PORT} --remote-allow-origins='*' ` +
+      `--user-data-dir=/home/agent/.chromium-profile --no-first-run --no-default-browser-check about:blank ` +
+      `>/tmp/chromium-cdp.log 2>&1 & ` +
+      `for i in $(seq 1 30); do curl -sf -m 1 http://127.0.0.1:${CDP_PORT}/json/version >/dev/null && exit 0; sleep 0.5; done; exit 1`,
+      30_000);
+  }
+  const specJson = JSON.stringify(spec).slice(0, 4000).replace(/'/g, `'\\''`);
+  const r = await computerExec(agentId, `node /usr/local/lib/cortex/browser-cdp.mjs '${specJson}'`, 50_000);
+  if (!r.ok) return { ok: false, error: `browser driver failed: ${(r.stderr || r.error || r.stdout || '').slice(0, 200)}` };
+  try {
+    const parsed = JSON.parse(String(r.stdout || '').trim().split('\n').pop() || '{}');
+    return { ok: parsed.ok !== false, result: parsed, error: parsed.ok === false ? parsed.error : undefined };
+  } catch {
+    return { ok: true, result: { raw: String(r.stdout || '').slice(0, 4000) } };
+  }
 }
 
 /** Screenshot the agent's desktop. scrot writes into /workspace (a host
@@ -386,6 +446,17 @@ DETERMINISTIC_TASKS[COMPUTER_SHOT_KIND] = async (ctx: AgentContext) => {
   // and the Foundry SCREEN view consume.
   return r.ok ? { ok: true, screenshot: { path: r.path, bytes: r.bytes } } : { error: r.error };
 };
+DETERMINISTIC_TASKS[COMPUTER_BROWSER_KIND] = async (ctx: AgentContext) => {
+  const agentId = String(ctx.task.agentId);
+  const spec = (ctx.task.input.spec && typeof ctx.task.input.spec === 'object') ? ctx.task.input.spec as Record<string, unknown>
+    : { action: String(ctx.task.input.action || 'text') };
+  // Allow top-level task-input fields to fill the spec (action/url/expr/selector/text).
+  for (const k of ['action', 'url', 'expr', 'selector', 'text', 'keys', 'timeoutMs']) {
+    if (ctx.task.input[k] !== undefined && spec[k] === undefined) (spec as any)[k] = ctx.task.input[k];
+  }
+  const r = await computerBrowserExec(agentId, spec);
+  return r.ok ? { ok: true, browser: r.result } : { error: r.error };
+};
 
 /** Compact prompt block — injected into agent planner prompts so models
  *  know their computer exists and how to see/drive it. Empty-ish honesty:
@@ -398,5 +469,6 @@ YOUR COMPUTER (per-agent sandbox — persistent across sessions):
 - Shell: task kind "computer_exec" {command} runs in your container (cwd /workspace, ~60s cap, 16KB output tail). Files in /workspace and /home/agent PERSIST.
 - GUI desktop: Xvfb + fluxbox + chromium on DISPLAY=:0. Drive it deterministically: xdotool (mouse/keyboard), scrot -o /workspace/shot.png, import -window root jpg:- | base64. DISPLAY is already set for exec.
 - Eyes: task kind "computer_screenshot" captures the screen → returns {path} — feed that path to see_image to actually LOOK at your desktop.
+- Browser: task kind "browser_exec" drives the in-computer chromium over CDP — {action:"nav",url} / {action:"eval",expr} / {action:"text"} / {action:"shot"} (→ /workspace/browser-shot.png) / {action:"click",selector} / {action:"type",selector,text} / {action:"keys",keys}. Real web browsing INSIDE your sandbox — no dependency on the user's Chrome.
 - You can also reach your computer from Foundry → COMPUTERS (live terminal + live desktop view for the operator).`;
 }

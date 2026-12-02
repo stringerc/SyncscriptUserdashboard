@@ -25,6 +25,12 @@ RUN set -eux; \
 COPY start-computer.sh /usr/local/bin/start-computer.sh
 RUN chmod +x /usr/local/bin/start-computer.sh
 
+# CDP browser driver + chromium wrapper (safe flags for unprivileged
+# containers; shadows /usr/bin/chromium via PATH order).
+COPY browser-cdp.mjs /usr/local/lib/cortex/browser-cdp.mjs
+COPY chromium-wrapper.sh /usr/local/bin/chromium
+RUN chmod +x /usr/local/bin/chromium /usr/local/lib/cortex/browser-cdp.mjs
+
 # Persistent per-agent home + workspace are bind-mounted by computer.ts.
 ENV HOME=/home/agent
 WORKDIR /home/agent
