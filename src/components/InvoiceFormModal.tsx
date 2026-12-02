@@ -171,6 +171,7 @@ export function InvoiceFormModal({ invoice, onClose, onSaved }: InvoiceFormModal
               <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-1.5">Recipient Email *</label>
               <input
                 type="email"
+                aria-label="Recipient email"
                 value={toEmail}
                 onChange={(e) => setToEmail(e.target.value)}
                 placeholder="client@company.com"
@@ -181,6 +182,7 @@ export function InvoiceFormModal({ invoice, onClose, onSaved }: InvoiceFormModal
               <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-1.5">Recipient Name</label>
               <input
                 type="text"
+                aria-label="Recipient name"
                 value={toName}
                 onChange={(e) => setToName(e.target.value)}
                 placeholder="John Smith / Acme Corp"
@@ -196,6 +198,7 @@ export function InvoiceFormModal({ invoice, onClose, onSaved }: InvoiceFormModal
               </label>
               <input
                 type="tel"
+                aria-label="Client phone"
                 value={toPhone}
                 onChange={(e) => setToPhone(e.target.value)}
                 placeholder="+15551234567"
@@ -247,6 +250,7 @@ export function InvoiceFormModal({ invoice, onClose, onSaved }: InvoiceFormModal
               {items.map((item, idx) => (
                 <div key={idx} className="flex items-center gap-2">
                   <input
+                    aria-label={`Line item ${idx + 1} description`}
                     value={item.description}
                     onChange={(e) => updateItem(idx, 'description', e.target.value)}
                     placeholder="Description"
@@ -254,6 +258,7 @@ export function InvoiceFormModal({ invoice, onClose, onSaved }: InvoiceFormModal
                   />
                   <input
                     type="number"
+                    aria-label={`Line item ${idx + 1} quantity`}
                     value={item.quantity}
                     onChange={(e) => updateItem(idx, 'quantity', parseInt(e.target.value) || 1)}
                     min={1}
@@ -264,6 +269,7 @@ export function InvoiceFormModal({ invoice, onClose, onSaved }: InvoiceFormModal
                     <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500 text-sm">$</span>
                     <input
                       type="number"
+                      aria-label={`Line item ${idx + 1} unit price`}
                       value={item.unit_price || ''}
                       onChange={(e) => updateItem(idx, 'unit_price', parseFloat(e.target.value) || 0)}
                       min={0}
@@ -287,6 +293,7 @@ export function InvoiceFormModal({ invoice, onClose, onSaved }: InvoiceFormModal
               <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-1.5">Tax Rate (%)</label>
               <input
                 type="number"
+                aria-label="Tax rate percent"
                 value={taxPercent || ''}
                 onChange={(e) => setTaxPercent(parseFloat(e.target.value) || 0)}
                 min={0}
@@ -300,6 +307,7 @@ export function InvoiceFormModal({ invoice, onClose, onSaved }: InvoiceFormModal
               <label className="block text-xs font-medium text-gray-400 uppercase tracking-wider mb-1.5">Due Date</label>
               <input
                 type="date"
+                aria-label="Invoice due date"
                 value={dueDate}
                 onChange={(e) => setDueDate(e.target.value)}
                 className="w-full bg-[#1e2128] border border-gray-700 rounded-lg px-3 py-2 text-sm text-white focus:border-purple-500/50 focus:outline-none"

@@ -54,6 +54,7 @@ export function renderNewTaskDrawer(s: any) {
 
       <input
         type="text"
+        aria-label="Task description"
         placeholder="Task description / operational goal…"
         value={newTaskTitle}
         onChange={(e) => setNewTaskTitle(e.target.value)}
@@ -169,6 +170,7 @@ export function renderNewTaskDrawer(s: any) {
         <div style={{ display: 'flex', gap: 4 }}>
           <input
             type="text"
+            aria-label="Add task step"
             placeholder="add a step…"
             value={newTaskStepInput}
             onChange={(e) => setNewTaskStepInput(e.target.value)}
@@ -276,6 +278,7 @@ export function renderNewGoalDrawer(s: any) {
 
       <input
         type="text"
+        aria-label="Goal objective"
         placeholder="Goal objective (e.g. Master neural rendering, Run half-marathon)…"
         value={newGoalTitle}
         onChange={(e) => setNewGoalTitle(e.target.value)}
@@ -339,7 +342,7 @@ export function renderNewGoalDrawer(s: any) {
           </div>
         ))}
         <div style={{ display: 'flex', gap: 4 }}>
-          <input type="text" placeholder="add a step…" value={newGoalStepInput}
+          <input type="text" aria-label="Add goal step" placeholder="add a step…" value={newGoalStepInput}
             onChange={(e) => setNewGoalStepInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { const v = newGoalStepInput.trim(); if (v) { setNewGoalSteps(prev => [...prev, v]); setNewGoalStepInput(''); } } }}
             style={{ flex: 1, background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(125,211,252,0.25)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none' }} />
@@ -364,7 +367,7 @@ export function renderNewGoalDrawer(s: any) {
           </div>
         ))}
         <div style={{ display: 'flex', gap: 4 }}>
-          <input type="text" placeholder="resource name / link…" value={newGoalResInput}
+          <input type="text" aria-label="Add goal resource" placeholder="resource name / link…" value={newGoalResInput}
             onChange={(e) => setNewGoalResInput(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') { const v = newGoalResInput.trim(); if (v) { setNewGoalResources(prev => [...prev, v]); setNewGoalResInput(''); } } }}
             style={{ flex: 1, background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(167,139,250,0.25)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none' }} />
@@ -681,12 +684,12 @@ export function renderComputersBody(s: any) {
         <div style={{ border: '1px solid rgba(148,163,184,0.2)', borderRadius: 3, padding: '7px 10px', marginTop: 4 }}>
           <div style={{ fontSize: 8.5, color: DIM, marginBottom: 5 }}>ONE-SHOT EXEC (governed task · cwd=/workspace):</div>
           <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-            <select value={execAgent} onChange={(e) => setExecAgent(e.target.value)}
+            <select aria-label="Execution agent" value={execAgent} onChange={(e) => setExecAgent(e.target.value)}
               style={{ background: 'rgba(0,0,0,0.4)', border: '1px solid rgba(148,163,184,0.3)', borderRadius: 3, color: INK, fontFamily: MONO, fontSize: 9.5, padding: '4px 6px' }}>
               <option value="">agent…</option>
               {fleetAgents.map((id: string) => <option key={id} value={id}>{id}</option>)}
             </select>
-            <input value={execCmd} onChange={(e) => setExecCmd(e.target.value)}
+            <input aria-label="Command to execute" value={execCmd} onChange={(e) => setExecCmd(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') runComputerExec(); }}
               placeholder="command — e.g. uname -a"
               style={{ flex: 1, background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, color: INK, fontFamily: MONO, fontSize: 10, padding: '5px 8px', outline: 'none' }}

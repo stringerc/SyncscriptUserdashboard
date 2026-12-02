@@ -1896,6 +1896,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             </div>
             <input
               type="text"
+              aria-label="Scenario topic"
               placeholder="e.g. Switch runtime authentication tokens to Ed25519 signatures"
               value={simTopic}
               onChange={(e) => setSimTopic(e.target.value)}
@@ -1908,6 +1909,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             />
             <input
               type="text"
+              aria-label="Scenario context"
               placeholder="Optional context / deployment scope (e.g. affect all API gateways)"
               value={simContext}
               onChange={(e) => setSimContext(e.target.value)}
@@ -2031,6 +2033,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             <div style={{ display: 'flex', gap: 6 }}>
               <input
                 type="text"
+                aria-label="Competitor domain or URL"
                 placeholder="Enter domain or URL (e.g. linear.app, cursor.com, notion.so)"
                 value={reconTarget}
                 onChange={(e) => setReconTarget(e.target.value)}
@@ -3277,7 +3280,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         {/* NEW MISSION — crew-scheduled block, dispatches to agent when due */}
                         <div style={{ border: '1px solid rgba(251,191,36,0.3)', borderRadius: 3, padding: '6px 8px', marginBottom: 6, background: 'rgba(251,191,36,0.03)' }}>
                           <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.18em', color: '#fbbf24', marginBottom: 4 }}>+ NEW MISSION</div>
-                          <input value={missionTitle} onChange={(e) => setMissionTitle(e.target.value)}
+                          <input aria-label="Mission objective" value={missionTitle} onChange={(e) => setMissionTitle(e.target.value)}
                             onKeyDown={(e) => { if (e.key === 'Enter') addMissionBlock(); }}
                             placeholder="mission objective…"
                             style={{ width: '100%', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(251,191,36,0.3)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none', marginBottom: 4, boxSizing: 'border-box' }} />
@@ -3497,11 +3500,11 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         {planItems === null && empty('LOADING…')}
                         {vPlanItems.map((i: any) => (
                           <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', borderBottom: '1px solid rgba(148,163,184,0.06)' }}>
-                            <input type="checkbox" checked={!!i.done} onChange={() => planApi({ action: 'upsert', id: i.id, done: !i.done })} style={{ accentColor: '#34d399' }} />
+                            <input type="checkbox" aria-label="Mark plan item done" checked={!!i.done} onChange={() => planApi({ action: 'upsert', id: i.id, done: !i.done })} style={{ accentColor: '#34d399' }} />
                             <span style={{ fontSize: 8, color: i.kind === 'initiative' ? '#fbbf24' : '#67e8f9', minWidth: 56 }}>{i.kind === 'initiative' ? 'INIT' : 'TASK'}</span>
                             <span style={{ flex: 1, fontSize: 9.5, color: INK, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: i.done ? 'line-through' : 'none', opacity: i.done ? 0.5 : 1 }}>{i.title}</span>
                             {typeof i.dueDate === 'number' && (
-                              <input type="date" value={(() => { const d = new Date(i.dueDate); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}
+                              <input type="date" aria-label="Plan item due date" value={(() => { const d = new Date(i.dueDate); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}
                                 onChange={(e) => planApi({ action: 'upsert', id: i.id, dueDate: e.target.value ? new Date(`${e.target.value}T09:00:00`).getTime() : null })}
                                 style={{ background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: DIM, fontFamily: MONO, fontSize: 8, padding: '1px 3px', borderRadius: 2, outline: 'none', width: 92 }} />
                             )}
@@ -3512,11 +3515,11 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         {planItems !== null && !vPlanItems.length && empty('NO PLAN ITEMS YET — ADD ONE BELOW')}
                         {/* add form */}
                         <div style={{ display: 'flex', gap: 4, marginTop: 5, flexWrap: 'wrap' }}>
-                          <input value={planItemTitle} onChange={(e) => setPlanItemTitle(e.target.value)}
+                          <input aria-label="New plan item" value={planItemTitle} onChange={(e) => setPlanItemTitle(e.target.value)}
                             onKeyDown={(e) => { if (e.key === 'Enter') addPlanItem(); }}
                             placeholder="plan item…" autoFocus={false}
                             style={{ flex: '1 1 140px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(52,211,153,0.3)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none' }} />
-                          <select value={planItemKind} onChange={(e) => setPlanItemKind(e.target.value as any)}
+                          <select aria-label="Plan item kind" value={planItemKind} onChange={(e) => setPlanItemKind(e.target.value as any)}
                             style={{ background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: DIM, fontFamily: MONO, fontSize: 8, borderRadius: 2, outline: 'none' }}>
                             <option value="task">TASK</option>
                             <option value="initiative">INITIATIVE</option>
