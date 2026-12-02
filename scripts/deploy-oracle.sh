@@ -17,6 +17,8 @@ rsync -az --delete \
   --exclude '.DS_Store' \
   --exclude 'tools/**/.venv' --exclude 'tools/**/node_modules' \
   --exclude '**/__pycache__' --exclude '*.pyc' \
+  --exclude 'adapters/' --exclude '.audit-shots/' \
+  --exclude 'integrations/engram_translator/perf_results/' \
   -e ssh ./ oracle:/opt/cortex-runtime/
 
 ssh oracle 'sudo -n systemctl restart cortex-runtime.service && sleep 5 && systemctl is-active cortex-runtime.service && curl -s -o /dev/null -w "oracle:5174 -> %{http_code}\n" http://127.0.0.1:5174/ && df -h / | tail -1'
