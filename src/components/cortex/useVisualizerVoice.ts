@@ -1190,6 +1190,10 @@ interface StreamOpts {
   /** Server flagged the stream as truncated ('length' = token cap, 'drop' =
    *  mid-flight death) — the reply ended early, not complete. */
   onTruncated?: (kind: string) => void;
+  /** Any SSE data frame arrived (token, reasoning, ping, tool_step) — liveness
+   *  signal distinct from spoken progress; keeps turn deadlines honest during
+   *  long tool executions where no sentences are produced. */
+  onActivity?: () => void;
 }
 
 /** nexus-guest SSE stream → accumulated text; sentences fire as they complete. */
@@ -1277,6 +1281,7 @@ async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<str
       const t = line.trim();
       if (!t.startsWith('data:')) continue;
       lastTokenAt = Date.now();
+      opts.onActivity?.();
       const payload = t.slice(5).trim();
       if (payload === '[DONE]') continue;
       let token = '';
@@ -1746,6 +1751,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         onSentence: speakUnlessEmpty,
         onReasoning,
         onTruncated: onStreamTruncated,
+        onActivity: touchProgress,
       });
       for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
         if (state.interruptRequested || cancelled) break;
@@ -1837,6 +1843,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           onSentence: speakUnlessEmpty,
           onReasoning,
           onTruncated: onStreamTruncated,
+          onActivity: touchProgress,
         });
       }
       vsRef.current.finishStreaming();
@@ -1852,6 +1859,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           systemSuffix: sysSuffix,
           onSentence: speakUnlessEmpty,
           onTruncated: onStreamTruncated,
+          onActivity: touchProgress,
         });
         finalReply = cleanSpeech(stripResidualToolCalls(retry));
         if (!finalReply || EMPTY_RESPONSE_RE.test(finalReply)) {
@@ -1877,6 +1885,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           onSentence: speakUnlessEmpty,
           onReasoning,
           onTruncated: onStreamTruncated,
+          onActivity: touchProgress,
         });
         const contText = cleanSpeech(stripResidualToolCalls(contReply));
         if (!contText || EMPTY_RESPONSE_RE.test(contText) || contText.length < 30) break;
@@ -2472,7 +2481,11 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       // Abort at 90s; the catch speaks an honest timeout instead of hanging
       // the queue behind a stuck turnInFlight.
       const TURN_DEADLINE_MS = 90000;
-      const MAX_TURN_MS = 200000;
+      // Absolute cap must exceed the server's agentic budget (maxLoopMs 360s
+      // + synthesis/gate margin) — a shorter client cap aborts turns the
+      // server was still legitimately finishing, wasting all that work. The
+      // real failure detector is the 20s dead-air check below, not this cap.
+      const MAX_TURN_MS = 420000;
       const turnStartAt = Date.now();
       let turnDeadline: ReturnType<typeof setTimeout> | undefined;
       const armDeadline = () => {
