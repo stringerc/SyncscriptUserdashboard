@@ -164,8 +164,15 @@ async function containerHasDesktop(name: string): Promise<boolean> {
   return r.ok && /"6080\/tcp"/.test(r.out);
 }
 
+/** Agent ids become docker names AND host path segments — whitelist them
+ *  so '..' or separators can't escape the per-agent directory. */
+const AGENT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
+
 /** Ensure the agent's computer container exists and is running. */
 export async function ensureComputer(agentId: string): Promise<{ ok: boolean; error?: string; created?: boolean; terminal?: boolean; desktop?: boolean }> {
+  if (!AGENT_ID_RE.test(String(agentId || ''))) {
+    return { ok: false, error: `invalid agentId: ${String(agentId).slice(0, 40)}` };
+  }
   const name = containerName(agentId);
   const ports = loadPorts();
   const inspect = await docker(['inspect', '-f', '{{.State.Running}}', name]);
@@ -357,8 +364,20 @@ export async function computerBrowserExec(agentId: string, spec: Record<string, 
       `for i in $(seq 1 60); do curl -sf -m 1 http://127.0.0.1:${CDP_PORT}/json/version >/dev/null && exit 0; sleep 0.5; done; exit 1`,
       45_000);
   }
-  const specJson = JSON.stringify(spec).slice(0, 4000).replace(/'/g, `'\\''`);
-  const r = await computerExec(agentId, `node /usr/local/lib/cortex/browser-cdp.mjs '${specJson}'`, 50_000);
+  // Spec travels via file, not argv — JSON can exceed shell arg limits and
+  // naive quoting truncates mid-string. computerExec caps commands at 4000
+  // chars, so large specs are written in base64 chunks then decoded.
+  const specJson = JSON.stringify(spec).slice(0, 48_000);
+  const specB64 = Buffer.from(specJson, 'utf8').toString('base64');
+  const specPath = `/tmp/cortex-bspec-${agentId}.json`;
+  await computerExec(agentId, `rm -f ${specPath}.b64`, 10_000);
+  for (let i = 0; i < specB64.length; i += 3000) {
+    const w = await computerExec(agentId, `printf '%s' '${specB64.slice(i, i + 3000)}' >> ${specPath}.b64`, 15_000);
+    if (!w.ok) return { ok: false, error: `spec write failed: ${(w.stderr || w.error || '').slice(0, 120)}` };
+  }
+  const dec = await computerExec(agentId, `base64 -d ${specPath}.b64 > ${specPath} && rm -f ${specPath}.b64`, 15_000);
+  if (!dec.ok) return { ok: false, error: `spec decode failed: ${(dec.stderr || dec.error || '').slice(0, 120)}` };
+  const r = await computerExec(agentId, `node /usr/local/lib/cortex/browser-cdp.mjs ${specPath}`, 50_000);
   if (!r.ok) return { ok: false, error: `browser driver failed: ${(r.stderr || r.error || r.stdout || '').slice(0, 200)}` };
   try {
     const parsed = JSON.parse(String(r.stdout || '').trim().split('\n').pop() || '{}');

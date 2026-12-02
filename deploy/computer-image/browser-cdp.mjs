@@ -17,7 +17,11 @@
  *   {"action":"keys","keys":"Enter"}       → raw KeyEvent via Input.dispatchKeyEvent
  */
 
-const SPEC = JSON.parse(process.argv[2] || '{}');
+// Spec arrives as a file path (preferred — argv-safe for large specs)
+// or inline JSON (legacy). File path: argv[2] exists on disk.
+import { readFileSync, existsSync } from 'node:fs';
+const arg = process.argv[2] || '{}';
+const SPEC = JSON.parse(existsSync(arg) ? readFileSync(arg, 'utf8') : arg);
 const CDP_HTTP = process.env.CDP_HTTP || 'http://127.0.0.1:9223';
 const ACTION_TIMEOUT_MS = Math.min(45000, Math.max(3000, Number(SPEC.timeoutMs) || 30000));
 
