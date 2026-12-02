@@ -1216,7 +1216,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             style={{
               background: active ? 'rgba(167,139,250,0.2)' : 'none',
               border: `1px solid ${active ? 'rgba(167,139,250,0.6)' : 'rgba(148,163,184,0.16)'}`,
-              color: active ? '#c4b5fd' : DIM,
+              color: active ? 'var(--ss-violet-light)' : DIM,
               fontFamily: MONO, fontSize: 8, padding: '1px 6px', borderRadius: 2,
               cursor: 'pointer', letterSpacing: '0.1em',
             }}
@@ -1276,7 +1276,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 padding: '9px 3px', cursor: 'pointer',
                 background: active ? 'rgba(56,189,248,0.14)' : 'rgba(4,8,18,0.72)',
                 border: `1px solid ${active ? 'rgba(56,189,248,0.55)' : 'rgba(103,232,249,0.16)'}`,
-                borderRadius: 3, color: active ? '#7dd3fc' : 'rgba(165,243,252,0.65)',
+                borderRadius: 3, color: active ? 'var(--ss-accent-light)' : 'rgba(165,243,252,0.65)',
               }}
             >
               <span style={{ fontSize: 19, lineHeight: 1 }}>{n.glyph}</span>
@@ -1313,7 +1313,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                     padding: '2px 8px', borderRadius: 3,
                     border: '1px solid rgba(103,232,249,0.4)',
                     background: modelRefresh.busy ? 'rgba(103,232,249,0.08)' : 'rgba(103,232,249,0.14)',
-                    color: '#67e8f9', opacity: modelRefresh.busy ? 0.6 : 1,
+                    color: 'var(--ss-accent-bright)', opacity: modelRefresh.busy ? 0.6 : 1,
                   }}
                 >
                   {modelRefresh.busy ? 'SCANNING…' : '↻ RESCAN'}
@@ -1322,10 +1322,10 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             }
           >
             {modelRefresh.note && (
-              <div style={{ fontSize: 8.5, color: '#67e8f9', marginBottom: 6 }}>{modelRefresh.note}</div>
+              <div style={{ fontSize: 8.5, color: 'var(--ss-accent-bright)', marginBottom: 6 }}>{modelRefresh.note}</div>
             )}
             {/* ── Agent → model pin table ── */}
-            <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.2em', color: '#67e8f9', marginBottom: 5 }}>AGENT MODEL PINS</div>
+            <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-accent-bright)', marginBottom: 5 }}>AGENT MODEL PINS</div>
             <div style={{ maxHeight: 180, overflowY: 'auto', marginBottom: 10 }}>
               {agents.map((a: any) => {
                 const pin = a.modelPin || {};
@@ -1334,8 +1334,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 return (
                   <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2.5px 0', borderBottom: '1px solid rgba(148,163,184,0.07)' }}>
                     <Lamp status={a.status === 'running' || a.status === 'active' ? 'running' : 'idle'} />
-                    <span style={{ fontSize: 9.5, fontWeight: 700, color: '#e2e8f0', width: 92, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{String(a.name || a.id).toUpperCase()}</span>
-                    <span style={{ fontSize: 8.5, color: '#38bdf8', width: 52 }}>{tier.toUpperCase()}</span>
+                    <span style={{ fontSize: 9.5, fontWeight: 700, color: 'var(--ss-text-primary)', width: 92, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{String(a.name || a.id).toUpperCase()}</span>
+                    <span style={{ fontSize: 8.5, color: 'var(--ss-accent)', width: 52 }}>{tier.toUpperCase()}</span>
                     <span style={{ fontSize: 8, color: DIM, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={routed || ''}>
                       {routed ? `→ ${routed}` : 'tier-routed'}
                       {pin.excludeProviders?.length ? ` · excl:${pin.excludeProviders.join(',')}` : ''}
@@ -1348,7 +1348,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             {/* ── NIM key pool ── */}
             {nim && (
               <>
-                <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.2em', color: '#67e8f9', marginBottom: 5 }}>
+                <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-accent-bright)', marginBottom: 5 }}>
                   NVIDIA NIM KEY POOL — {nim.keyCount} KEYS
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(nim.keyCount, 1)}, 1fr)`, gap: 6, marginBottom: 6 }}>
@@ -1362,16 +1362,16 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         title={`Show models served by ${k.label}`}
                         style={{
                           padding: '6px 8px', borderRadius: 3, cursor: 'pointer', textAlign: 'left',
-                          border: `1px solid ${active ? '#67e8f9' : keyStateColor(k.state) === DIM ? 'rgba(148,163,184,0.2)' : keyStateColor(k.state) + '66'}`,
+                          border: `1px solid ${active ? 'var(--ss-accent-bright)' : keyStateColor(k.state) === DIM ? 'rgba(148,163,184,0.2)' : keyStateColor(k.state) + '66'}`,
                           background: active ? 'rgba(103,232,249,0.16)' : 'rgba(15,23,42,0.6)',
                         }}
                       >
-                        <div style={{ fontSize: 10, fontWeight: 800, color: active ? '#a5f3fc' : keyStateColor(k.state), letterSpacing: '0.08em' }}>{k.label}{active ? ' ◄' : ''}</div>
+                        <div style={{ fontSize: 10, fontWeight: 800, color: active ? 'var(--ss-accent-pale)' : keyStateColor(k.state), letterSpacing: '0.08em' }}>{k.label}{active ? ' ◄' : ''}</div>
                         <div style={{ fontSize: 8, color: DIM, marginTop: 2 }}>
                           {k.state === 'unused' ? 'never served' : `${k.serves} serves`}
                           {k.impliedFails > 0 ? ` · ${k.impliedFails} implied fails` : ''}
                         </div>
-                        <div style={{ fontSize: 7.5, color: active ? '#67e8f9' : DIM, marginTop: 2 }}>
+                        <div style={{ fontSize: 7.5, color: active ? 'var(--ss-accent-bright)' : DIM, marginTop: 2 }}>
                           {servedCount} model{servedCount === 1 ? '' : 's'} served
                         </div>
                         <div style={{ marginTop: 4 }}>
@@ -1385,7 +1385,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                 style={{
                                   fontSize: 7.5, fontWeight: 800, letterSpacing: '0.1em', cursor: running ? 'wait' : 'pointer',
                                   padding: '1px 6px', borderRadius: 2,
-                                  border: '1px solid rgba(52,211,153,0.4)', background: 'rgba(52,211,153,0.1)', color: '#34d399',
+                                  border: '1px solid rgba(52,211,153,0.4)', background: 'rgba(52,211,153,0.1)', color: 'var(--ss-success)',
                                   opacity: running ? 0.6 : 1,
                                 }}
                               >
@@ -1406,12 +1406,12 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 <div style={{ fontSize: 8, color: DIM, marginBottom: 8 }}>
                   pool: {nim.pool.probes} probes · {nim.pool.failures} failures
                   {nim.keys.some((k: any) => k.state !== 'ok' && k.state !== 'unused') && (
-                    <span style={{ color: '#fbbf24' }}> — strained keys reduce effective pool depth</span>
+                    <span style={{ color: 'var(--ss-warning)' }}> — strained keys reduce effective pool depth</span>
                   )}
                 </div>
 
                 {/* ── NIM models × serving key ── */}
-                <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.2em', color: '#67e8f9', marginBottom: 5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-accent-bright)', marginBottom: 5, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span>
                     NIM MODELS — {nimKeyFilter == null ? `${nim.models.length} ROUTABLE` : `${nim.models.filter((m: any) => m.servedByKey === nimKeyFilter).length} VIA ${nim.keys[nimKeyFilter]?.label ?? `KEY ${nimKeyFilter + 1}`} ▸ click key again to clear`}
                   </span>
@@ -1435,15 +1435,15 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         return <span style={{ fontSize: 8, fontWeight: 800, color: cls.c, width: 12 }} title={cls.t}>{cls.g}</span>;
                       })()}
                       <span style={{ fontSize: 8, fontWeight: 800, color: statusColor(m.status), width: 52 }}>{(m.status || '?').toUpperCase()}</span>
-                      <span style={{ fontSize: 8.5, color: '#cbd5e1', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={m.id}>{m.id}</span>
+                      <span style={{ fontSize: 8.5, color: 'var(--ss-text-cool)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={m.id}>{m.id}</span>
                       {m.servedByKey != null && (
-                        <span style={{ fontSize: 8, fontWeight: 800, color: '#67e8f9' }}>KEY {m.servedByKey + 1}</span>
+                        <span style={{ fontSize: 8, fontWeight: 800, color: 'var(--ss-accent-bright)' }}>KEY {m.servedByKey + 1}</span>
                       )}
                       {m.latencyMsP50 != null && (
                         <span style={{ fontSize: 8, color: DIM }}>{Math.round(m.latencyMsP50)}ms</span>
                       )}
                       {(m.consecutiveFailures ?? 0) > 0 && (
-                        <span style={{ fontSize: 8, color: '#f87171' }}>×{m.consecutiveFailures}</span>
+                        <span style={{ fontSize: 8, color: 'var(--ss-danger)' }}>×{m.consecutiveFailures}</span>
                       )}
                     </div>
                       );
@@ -1453,14 +1453,14 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 {/* ── NIM full catalog: every NIM on build.nvidia.com ── */}
                 {nim.catalogAll?.length > 0 && (
                   <>
-                    <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.2em', color: '#67e8f9', margin: '10px 0 5px' }}>
+                    <div style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-accent-bright)', margin: '10px 0 5px' }}>
                       NIM FULL CATALOG — {nim.catalogAll.length} NIMS · {nim.catalogChatCount ?? '?'} API-EXPOSED
                     </div>
                     <div style={{ maxHeight: 200, overflowY: 'auto' }}>
                       {nim.catalogAll.map((c: any) => (
                         <div key={c.slug} style={{ display: 'flex', alignItems: 'center', gap: 7, padding: '2px 0', borderBottom: '1px solid rgba(148,163,184,0.05)' }}>
-                          <span style={{ fontSize: 8, fontWeight: 800, color: c.chat ? '#34d399' : DIM, width: 44 }} title={c.chat ? 'served on integrate.api.nvidia.com' : 'build.nvidia.com page only — downloadable/self-host or specialized endpoint'}>{c.chat ? 'API' : 'NIM'}</span>
-                          <span style={{ fontSize: 8.5, color: '#cbd5e1', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={c.desc}>{c.name}</span>
+                          <span style={{ fontSize: 8, fontWeight: 800, color: c.chat ? 'var(--ss-success)' : DIM, width: 44 }} title={c.chat ? 'served on integrate.api.nvidia.com' : 'build.nvidia.com page only — downloadable/self-host or specialized endpoint'}>{c.chat ? 'API' : 'NIM'}</span>
+                          <span style={{ fontSize: 8.5, color: 'var(--ss-text-cool)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={c.desc}>{c.name}</span>
                           <span style={{ fontSize: 7.5, color: DIM }}>{c.slug}</span>
                         </div>
                       ))}
@@ -1483,8 +1483,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               onClick={() => setShowNewTask((prev) => !prev)}
               style={{
                 background: showNewTask ? 'rgba(52,211,153,0.3)' : 'rgba(52,211,153,0.15)',
-                border: '1px solid #34d399',
-                color: '#6ee7b7',
+                border: '1px solid var(--ss-success)',
+                color: 'var(--ss-success-light)',
                 fontFamily: MONO,
                 fontSize: 8.5,
                 fontWeight: 800,
@@ -1500,12 +1500,12 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               <span>+</span> NEW TASK
             </button>
             <span style={{ width: 4 }} />
-            <button onClick={() => setTaskSource('all')} style={{ background: taskSource === 'all' ? 'rgba(52,211,153,0.14)' : 'none', border: `1px solid ${taskSource === 'all' ? 'rgba(52,211,153,0.5)' : 'rgba(103,232,249,0.16)'}`, color: taskSource === 'all' ? '#6ee7b7' : DIM, fontFamily: MONO, fontSize: 8.5, padding: '1px 6px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>ALL</button>
-            <button onClick={() => setTaskSource('agents')} style={{ background: taskSource === 'agents' ? 'rgba(56,189,248,0.16)' : 'none', border: `1px solid ${taskSource === 'agents' ? 'rgba(56,189,248,0.55)' : 'rgba(103,232,249,0.16)'}`, color: taskSource === 'agents' ? '#7dd3fc' : DIM, fontFamily: MONO, fontSize: 8.5, padding: '1px 6px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>AGENTS</button>
-            <button onClick={() => setTaskSource('user')} style={{ background: taskSource === 'user' ? 'rgba(251,191,36,0.14)' : 'none', border: `1px solid ${taskSource === 'user' ? 'rgba(251,191,36,0.5)' : 'rgba(103,232,249,0.16)'}`, color: taskSource === 'user' ? '#fcd34d' : DIM, fontFamily: MONO, fontSize: 8.5, padding: '1px 6px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>USER</button>
+            <button onClick={() => setTaskSource('all')} style={{ background: taskSource === 'all' ? 'rgba(52,211,153,0.14)' : 'none', border: `1px solid ${taskSource === 'all' ? 'rgba(52,211,153,0.5)' : 'rgba(103,232,249,0.16)'}`, color: taskSource === 'all' ? 'var(--ss-success-light)' : DIM, fontFamily: MONO, fontSize: 8.5, padding: '1px 6px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>ALL</button>
+            <button onClick={() => setTaskSource('agents')} style={{ background: taskSource === 'agents' ? 'rgba(56,189,248,0.16)' : 'none', border: `1px solid ${taskSource === 'agents' ? 'rgba(56,189,248,0.55)' : 'rgba(103,232,249,0.16)'}`, color: taskSource === 'agents' ? 'var(--ss-accent-light)' : DIM, fontFamily: MONO, fontSize: 8.5, padding: '1px 6px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>AGENTS</button>
+            <button onClick={() => setTaskSource('user')} style={{ background: taskSource === 'user' ? 'rgba(251,191,36,0.14)' : 'none', border: `1px solid ${taskSource === 'user' ? 'rgba(251,191,36,0.5)' : 'rgba(103,232,249,0.16)'}`, color: taskSource === 'user' ? 'var(--ss-warning-light)' : DIM, fontFamily: MONO, fontSize: 8.5, padding: '1px 6px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>USER</button>
             <span style={{ width: 6 }} />
-            <button onClick={() => setTasksScope('today')} style={{ background: tasksScope === 'today' ? 'rgba(56,189,248,0.16)' : 'none', border: `1px solid ${tasksScope === 'today' ? 'rgba(56,189,248,0.55)' : 'rgba(103,232,249,0.16)'}`, color: tasksScope === 'today' ? '#7dd3fc' : DIM, fontFamily: MONO, fontSize: 9, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.12em' }}>TODAY {todayCount}</button>
-            <button onClick={() => setTasksScope('all')} style={{ background: tasksScope === 'all' ? 'rgba(56,189,248,0.16)' : 'none', border: `1px solid ${tasksScope === 'all' ? 'rgba(56,189,248,0.55)' : 'rgba(103,232,249,0.16)'}`, color: tasksScope === 'all' ? '#7dd3fc' : DIM, fontFamily: MONO, fontSize: 9, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.12em' }}>ALL {allTasks.length + userList.length}</button>
+            <button onClick={() => setTasksScope('today')} style={{ background: tasksScope === 'today' ? 'rgba(56,189,248,0.16)' : 'none', border: `1px solid ${tasksScope === 'today' ? 'rgba(56,189,248,0.55)' : 'rgba(103,232,249,0.16)'}`, color: tasksScope === 'today' ? 'var(--ss-accent-light)' : DIM, fontFamily: MONO, fontSize: 9, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.12em' }}>TODAY {todayCount}</button>
+            <button onClick={() => setTasksScope('all')} style={{ background: tasksScope === 'all' ? 'rgba(56,189,248,0.16)' : 'none', border: `1px solid ${tasksScope === 'all' ? 'rgba(56,189,248,0.55)' : 'rgba(103,232,249,0.16)'}`, color: tasksScope === 'all' ? 'var(--ss-accent-light)' : DIM, fontFamily: MONO, fontSize: 9, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.12em' }}>ALL {allTasks.length + userList.length}</button>
           </span>
         }>
           {/* Inline HUD Task Creation Drawer */}
@@ -1514,10 +1514,10 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           {/* UP NEXT — today's plan: mission blocks + pending user tasks */}
           {(upcomingBlocks.length > 0 || userPendingToday.length > 0) && taskSource !== 'agents' && (
             <div style={{ marginBottom: 8 }}>
-              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: '#fbbf24', padding: '3px 2px', borderBottom: '1px solid rgba(251,191,36,0.2)' }}>UP NEXT — TODAY</div>
+              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: 'var(--ss-warning)', padding: '3px 2px', borderBottom: '1px solid rgba(251,191,36,0.2)' }}>UP NEXT — TODAY</div>
               {upcomingBlocks.map((b) => (
                 <Row key={b.id}>
-                  <span style={{ color: '#fbbf24', minWidth: 42, fontSize: 8.5 }}>{new Date(b.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+                  <span style={{ color: 'var(--ss-warning)', minWidth: 42, fontSize: 8.5 }}>{new Date(b.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
                   <span style={{ color: b.kind === 'user_task' ? 'rgba(252,211,77,0.8)' : 'rgba(125,211,252,0.8)', fontSize: 8, minWidth: 52 }}>{b.kind === 'user_task' ? 'USER' : (b.agentId || 'agent').toUpperCase()}</span>
                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK }}>{b.title}</span>
                   <span style={{ fontSize: 8, color: DIM }}>{b.kind === 'user_task' ? 'PLANNED' : 'AGENT'}</span>
@@ -1525,7 +1525,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               ))}
               {userPendingToday.map((t: any) => (
                 <Row key={`u-${t.id}`}>
-                  <span style={{ color: '#fcd34d', minWidth: 42, fontSize: 8.5 }}>{t.dueDate ? new Date(t.dueDate).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</span>
+                  <span style={{ color: 'var(--ss-warning-light)', minWidth: 42, fontSize: 8.5 }}>{t.dueDate ? new Date(t.dueDate).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</span>
                   <span style={{ color: 'rgba(252,211,77,0.8)', fontSize: 8, minWidth: 52 }}>USER</span>
                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK }}>{t.title}</span>
                   <span style={{ fontSize: 8, color: DIM }}>PENDING</span>
@@ -1537,14 +1537,14 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           {/* AGENT LEDGER */}
           {taskSource !== 'user' && (
             <div>
-              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: '#67e8f9', padding: '3px 2px', borderBottom: '1px solid rgba(103,232,249,0.2)', marginBottom: 2 }}>AGENT TASKS</div>
+              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: 'var(--ss-accent-bright)', padding: '3px 2px', borderBottom: '1px solid rgba(103,232,249,0.2)', marginBottom: 2 }}>AGENT TASKS</div>
               {tasks.slice(0, 60).map((t: AgentTaskClient, i: number, arr: AgentTaskClient[]) => {
                 const prev = i > 0 ? arr[i - 1] : null;
                 const showHeader = !prev || taskGroupKey(prev) !== taskGroupKey(t);
                 return (
                   <React.Fragment key={t.id}>
                     {showHeader && (
-                      <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: '#67e8f9', padding: '7px 2px 3px', borderBottom: '1px solid rgba(103,232,249,0.14)', marginTop: i > 0 ? 6 : 0 }}>
+                      <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: 'var(--ss-accent-bright)', padding: '7px 2px 3px', borderBottom: '1px solid rgba(103,232,249,0.14)', marginTop: i > 0 ? 6 : 0 }}>
                         {groupLabel(t)}
                       </div>
                     )}
@@ -1582,7 +1582,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           {/* USER TASKS (Chris's tasks) */}
           {taskSource !== 'agents' && (
             <div style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: '#fcd34d', padding: '3px 2px', borderBottom: '1px solid rgba(251,191,36,0.2)', marginBottom: 2 }}>USER TASKS</div>
+              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: 'var(--ss-warning-light)', padding: '3px 2px', borderBottom: '1px solid rgba(251,191,36,0.2)', marginBottom: 2 }}>USER TASKS</div>
               {userTasks === null && <div style={{ padding: '8px 0', color: DIM }}>LOADING…</div>}
               {userTasks !== null && userLedger.slice(0, 60).map((t: any, i: number, arr: any[]) => {
                 const prev = i > 0 ? arr[i - 1] : null;
@@ -1590,7 +1590,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 return (
                   <React.Fragment key={t.id}>
                     {showHeader && (
-                      <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: '#fcd34d', padding: '7px 2px 3px', borderBottom: '1px solid rgba(251,191,36,0.14)', marginTop: i > 0 ? 6 : 0 }}>
+                      <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.24em', color: 'var(--ss-warning-light)', padding: '7px 2px 3px', borderBottom: '1px solid rgba(251,191,36,0.14)', marginTop: i > 0 ? 6 : 0 }}>
                         {userGroupLabel(t)}
                       </div>
                     )}
@@ -1614,8 +1614,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 onClick={() => setShowNewGoal((prev) => !prev)}
                 style={{
                   background: showNewGoal ? 'rgba(56,189,248,0.25)' : 'rgba(56,189,248,0.12)',
-                  border: '1px solid #38bdf8',
-                  color: '#7dd3fc',
+                  border: '1px solid var(--ss-accent)',
+                  color: 'var(--ss-accent-light)',
                   fontFamily: MONO,
                   fontSize: 8.5,
                   fontWeight: 800,
@@ -1679,7 +1679,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           onClose={() => setView(null)}
           right={
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {gatewayProbing && <span style={{ fontSize: 8.5, color: '#38bdf8', letterSpacing: '0.1em' }}>PROBING…</span>}
+              {gatewayProbing && <span style={{ fontSize: 8.5, color: 'var(--ss-accent)', letterSpacing: '0.1em' }}>PROBING…</span>}
               <span style={{ fontSize: 9.5, color: DIM }}>{agents.length} REGISTERED</span>
             </div>
           }
@@ -1694,7 +1694,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.22em', color: '#38bdf8' }}>
+              <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: '0.22em', color: 'var(--ss-accent)' }}>
                 SOVEREIGN GATEWAYS TELEMETRY
               </span>
               <span style={{ fontSize: 8.5, color: DIM, letterSpacing: '0.12em' }}>
@@ -1713,12 +1713,12 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                     <Lamp status={gatewayStatus?.openclaw?.status || 'down'} />
-                    <span style={{ fontWeight: 700, fontSize: 10, color: '#f8fafc' }}>OPENCLAW</span>
+                    <span style={{ fontWeight: 700, fontSize: 10, color: 'var(--ss-text-hi)' }}>OPENCLAW</span>
                   </div>
                   <span style={{
                     fontSize: 8.5,
                     fontWeight: 800,
-                    color: gatewayStatus?.openclaw?.status === 'running' ? '#34d399' : '#f87171',
+                    color: gatewayStatus?.openclaw?.status === 'running' ? 'var(--ss-success)' : 'var(--ss-danger)',
                     letterSpacing: '0.12em',
                   }}>
                     {gatewayStatus?.openclaw?.status === 'running' ? 'RUNNING' : 'DOWN'}
@@ -1727,7 +1727,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 <div style={{ marginTop: 3, fontSize: 8.5, color: DIM, display: 'flex', justifyContent: 'space-between' }}>
                   <span>PORT 18789 · WS</span>
                   {gatewayStatus?.openclaw?.latencyMs !== undefined && (
-                    <span style={{ color: '#38bdf8', fontWeight: 600 }}>{gatewayStatus.openclaw.latencyMs}ms</span>
+                    <span style={{ color: 'var(--ss-accent)', fontWeight: 600 }}>{gatewayStatus.openclaw.latencyMs}ms</span>
                   )}
                 </div>
               </div>
@@ -1742,12 +1742,12 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                     <Lamp status={gatewayStatus?.hermes?.status || 'down'} />
-                    <span style={{ fontWeight: 700, fontSize: 10, color: '#f8fafc' }}>HERMES</span>
+                    <span style={{ fontWeight: 700, fontSize: 10, color: 'var(--ss-text-hi)' }}>HERMES</span>
                   </div>
                   <span style={{
                     fontSize: 8.5,
                     fontWeight: 800,
-                    color: gatewayStatus?.hermes?.status === 'running' ? '#34d399' : '#f87171',
+                    color: gatewayStatus?.hermes?.status === 'running' ? 'var(--ss-success)' : 'var(--ss-danger)',
                     letterSpacing: '0.12em',
                   }}>
                     {gatewayStatus?.hermes?.status === 'running' ? 'RUNNING' : 'DOWN'}
@@ -1756,7 +1756,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 <div style={{ marginTop: 3, fontSize: 8.5, color: DIM, display: 'flex', justifyContent: 'space-between' }}>
                   <span>PORT 18880 · HTTP</span>
                   {gatewayStatus?.hermes?.latencyMs !== undefined && (
-                    <span style={{ color: '#38bdf8', fontWeight: 600 }}>{gatewayStatus.hermes.latencyMs}ms</span>
+                    <span style={{ color: 'var(--ss-accent)', fontWeight: 600 }}>{gatewayStatus.hermes.latencyMs}ms</span>
                   )}
                 </div>
               </div>
@@ -1863,7 +1863,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         onClick={() => onSelectAgent(a.id)}
                         style={{
                           flex: 1, textAlign: 'left', background: 'none', border: 'none', cursor: 'pointer', padding: 0,
-                          color: selectedAgent === a.id ? '#7dd3fc' : INK, fontFamily: MONO, fontSize: 10.5,
+                          color: selectedAgent === a.id ? 'var(--ss-accent-light)' : INK, fontFamily: MONO, fontSize: 10.5,
                         }}
                       >
                         <span style={{ color: sec.col, fontWeight: 700 }}>{e.callSign}</span>
@@ -1891,7 +1891,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           </span>
         }>
           <div style={{ border: '1px solid rgba(168,85,247,0.3)', borderRadius: 3, padding: '8px 10px', marginBottom: 10, background: 'rgba(168,85,247,0.05)' }}>
-            <div style={{ fontSize: 8.5, letterSpacing: '0.2em', color: '#c084fc', fontWeight: 800, marginBottom: 4 }}>
+            <div style={{ fontSize: 8.5, letterSpacing: '0.2em', color: 'var(--ss-violet-bright)', fontWeight: 800, marginBottom: 4 }}>
               SIMULATE PROSPECTIVE SCENARIO / RFC
             </div>
             <input
@@ -1925,7 +1925,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               disabled={simLoading || !simTopic.trim()}
               style={{
                 width: '100%', background: simLoading ? 'rgba(168,85,247,0.1)' : 'rgba(168,85,247,0.2)',
-                border: '1px solid #c084fc', color: '#e9d5ff', fontFamily: MONO, fontSize: 9.5,
+                border: '1px solid var(--ss-violet-bright)', color: 'var(--ss-violet-pale)', fontFamily: MONO, fontSize: 9.5,
                 fontWeight: 700, padding: '5px 0', borderRadius: 2, cursor: simLoading ? 'wait' : 'pointer',
                 letterSpacing: '0.18em', transition: 'all 0.15s',
               }}
@@ -1954,7 +1954,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                   </span>
                 </div>
                 <div style={{ flex: 1 }}>
-                  <div style={{ fontSize: 9, color: currentSim.riskLevel === 'LOW' ? '#34d399' : '#fbbf24', fontWeight: 800, letterSpacing: '0.2em' }}>
+                  <div style={{ fontSize: 9, color: currentSim.riskLevel === 'LOW' ? 'var(--ss-success)' : 'var(--ss-warning)', fontWeight: 800, letterSpacing: '0.2em' }}>
                     BAYESIAN CONSENSUS: {currentSim.status.toUpperCase()} [{currentSim.riskLevel} RISK]
                   </div>
                   <div style={{ fontSize: 10, color: INK, marginTop: 2, fontWeight: 700 }}>{currentSim.topic}</div>
@@ -1978,7 +1978,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         <span style={{
                           fontSize: 7.5, fontWeight: 700, padding: '1px 4px', borderRadius: 2,
                           background: p.stance === 'accept' ? 'rgba(52,211,153,0.2)' : 'rgba(251,191,36,0.2)',
-                          color: p.stance === 'accept' ? '#34d399' : '#fbbf24',
+                          color: p.stance === 'accept' ? 'var(--ss-success)' : 'var(--ss-warning)',
                         }}>
                           {p.stance.toUpperCase()} ({Math.round(p.confidence * 100)}%)
                         </span>
@@ -1991,7 +1991,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
 
               {currentSim.recommendedMitigations?.length > 0 && (
                 <div style={{ border: '1px solid rgba(16,185,129,0.25)', borderRadius: 3, padding: '6px 8px', background: 'rgba(16,185,129,0.04)', marginBottom: 8 }}>
-                  <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: '#10b981', marginBottom: 2 }}>
+                  <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-success-deep)', marginBottom: 2 }}>
                     MANDATORY MITIGATION CONDITIONS (PRE-FLIGHT)
                   </div>
                   {currentSim.recommendedMitigations.map((m: string, idx: number) => (
@@ -2012,7 +2012,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                   style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 6px', borderBottom: '1px solid rgba(148,163,184,0.08)', cursor: 'pointer', fontSize: 9 }}
                 >
                   <span style={{ color: INK, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 300 }}>{s.topic}</span>
-                  <span style={{ color: s.consensusScore >= 80 ? '#34d399' : '#fbbf24', fontWeight: 700 }}>{s.consensusScore}%</span>
+                  <span style={{ color: s.consensusScore >= 80 ? 'var(--ss-success)' : 'var(--ss-warning)', fontWeight: 700 }}>{s.consensusScore}%</span>
                 </div>
               ))}
             </div>
@@ -2022,12 +2022,12 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
 
       {view === 'recon' && (
         <Panel title="COMPETITOR RECON RADAR // REVERSE-ENGINEER-MARKETING" onClose={() => setView(null)} right={
-          <span style={{ fontSize: 9, color: '#f59e0b', fontWeight: 700 }}>
+          <span style={{ fontSize: 9, color: 'var(--ss-warning-deep)', fontWeight: 700 }}>
             {reconRadar ? `${reconRadar.length} TARGETS MONITORED` : 'PROBING…'}
           </span>
         }>
           <div style={{ border: '1px solid rgba(245,158,11,0.3)', borderRadius: 3, padding: '8px 10px', marginBottom: 10, background: 'rgba(245,158,11,0.05)' }}>
-            <div style={{ fontSize: 8.5, letterSpacing: '0.2em', color: '#fbbf24', fontWeight: 800, marginBottom: 4 }}>
+            <div style={{ fontSize: 8.5, letterSpacing: '0.2em', color: 'var(--ss-warning)', fontWeight: 800, marginBottom: 4 }}>
               DISSECT COMPETITOR GROWTH & MARKETING ENGINE
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
@@ -2047,7 +2047,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 onClick={handleProbeRecon}
                 disabled={reconLoading || !reconTarget.trim()}
                 style={{
-                  background: 'rgba(245,158,11,0.2)', border: '1px solid #f59e0b', color: '#fef3c7',
+                  background: 'rgba(245,158,11,0.2)', border: '1px solid var(--ss-warning-deep)', color: '#fef3c7',
                   fontFamily: MONO, fontSize: 9.5, fontWeight: 700, padding: '0 12px', borderRadius: 2,
                   cursor: reconLoading ? 'wait' : 'pointer', letterSpacing: '0.15em', whiteSpace: 'nowrap',
                 }}
@@ -2063,8 +2063,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           {(reconRadar || []).map((c: any) => (
             <div key={c.id} style={{ border: '1px solid rgba(245,158,11,0.2)', borderRadius: 3, padding: '8px 10px', marginBottom: 8, background: 'rgba(245,158,11,0.03)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                <span style={{ fontSize: 10.5, color: '#fbbf24', fontWeight: 800 }}>{c.brandName} · {c.domain}</span>
-                <span style={{ fontSize: 8, color: '#34d399', border: '1px solid rgba(52,211,153,0.3)', borderRadius: 2, padding: '1px 5px' }}>
+                <span style={{ fontSize: 10.5, color: 'var(--ss-warning)', fontWeight: 800 }}>{c.brandName} · {c.domain}</span>
+                <span style={{ fontSize: 8, color: 'var(--ss-success)', border: '1px solid rgba(52,211,153,0.3)', borderRadius: 2, padding: '1px 5px' }}>
                   {c.funnelType.toUpperCase()} FUNNEL
                 </span>
               </div>
@@ -2075,7 +2075,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
 
               {c.longestRunningAdThemes?.length > 0 && (
                 <div style={{ marginTop: 5, padding: '4px 6px', background: 'rgba(0,0,0,0.3)', borderRadius: 2 }}>
-                  <div style={{ fontSize: 7.5, color: '#f59e0b', fontWeight: 800, letterSpacing: '0.15em' }}>LONGEST-RUNNING AD HOOKS (PROVEN CONVERSION)</div>
+                  <div style={{ fontSize: 7.5, color: 'var(--ss-warning-deep)', fontWeight: 800, letterSpacing: '0.15em' }}>LONGEST-RUNNING AD HOOKS (PROVEN CONVERSION)</div>
                   {c.longestRunningAdThemes.map((th: string, idx: number) => (
                     <div key={idx} style={{ fontSize: 8.5, color: '#fde68a' }}>• {th}</div>
                   ))}
@@ -2084,7 +2084,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
 
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 6, fontSize: 8 }}>
                 <span style={{ color: DIM }}>
-                  PIXELS: <span style={{ color: '#67e8f9' }}>{c.detectedPixels?.join(', ') || 'NONE'}</span>
+                  PIXELS: <span style={{ color: 'var(--ss-accent-bright)' }}>{c.detectedPixels?.join(', ') || 'NONE'}</span>
                 </span>
                 <span style={{ color: '#a855f7' }}>✦ HINDSIGHT VENTURE INTEL</span>
               </div>
@@ -2095,17 +2095,17 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
 
       {view === 'reel' && (
         <Panel title="1-CLICK SPRINT REEL // VIDEO-SHOTCRAFT REMOTION" onClose={() => setView(null)} right={
-          <span style={{ fontSize: 9, color: '#38bdf8', fontWeight: 700 }}>4K 60FPS · 15 SECONDS</span>
+          <span style={{ fontSize: 9, color: 'var(--ss-accent)', fontWeight: 700 }}>4K 60FPS · 15 SECONDS</span>
         }>
           {reelNote && (
-            <div style={{ border: '1px solid rgba(56,189,248,0.4)', borderRadius: 3, padding: '6px 8px', background: 'rgba(56,189,248,0.08)', color: '#7dd3fc', fontSize: 9.5, fontWeight: 700, marginBottom: 8 }}>
+            <div style={{ border: '1px solid rgba(56,189,248,0.4)', borderRadius: 3, padding: '6px 8px', background: 'rgba(56,189,248,0.08)', color: 'var(--ss-accent-light)', fontSize: 9.5, fontWeight: 700, marginBottom: 8 }}>
               {reelNote}
             </div>
           )}
 
           <div style={{ border: '1px solid rgba(56,189,248,0.25)', borderRadius: 3, padding: '8px 10px', marginBottom: 10, background: 'rgba(56,189,248,0.04)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-              <span style={{ fontSize: 9, fontWeight: 800, color: '#38bdf8', letterSpacing: '0.15em' }}>
+              <span style={{ fontSize: 9, fontWeight: 800, color: 'var(--ss-accent)', letterSpacing: '0.15em' }}>
                 AUDIO TRANSIENT GRID & KEYNOTE TIMELINE
               </span>
               <span style={{ fontSize: 8, color: DIM }}>120 BPM · CARTESIA-SONIC TTS</span>
@@ -2118,7 +2118,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               disabled={reelRendering}
               style={{
                 width: '100%', background: reelRendering ? 'rgba(56,189,248,0.1)' : 'rgba(56,189,248,0.2)',
-                border: '1px solid #38bdf8', color: '#bae6fd', fontFamily: MONO, fontSize: 10,
+                border: '1px solid var(--ss-accent)', color: '#bae6fd', fontFamily: MONO, fontSize: 10,
                 fontWeight: 700, padding: '6px 0', borderRadius: 2, cursor: reelRendering ? 'wait' : 'pointer',
                 letterSpacing: '0.18em', transition: 'all 0.15s',
               }}
@@ -2127,27 +2127,27 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             </button>
           </div>
 
-          <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.2em', color: '#94a3b8', marginBottom: 6 }}>
+          <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-text-secondary)', marginBottom: 6 }}>
             STORYBOARD SHOT RECIPES (900 FRAMES)
           </div>
           {(sprintReel?.shots || []).map((sh: any) => (
             <div key={sh.shotIndex} style={{ border: '1px solid rgba(148,163,184,0.18)', borderRadius: 3, padding: '6px 8px', marginBottom: 6, background: 'rgba(8,14,24,0.6)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 8.5, fontWeight: 800, color: '#7dd3fc' }}>
+                <span style={{ fontSize: 8.5, fontWeight: 800, color: 'var(--ss-accent-light)' }}>
                   SHOT {sh.shotIndex}: {sh.name.toUpperCase()}
                 </span>
                 <span style={{ fontSize: 8, color: DIM }}>{sh.timeRange} ({sh.durationFrames}f)</span>
               </div>
               <div style={{ fontSize: 10, color: INK, fontWeight: 700, marginTop: 2 }}>{sh.headline}</div>
               <div style={{ fontSize: 8.5, color: DIM, marginTop: 1 }}>{sh.subheadline}</div>
-              <div style={{ fontSize: 7.5, color: '#38bdf8', marginTop: 3 }}>
+              <div style={{ fontSize: 7.5, color: 'var(--ss-accent)', marginTop: 3 }}>
                 CAMERA: {sh.cameraMovement.toUpperCase()} · {sh.visualElements?.slice(0, 2).join(' · ')}
               </div>
             </div>
           ))}
 
           {/* Rendered video library — every mp4 under storefront/, newest first */}
-          <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.2em', color: '#94a3b8', margin: '12px 0 6px' }}>
+          <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-text-secondary)', margin: '12px 0 6px' }}>
             RENDERED LIBRARY ({videoLib?.length ?? '…'})
           </div>
           {videoLib === null && <div style={{ color: DIM, fontSize: 9.5 }}>LOADING…</div>}
@@ -2158,7 +2158,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             return (
               <div key={v.path} style={{ border: '1px solid rgba(148,163,184,0.18)', borderRadius: 3, padding: '6px 8px', marginBottom: 6, background: 'rgba(8,14,24,0.6)' }}>
                 {v.campaignId && (
-                  <div style={{ fontSize: 8, color: '#34d399', letterSpacing: '0.12em', marginBottom: 3, fontWeight: 700 }}>
+                  <div style={{ fontSize: 8, color: 'var(--ss-success)', letterSpacing: '0.12em', marginBottom: 3, fontWeight: 700 }}>
                     CAMPAIGN: {v.campaignId.toUpperCase()}
                   </div>
                 )}
@@ -2181,15 +2181,15 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
 
       {view === 'counsel' && (
         <Panel title="THE COUNSEL — GO/NO-GO POLLS" onClose={() => setView(null)} right={
-          <button onClick={() => { setView(null); onOpenTower(); }} style={{ background: 'none', border: '1px solid rgba(251,191,36,0.4)', color: '#fbbf24', fontFamily: MONO, fontSize: 9.5, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>OPEN TOWER</button>
+          <button onClick={() => { setView(null); onOpenTower(); }} style={{ background: 'none', border: '1px solid rgba(251,191,36,0.4)', color: 'var(--ss-warning)', fontFamily: MONO, fontSize: 9.5, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>OPEN TOWER</button>
         }>
           {beliefClashes.length > 0 && (
             <div style={{ marginBottom: 8, border: '1px solid rgba(248,113,113,0.3)', borderRadius: 3, padding: '6px 8px', background: 'rgba(248,113,113,0.06)' }}>
-              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.22em', color: '#f87171', marginBottom: 4 }}>
+              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.22em', color: 'var(--ss-danger)', marginBottom: 4 }}>
                 ⚠ COGNITIVE DIVERGENCE — {beliefClashes.length} ACTIVE BELIEF CLASH{beliefClashes.length > 1 ? 'ES' : ''}
               </div>
               {beliefClashes.map((c) => (
-                <div key={c.id} style={{ fontSize: 9.5, color: '#fca5a5', marginBottom: 3 }}>
+                <div key={c.id} style={{ fontSize: 9.5, color: 'var(--ss-danger-light)', marginBottom: 3 }}>
                   • <strong style={{ color: '#fff' }}>{c.memberA.toUpperCase()}</strong> ({c.stanceA.toUpperCase()}) vs <strong style={{ color: '#fff' }}>{c.memberB.toUpperCase()}</strong> ({c.stanceB.toUpperCase()}): {c.clashSummary}
                 </div>
               ))}
@@ -2198,15 +2198,15 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           {counsel === null && <div style={{ padding: '12px 0', color: DIM }}>LOADING…</div>}
           {counsel?.scorecard?.some((m: any) => m.grade || m.sessions > 0) && (
             <div style={{ marginBottom: 8, border: '1px solid rgba(192,132,252,0.18)', borderRadius: 3, padding: '6px 8px', background: 'rgba(192,132,252,0.04)' }}>
-              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.22em', color: '#c084fc', marginBottom: 4 }}>CONSOLE SCORECARD — VERDICT ALIGNMENT</div>
+              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.22em', color: 'var(--ss-violet-bright)', marginBottom: 4 }}>CONSOLE SCORECARD — VERDICT ALIGNMENT</div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3px 10px' }}>
                 {counsel.scorecard.filter((m: any) => m.id !== 'user').map((m: any) => (
                   <span key={m.id} title={m.flags?.length ? m.flags.join(' · ') : `${m.aligned}/${m.scored} aligned · ${m.positions} positions · ${m.rejected} rejected`} style={{ fontSize: 9, fontFamily: MONO }}>
                     <span style={{ color: DIM }}>{m.callSign.split(' ')[0]}</span>{' '}
-                    <span style={{ color: !m.grade ? DIM : m.grade === 'A' ? '#34d399' : m.grade === 'B' ? '#7dd3fc' : m.grade === 'C' ? '#fbbf24' : '#f87171', fontWeight: 800 }}>
+                    <span style={{ color: !m.grade ? DIM : m.grade === 'A' ? 'var(--ss-success)' : m.grade === 'B' ? 'var(--ss-accent-light)' : m.grade === 'C' ? 'var(--ss-warning)' : 'var(--ss-danger)', fontWeight: 800 }}>
                       {m.grade || '—'}
                     </span>
-                    {m.flags?.length ? <span style={{ color: '#f87171' }}> ⚑</span> : null}
+                    {m.flags?.length ? <span style={{ color: 'var(--ss-danger)' }}> ⚑</span> : null}
                   </span>
                 ))}
               </div>
@@ -2220,13 +2220,13 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             if (['positions', 'rebuttal', 'poll', 'cleared'].includes(s.status)) {
               return (
                 <div key={s.id}>
-                  <div style={{ fontSize: 9.5, color: '#c084fc', fontWeight: 700, margin: '0 2px 4px' }}>{s.id} · {s.status.toUpperCase()} · {s.lane.toUpperCase()}</div>
+                  <div style={{ fontSize: 9.5, color: 'var(--ss-violet-bright)', fontWeight: 700, margin: '0 2px 4px' }}>{s.id} · {s.status.toUpperCase()} · {s.lane.toUpperCase()}</div>
                   <div style={{ fontSize: 10.5, color: INK, margin: '0 2px 6px' }}>{s.question}</div>
                   <CortexCouncilFloor session={s} />
                   {s.status === 'poll' && (
                     <div style={{ display: 'flex', gap: 6, margin: '-2px 0 8px' }}>
-                      <button onClick={() => decidePoll(s.id, 'go')} style={{ flex: 1, background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.5)', color: '#34d399', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>GO</button>
-                      <button onClick={() => decidePoll(s.id, 'no-go')} style={{ flex: 1, background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.5)', color: '#f87171', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>NO-GO</button>
+                      <button onClick={() => decidePoll(s.id, 'go')} style={{ flex: 1, background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.5)', color: 'var(--ss-success)', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>GO</button>
+                      <button onClick={() => decidePoll(s.id, 'no-go')} style={{ flex: 1, background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.5)', color: 'var(--ss-danger)', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>NO-GO</button>
                     </div>
                   )}
                 </div>
@@ -2235,7 +2235,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             return (
               <div key={s.id} style={{ border: '1px solid rgba(192,132,252,0.2)', borderRadius: 3, padding: '7px 9px', marginBottom: 7, background: 'rgba(192,132,252,0.04)' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <span style={{ fontSize: 9.5, color: '#c084fc', fontWeight: 700 }}>{s.id} · {s.status.toUpperCase()}</span>
+                  <span style={{ fontSize: 9.5, color: 'var(--ss-violet-bright)', fontWeight: 700 }}>{s.id} · {s.status.toUpperCase()}</span>
                   <span style={{ fontSize: 9, color: DIM }}>{s.lane.toUpperCase()}</span>
                 </div>
                 <div style={{ fontSize: 10.5, color: INK, marginTop: 3 }}>{s.question}</div>
@@ -2245,8 +2245,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 </div>
                 {s.status === 'poll' && (
                   <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                    <button onClick={() => decidePoll(s.id, 'go')} style={{ flex: 1, background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.5)', color: '#34d399', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>GO</button>
-                    <button onClick={() => decidePoll(s.id, 'no-go')} style={{ flex: 1, background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.5)', color: '#f87171', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>NO-GO</button>
+                    <button onClick={() => decidePoll(s.id, 'go')} style={{ flex: 1, background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.5)', color: 'var(--ss-success)', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>GO</button>
+                    <button onClick={() => decidePoll(s.id, 'no-go')} style={{ flex: 1, background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.5)', color: 'var(--ss-danger)', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>NO-GO</button>
                   </div>
                 )}
               </div>
@@ -2257,24 +2257,24 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
 
       {view === 'inbox' && (
         <Panel title="INBOX — AWAITING YOUR DECISION" onClose={() => setView(null)} right={
-          <span style={{ fontSize: 9.5, color: inbox?.length ? '#fbbf24' : DIM }}>{inbox?.length ?? '…'} PENDING</span>
+          <span style={{ fontSize: 9.5, color: inbox?.length ? 'var(--ss-warning)' : DIM }}>{inbox?.length ?? '…'} PENDING</span>
         }>
-          {inboxNote && <div style={{ fontSize: 10, color: inboxNote.startsWith('DECISION FAILED') ? '#f87171' : '#34d399', marginBottom: 6 }}>{inboxNote}</div>}
+          {inboxNote && <div style={{ fontSize: 10, color: inboxNote.startsWith('DECISION FAILED') ? 'var(--ss-danger)' : 'var(--ss-success)', marginBottom: 6 }}>{inboxNote}</div>}
           {inbox === null && <div style={{ padding: '12px 0', color: DIM }}>LOADING…</div>}
           {inbox !== null && !inbox.length && <div style={{ padding: '12px 0', color: DIM }}>NOTHING WAITING ON YOU</div>}
           {(inbox || []).map((p: any) => (
             <div key={p.id} style={{ border: '1px solid rgba(251,191,36,0.2)', borderRadius: 3, padding: '7px 9px', marginBottom: 7, background: 'rgba(251,191,36,0.04)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                <span style={{ fontSize: 9.5, color: '#fbbf24', fontWeight: 700 }}>{p.agentId?.toUpperCase() || 'STRATEGIST'} · {p.kind?.toUpperCase()}</span>
+                <span style={{ fontSize: 9.5, color: 'var(--ss-warning)', fontWeight: 700 }}>{p.agentId?.toUpperCase() || 'STRATEGIST'} · {p.kind?.toUpperCase()}</span>
                 <span style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-                  {p.ventureId && <span style={{ fontSize: 7.5, color: '#c4b5fd', border: '1px solid rgba(167,139,250,0.4)', borderRadius: 2, padding: '0 4px' }}>{String(p.ventureId).toUpperCase()}</span>}
+                  {p.ventureId && <span style={{ fontSize: 7.5, color: 'var(--ss-violet-light)', border: '1px solid rgba(167,139,250,0.4)', borderRadius: 2, padding: '0 4px' }}>{String(p.ventureId).toUpperCase()}</span>}
                   <span style={{ fontSize: 9, color: DIM }}>{p.actionClass?.toUpperCase() || ''}</span>
                 </span>
               </div>
               <div style={{ fontSize: 10.5, color: INK, marginTop: 3 }}>{p.title}</div>
               {p.instruction && <div style={{ fontSize: 9, color: DIM, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.instruction}</div>}
               <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                <button onClick={() => decideProposal(p.id, 'approved')} style={{ flex: 1, background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.5)', color: '#34d399', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>APPROVE → DISPATCH</button>
+                <button onClick={() => decideProposal(p.id, 'approved')} style={{ flex: 1, background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.5)', color: 'var(--ss-success)', fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>APPROVE → DISPATCH</button>
                 <button onClick={() => decideProposal(p.id, 'dismissed')} style={{ flex: 1, background: 'rgba(148,163,184,0.08)', border: '1px solid rgba(148,163,184,0.35)', color: DIM, fontFamily: MONO, fontSize: 10, fontWeight: 700, padding: '4px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}>DISMISS</button>
               </div>
             </div>
@@ -2285,12 +2285,12 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
       {view === 'messages' && (
         <Panel title="COMMS — MESSAGE BUS + VOICE" onClose={() => setView(null)} right={
           <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
-            <button onClick={() => setCommsTab('bus')} style={{ background: commsTab === 'bus' ? 'rgba(103,232,249,0.2)' : 'none', border: `1px solid ${commsTab === 'bus' ? '#67e8f9' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'bus' ? '#67e8f9' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>BUS</button>
-            <button onClick={() => setCommsTab('voice')} style={{ background: commsTab === 'voice' ? 'rgba(52,211,153,0.2)' : 'none', border: `1px solid ${commsTab === 'voice' ? '#34d399' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'voice' ? '#34d399' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>VOICE</button>
-            <button onClick={() => setCommsTab('rooms')} style={{ background: commsTab === 'rooms' ? 'rgba(251,191,36,0.2)' : 'none', border: `1px solid ${commsTab === 'rooms' ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'rooms' ? '#fbbf24' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>ROOMS</button>
-            <button onClick={() => setCommsTab('pages')} style={{ background: commsTab === 'pages' ? 'rgba(167,139,250,0.2)' : 'none', border: `1px solid ${commsTab === 'pages' ? '#a78bfa' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'pages' ? '#a78bfa' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>PAGES</button>
-            <button onClick={() => setCommsTab('computers')} style={{ background: commsTab === 'computers' ? 'rgba(52,211,153,0.2)' : 'none', border: `1px solid ${commsTab === 'computers' ? '#34d399' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'computers' ? '#34d399' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>COMPUTERS</button>
-            <span style={{ fontSize: 9.5, color: agentMsgs?.length ? '#67e8f9' : DIM, marginLeft: 4 }}>{agentMsgs?.length ?? '…'} MSGS</span>
+            <button onClick={() => setCommsTab('bus')} style={{ background: commsTab === 'bus' ? 'rgba(103,232,249,0.2)' : 'none', border: `1px solid ${commsTab === 'bus' ? 'var(--ss-accent-bright)' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'bus' ? 'var(--ss-accent-bright)' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>BUS</button>
+            <button onClick={() => setCommsTab('voice')} style={{ background: commsTab === 'voice' ? 'rgba(52,211,153,0.2)' : 'none', border: `1px solid ${commsTab === 'voice' ? 'var(--ss-success)' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'voice' ? 'var(--ss-success)' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>VOICE</button>
+            <button onClick={() => setCommsTab('rooms')} style={{ background: commsTab === 'rooms' ? 'rgba(251,191,36,0.2)' : 'none', border: `1px solid ${commsTab === 'rooms' ? 'var(--ss-warning)' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'rooms' ? 'var(--ss-warning)' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>ROOMS</button>
+            <button onClick={() => setCommsTab('pages')} style={{ background: commsTab === 'pages' ? 'rgba(167,139,250,0.2)' : 'none', border: `1px solid ${commsTab === 'pages' ? 'var(--ss-violet)' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'pages' ? 'var(--ss-violet)' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>PAGES</button>
+            <button onClick={() => setCommsTab('computers')} style={{ background: commsTab === 'computers' ? 'rgba(52,211,153,0.2)' : 'none', border: `1px solid ${commsTab === 'computers' ? 'var(--ss-success)' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'computers' ? 'var(--ss-success)' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>COMPUTERS</button>
+            <span style={{ fontSize: 9.5, color: agentMsgs?.length ? 'var(--ss-accent-bright)' : DIM, marginLeft: 4 }}>{agentMsgs?.length ?? '…'} MSGS</span>
           </span>
         }>
           {commsTab === 'pages' ? renderPagesBody() : commsTab === 'computers' ? renderComputersBody() : commsTab === 'rooms' ? (
@@ -2301,8 +2301,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                   <button key={r.id} onClick={() => setActiveRoomId(r.id)}
                     style={{
                       background: activeRoomId === r.id ? 'rgba(251,191,36,0.18)' : 'none',
-                      border: `1px solid ${activeRoomId === r.id ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`,
-                      color: activeRoomId === r.id ? '#fbbf24' : DIM, fontFamily: MONO, fontSize: 9,
+                      border: `1px solid ${activeRoomId === r.id ? 'var(--ss-warning)' : 'rgba(148,163,184,0.25)'}`,
+                      color: activeRoomId === r.id ? 'var(--ss-warning)' : DIM, fontFamily: MONO, fontSize: 9,
                       fontWeight: 700, padding: '2px 8px', borderRadius: 3, cursor: 'pointer', letterSpacing: '0.08em',
                     }}>
                     # {r.name} · {r.members?.length ?? 0}
@@ -2327,8 +2327,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         <button key={a.id} onClick={() => setNewRoomMembers((prev) => { const n = new Set(prev); n.has(a.id) ? n.delete(a.id) : n.add(a.id); return n; })}
                           style={{
                             background: on ? 'rgba(251,191,36,0.15)' : 'none',
-                            border: `1px solid ${on ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`,
-                            color: on ? '#fbbf24' : DIM, fontFamily: MONO, fontSize: 9, padding: '1px 6px', borderRadius: 3, cursor: 'pointer',
+                            border: `1px solid ${on ? 'var(--ss-warning)' : 'rgba(148,163,184,0.25)'}`,
+                            color: on ? 'var(--ss-warning)' : DIM, fontFamily: MONO, fontSize: 9, padding: '1px 6px', borderRadius: 3, cursor: 'pointer',
                           }}>
                           {a.id}
                         </button>
@@ -2336,7 +2336,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                     })}
                   </div>
                   <button onClick={createChatRoom} disabled={!newRoomName.trim() || !newRoomMembers.size}
-                    style={{ background: 'rgba(251,191,36,0.15)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.4)', borderRadius: 3, fontFamily: MONO, fontSize: 9, fontWeight: 700, padding: '3px 10px', cursor: 'pointer' }}>
+                    style={{ background: 'rgba(251,191,36,0.15)', color: 'var(--ss-warning)', border: '1px solid rgba(251,191,36,0.4)', borderRadius: 3, fontFamily: MONO, fontSize: 9, fontWeight: 700, padding: '3px 10px', cursor: 'pointer' }}>
                     CREATE ROOM
                   </button>
                 </div>
@@ -2373,7 +2373,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                     style={{ flex: 1, background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, color: INK, fontFamily: MONO, fontSize: 10, padding: '6px 9px', outline: 'none' }}
                   />
                   <button onClick={postRoomMessage} disabled={roomBusy || !roomDraft.trim()}
-                    style={{ background: 'rgba(251,191,36,0.15)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.4)', borderRadius: 3, fontFamily: MONO, fontSize: 9.5, fontWeight: 700, padding: '0 12px', cursor: roomBusy ? 'wait' : 'pointer' }}>
+                    style={{ background: 'rgba(251,191,36,0.15)', color: 'var(--ss-warning)', border: '1px solid rgba(251,191,36,0.4)', borderRadius: 3, fontFamily: MONO, fontSize: 9.5, fontWeight: 700, padding: '0 12px', cursor: roomBusy ? 'wait' : 'pointer' }}>
                     {roomBusy ? '…' : 'SEND'}
                   </button>
                 </div>
@@ -2441,20 +2441,20 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ fontSize: 10, color: INK }}>{name}</div>
                   </div>
-                  <span style={{ fontSize: 8.5, color: n.up ? '#34d399' : '#f87171', fontFamily: MONO }}>
+                  <span style={{ fontSize: 8.5, color: n.up ? 'var(--ss-success)' : 'var(--ss-danger)', fontFamily: MONO }}>
                     {n.up ? `${n.latencyMs}ms` : 'DOWN'} · {n.samples} samples
                   </span>
                 </Row>
               ))}
-              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.22em', color: '#fbbf24', margin: '10px 0 4px' }}>SHADOW ACTUATION — WOULD DO, NEVER DOES</div>
+              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.22em', color: 'var(--ss-warning)', margin: '10px 0 4px' }}>SHADOW ACTUATION — WOULD DO, NEVER DOES</div>
               {(snap.shadow?.active || []).length === 0 && <div style={{ fontSize: 9.5, color: DIM, padding: '4px 0' }}>No active recommendations — fleet inside healthy band. {snap.shadow?.note}</div>}
               {(snap.shadow?.active || []).map((rec: any) => (
                 <Row key={rec.id}>
                   <Lamp status={rec.severity === 'critical' ? 'failed' : rec.severity === 'warn' ? 'idle' : 'healthy'} />
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 10, color: rec.severity === 'critical' ? '#f87171' : '#fbbf24' }}>{rec.id.toUpperCase()} → {rec.target ?? 'FLEET'}</div>
+                    <div style={{ fontSize: 10, color: rec.severity === 'critical' ? 'var(--ss-danger)' : 'var(--ss-warning)' }}>{rec.id.toUpperCase()} → {rec.target ?? 'FLEET'}</div>
                     <div style={{ fontSize: 8.5, color: DIM, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rec.rationale}</div>
-                    <div style={{ fontSize: 8.5, color: '#34d399', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>WOULD: {rec.wouldDo}</div>
+                    <div style={{ fontSize: 8.5, color: 'var(--ss-success)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>WOULD: {rec.wouldDo}</div>
                   </div>
                 </Row>
               ))}
@@ -2469,7 +2469,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             <Row key={i.id}>
               <Lamp status={i.status === 'open' ? 'failed' : 'resolved'} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ color: i.status === 'open' ? '#fca5a5' : DIM, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.title}</div>
+                <div style={{ color: i.status === 'open' ? 'var(--ss-danger-light)' : DIM, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{i.title}</div>
                 <div style={{ fontSize: 9, color: DIM }}>{i.agentId?.toUpperCase()} · {i.kind} · ×{i.count} · {i.ageHours ?? '?'}h</div>
               </div>
             </Row>
@@ -2519,7 +2519,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                     <div style={{
                       width: `${Math.min(100, Math.max(0, Number(m.overallProgress) || 0))}%`,
                       height: '100%',
-                      background: m.status === 'failed' ? '#f87171' : m.status === 'completed' ? '#34d399' : '#38bdf8',
+                      background: m.status === 'failed' ? 'var(--ss-danger)' : m.status === 'completed' ? 'var(--ss-success)' : 'var(--ss-accent)',
                     }} />
                   </div>
                   <span style={{ fontSize: 8.5, color: DIM, flexShrink: 0, letterSpacing: '0.06em' }}>
@@ -2556,7 +2556,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 setScrapeBusy(null);
               }}
               disabled={!!scrapeBusy}
-              style={{ background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.5)', color: '#34d399', fontFamily: MONO, fontSize: 8.5, padding: '2px 7px', borderRadius: 2, cursor: scrapeBusy ? 'wait' : 'pointer', letterSpacing: '0.1em' }}
+              style={{ background: 'rgba(52,211,153,0.12)', border: '1px solid rgba(52,211,153,0.5)', color: 'var(--ss-success)', fontFamily: MONO, fontSize: 8.5, padding: '2px 7px', borderRadius: 2, cursor: scrapeBusy ? 'wait' : 'pointer', letterSpacing: '0.1em' }}
             >{scrapeBusy ? 'QUEUING…' : '↻ SCRAPE METRICS'}</button>
           }>
             {campaignsData === null && <div style={{ padding: '12px 0', color: DIM }}>LOADING…</div>}
@@ -2569,28 +2569,28 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 <div key={c.id} style={{ border: '1px solid rgba(52,211,153,0.25)', borderRadius: 3, padding: '8px 10px', marginBottom: 10, background: 'rgba(6,28,22,0.5)' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 10.5, fontWeight: 800, color: INK }}>{c.name}</span>
-                    <span style={{ fontSize: 8.5, fontWeight: 800, color: c.status === 'live' ? '#34d399' : '#fbbf24', letterSpacing: '0.1em' }}>{String(c.status || 'draft').toUpperCase()}</span>
+                    <span style={{ fontSize: 8.5, fontWeight: 800, color: c.status === 'live' ? 'var(--ss-success)' : 'var(--ss-warning)', letterSpacing: '0.1em' }}>{String(c.status || 'draft').toUpperCase()}</span>
                   </div>
-                  <div style={{ fontSize: 9, color: '#67e8f9', marginTop: 2 }}>
-                    <a href={c.productUrl} target="_blank" rel="noreferrer" style={{ color: '#67e8f9' }}>{c.product}</a>
+                  <div style={{ fontSize: 9, color: 'var(--ss-accent-bright)', marginTop: 2 }}>
+                    <a href={c.productUrl} target="_blank" rel="noreferrer" style={{ color: 'var(--ss-accent-bright)' }}>{c.product}</a>
                     {' '}· {c.price} · {c.niche}
                   </div>
                   {c.counselSession && <div style={{ fontSize: 8, color: DIM, marginTop: 1 }}>counsel: {c.counselSession}{c.upsellTarget ? ` · upsell → ${c.upsellTarget}` : ''}</div>}
 
                   {/* Funnel: queue items by status */}
                   <div style={{ display: 'flex', gap: 8, marginTop: 6, fontSize: 9 }}>
-                    <span style={{ color: '#34d399' }}>✓{f.done || 0} posted</span>
-                    <span style={{ color: '#fbbf24' }}>◌{(f.pending || 0) + (f.queued || 0) + (f.running || 0)} in-flight</span>
-                    <span style={{ color: '#f87171' }}>✗{f.failed || 0} failed</span>
+                    <span style={{ color: 'var(--ss-success)' }}>✓{f.done || 0} posted</span>
+                    <span style={{ color: 'var(--ss-warning)' }}>◌{(f.pending || 0) + (f.queued || 0) + (f.running || 0)} in-flight</span>
+                    <span style={{ color: 'var(--ss-danger)' }}>✗{f.failed || 0} failed</span>
                   </div>
 
                   {/* Verified live URLs — the only "posted" truth */}
                   {(c.verifiedUrls || []).length > 0 && (
                     <div style={{ marginTop: 6 }}>
-                      <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.15em', color: '#34d399', marginBottom: 2 }}>VERIFIED LIVE</div>
+                      <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.15em', color: 'var(--ss-success)', marginBottom: 2 }}>VERIFIED LIVE</div>
                       {c.verifiedUrls.map((u: string) => (
                         <div key={u} style={{ fontSize: 8.5 }}>
-                          <a href={u} target="_blank" rel="noreferrer" style={{ color: '#7dd3fc' }}>{u.length > 70 ? u.slice(0, 70) + '…' : u}</a>
+                          <a href={u} target="_blank" rel="noreferrer" style={{ color: 'var(--ss-accent-light)' }}>{u.length > 70 ? u.slice(0, 70) + '…' : u}</a>
                         </div>
                       ))}
                     </div>
@@ -2598,9 +2598,9 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
 
                   {/* Metrics — explicit fields, UNMEASURED until data lands */}
                   <div style={{ display: 'flex', gap: 12, marginTop: 6, fontSize: 9 }}>
-                    <span style={{ color: '#e0f2fe' }}>clicks <b>{fmt(m.clicks)}</b></span>
-                    <span style={{ color: '#e0f2fe' }}>sales <b>{fmt(m.sales)}</b></span>
-                    <span style={{ color: '#e0f2fe' }}>upsells <b>{fmt(m.upsells)}</b></span>
+                    <span style={{ color: 'var(--ss-info-pale)' }}>clicks <b>{fmt(m.clicks)}</b></span>
+                    <span style={{ color: 'var(--ss-info-pale)' }}>sales <b>{fmt(m.sales)}</b></span>
+                    <span style={{ color: 'var(--ss-info-pale)' }}>upsells <b>{fmt(m.upsells)}</b></span>
                   </div>
 
                   {/* Kill-switch */}
@@ -2615,7 +2615,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             })}
             {/* New campaign — registry entry only; publishing stays Hard-lane */}
             <div style={{ borderTop: '1px solid rgba(148,163,184,0.12)', marginTop: 8, paddingTop: 8 }}>
-              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.18em', color: '#94a3b8', marginBottom: 5 }}>NEW CAMPAIGN</div>
+              <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.18em', color: 'var(--ss-text-secondary)', marginBottom: 5 }}>NEW CAMPAIGN</div>
               <input value={campForm.name} onChange={(e) => setCampForm({ ...campForm, name: e.target.value })} placeholder="Campaign name"
                 style={{ width: '100%', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: INK, fontFamily: MONO, fontSize: 9.5, padding: '4px 7px', borderRadius: 2, marginBottom: 4, boxSizing: 'border-box' }} />
               <input value={campForm.productUrl} onChange={(e) => setCampForm({ ...campForm, productUrl: e.target.value })} placeholder="Product URL (gumroad etc.)"
@@ -2640,9 +2640,9 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                     else setCampNote(`failed: ${d?.error || r.status}`);
                   } catch (e: any) { setCampNote(`failed: ${e?.message}`); }
                 }}
-                style={{ width: '100%', marginTop: 5, background: 'rgba(56,189,248,0.15)', border: '1px solid rgba(56,189,248,0.5)', color: '#7dd3fc', fontFamily: MONO, fontSize: 9.5, fontWeight: 700, padding: '5px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}
+                style={{ width: '100%', marginTop: 5, background: 'rgba(56,189,248,0.15)', border: '1px solid rgba(56,189,248,0.5)', color: 'var(--ss-accent-light)', fontFamily: MONO, fontSize: 9.5, fontWeight: 700, padding: '5px 0', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.15em' }}
               >+ CREATE CAMPAIGN</button>
-              {campNote && <div style={{ fontSize: 8.5, color: '#fbbf24', marginTop: 4 }}>{campNote}</div>}
+              {campNote && <div style={{ fontSize: 8.5, color: 'var(--ss-warning)', marginTop: 4 }}>{campNote}</div>}
             </div>
             <div style={{ fontSize: 8, color: 'rgba(148,163,184,0.45)', marginTop: 6 }}>
               Metrics are agent/Crew-updated — SCRAPE METRICS pulls live Pinterest + Gumroad via the automation Chrome. Verified URLs come from queue item results only.
@@ -2663,7 +2663,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 style={{
                   background: runningStandup ? 'rgba(56,189,248,0.1)' : 'rgba(52,211,153,0.15)',
                   border: '1px solid rgba(52,211,153,0.5)',
-                  color: runningStandup ? '#38bdf8' : '#34d399',
+                  color: runningStandup ? 'var(--ss-accent)' : 'var(--ss-success)',
                   fontFamily: MONO,
                   fontSize: 9.5,
                   fontWeight: 700,
@@ -2683,8 +2683,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               style={{
                 fontSize: 10,
                 color: standupNote.startsWith('ROLL CALL FAILED') || standupNote.startsWith('APPROVAL FAILED')
-                  ? '#f87171'
-                  : '#34d399',
+                  ? 'var(--ss-danger)'
+                  : 'var(--ss-success)',
                 marginBottom: 8,
                 padding: '4px 6px',
                 background: 'rgba(255,255,255,0.03)',
@@ -2733,16 +2733,16 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                     <div style={{ fontSize: 13, fontWeight: 700, color: INK }}>{m.totalAgents}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: 9, color: '#34d399' }}>READY</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: '#34d399' }}>{m.healthyCount}</div>
+                    <div style={{ fontSize: 9, color: 'var(--ss-success)' }}>READY</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-success)' }}>{m.healthyCount}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: 9, color: '#fbbf24' }}>DEGRADED</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: '#fbbf24' }}>{m.degradedCount}</div>
+                    <div style={{ fontSize: 9, color: 'var(--ss-warning)' }}>DEGRADED</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-warning)' }}>{m.degradedCount}</div>
                   </div>
                   <div>
-                    <div style={{ fontSize: 9, color: '#f87171' }}>OFFLINE</div>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: '#f87171' }}>{m.offlineCount}</div>
+                    <div style={{ fontSize: 9, color: 'var(--ss-danger)' }}>OFFLINE</div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-danger)' }}>{m.offlineCount}</div>
                   </div>
                 </div>
 
@@ -2763,8 +2763,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         onClick={() => setStandupFilter(f)}
                         style={{
                           background: standupFilter === f ? 'rgba(56,189,248,0.2)' : 'rgba(255,255,255,0.04)',
-                          border: `1px solid ${standupFilter === f ? '#38bdf8' : 'rgba(148,163,184,0.2)'}`,
-                          color: standupFilter === f ? '#38bdf8' : DIM,
+                          border: `1px solid ${standupFilter === f ? 'var(--ss-accent)' : 'rgba(148,163,184,0.2)'}`,
+                          color: standupFilter === f ? 'var(--ss-accent)' : DIM,
                           fontFamily: MONO,
                           fontSize: 8.5,
                           padding: '2px 6px',
@@ -2824,7 +2824,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           <span style={{ color: DIM }}>{c.latencyMs}ms</span>
                           <span
                             style={{
-                              color: isOffline ? '#f87171' : isDegraded ? '#fbbf24' : '#34d399',
+                              color: isOffline ? 'var(--ss-danger)' : isDegraded ? 'var(--ss-warning)' : 'var(--ss-success)',
                               fontWeight: 700,
                             }}
                           >
@@ -2868,7 +2868,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                               marginTop: 5,
                             }}
                           >
-                            <span style={{ fontSize: 8, color: '#67e8f9' }}>
+                            <span style={{ fontSize: 8, color: 'var(--ss-accent-bright)' }}>
                               Conf: {Math.round((c.dailyMissionBid.confidence || 0) * 100)}% · Impact: {c.dailyMissionBid.targetImpact || 'medium'}
                             </span>
                             <button
@@ -2876,7 +2876,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                               style={{
                                 background: 'rgba(52,211,153,0.12)',
                                 border: '1px solid rgba(52,211,153,0.45)',
-                                color: '#34d399',
+                                color: 'var(--ss-success)',
                                 fontFamily: MONO,
                                 fontSize: 8,
                                 fontWeight: 700,
@@ -2906,7 +2906,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                       borderRadius: 3,
                     }}
                   >
-                    <div style={{ fontSize: 10, fontWeight: 700, color: '#c084fc', marginBottom: 4 }}>
+                    <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--ss-violet-bright)', marginBottom: 4 }}>
                       EVENING RETROSPECTIVE (20:00 PM)
                     </div>
                     <div style={{ fontSize: 9, color: DIM }}>
@@ -2985,8 +2985,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
         }>
           {/* Section switch — venture registry cards vs distribution pipeline */}
           <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
-            <button onClick={() => setVentureSection('cards')} style={{ background: ventureSection === 'cards' ? 'rgba(167,139,250,0.22)' : 'rgba(167,139,250,0.06)', border: `1px solid ${ventureSection === 'cards' ? '#a78bfa' : 'rgba(167,139,250,0.25)'}`, color: ventureSection === 'cards' ? '#e9d5ff' : '#c4b5fd', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '3px 10px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.12em' }}>VENTURES</button>
-            <button onClick={() => setVentureSection('pipeline')} style={{ background: ventureSection === 'pipeline' ? 'rgba(103,232,249,0.18)' : 'rgba(103,232,249,0.05)', border: `1px solid ${ventureSection === 'pipeline' ? '#67e8f9' : 'rgba(103,232,249,0.25)'}`, color: ventureSection === 'pipeline' ? '#a5f3fc' : '#67e8f9', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '3px 10px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.12em' }}>PIPELINE</button>
+            <button onClick={() => setVentureSection('cards')} style={{ background: ventureSection === 'cards' ? 'rgba(167,139,250,0.22)' : 'rgba(167,139,250,0.06)', border: `1px solid ${ventureSection === 'cards' ? 'var(--ss-violet)' : 'rgba(167,139,250,0.25)'}`, color: ventureSection === 'cards' ? 'var(--ss-violet-pale)' : 'var(--ss-violet-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '3px 10px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.12em' }}>VENTURES</button>
+            <button onClick={() => setVentureSection('pipeline')} style={{ background: ventureSection === 'pipeline' ? 'rgba(103,232,249,0.18)' : 'rgba(103,232,249,0.05)', border: `1px solid ${ventureSection === 'pipeline' ? 'var(--ss-accent-bright)' : 'rgba(103,232,249,0.25)'}`, color: ventureSection === 'pipeline' ? 'var(--ss-accent-pale)' : 'var(--ss-accent-bright)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '3px 10px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.12em' }}>PIPELINE</button>
           </div>
           {ventureSection === 'pipeline' ? renderPipelineBody() : (<>
           {vc && (
@@ -2997,21 +2997,21 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 <span>GOALS <b style={{ color: INK }}>{vc.goals ?? 0}</b></span>
                 <span>OPS <b style={{ color: INK }}>{vc.opsItems ?? 0}</b></span>
                 <span>BLOCKS <b style={{ color: INK }}>{vc.openBlocks ?? 0}</b></span>
-                <span>PENDING DECISIONS <b style={{ color: (vc.pendingProposals || 0) > 0 ? '#fbbf24' : INK }}>{vc.pendingProposals ?? 0}</b></span>
-                <span>STALLED <b style={{ color: (vc.stalledGoals || 0) > 0 ? '#f87171' : INK }}>{vc.stalledGoals ?? 0}</b></span>
+                <span>PENDING DECISIONS <b style={{ color: (vc.pendingProposals || 0) > 0 ? 'var(--ss-warning)' : INK }}>{vc.pendingProposals ?? 0}</b></span>
+                <span>STALLED <b style={{ color: (vc.stalledGoals || 0) > 0 ? 'var(--ss-danger)' : INK }}>{vc.stalledGoals ?? 0}</b></span>
                 <span>DIST <b style={{ color: INK }}>{vc.distribution?.pending ?? 0}◌ {vc.distribution?.done ?? 0}✓ {vc.distribution?.failed ?? 0}✗</b></span>
                 <span>YIELD 7D <b style={{ color: INK }}>{vc.yield7d?.runs ?? 0} runs{vc.yield7d?.runs ? ` · ${Math.round(((vc.yield7d.completions || 0) / vc.yield7d.runs) * 100)}%` : ''}</b></span>
               </div>
               {/* Autonomy strip — schedule, cycles, budget, kill switch */}
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', fontSize: 9, color: DIM, marginBottom: 6 }}>
-                <span style={{ color: vc.paused ? '#f87171' : '#34d399', fontWeight: 800, letterSpacing: '0.1em' }}>{vc.paused ? '⏸ PAUSED' : '▶ LIVE'}</span>
+                <span style={{ color: vc.paused ? 'var(--ss-danger)' : 'var(--ss-success)', fontWeight: 800, letterSpacing: '0.1em' }}>{vc.paused ? '⏸ PAUSED' : '▶ LIVE'}</span>
                 {vc.scheduleMinutes ? (
-                  <span>NEXT CYCLE <b style={{ color: '#7dd3fc' }}>{vc.nextRunAt ? new Date(vc.nextRunAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</b> · every {vc.scheduleMinutes >= 60 ? `${Math.round(vc.scheduleMinutes / 60)}h` : `${vc.scheduleMinutes}m`}</span>
+                  <span>NEXT CYCLE <b style={{ color: 'var(--ss-accent-light)' }}>{vc.nextRunAt ? new Date(vc.nextRunAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '—'}</b> · every {vc.scheduleMinutes >= 60 ? `${Math.round(vc.scheduleMinutes / 60)}h` : `${vc.scheduleMinutes}m`}</span>
                 ) : <span style={{ color: DIM }}>MANUAL — no schedule</span>}
                 <span>CYCLES TODAY <b style={{ color: INK }}>{vc.cyclesToday ?? 0}{vc.budgetPerDay ? `/${vc.budgetPerDay}` : ''}</b></span>
                 {vc.taskBudgetPerDay ? <span>TASK BUDGET <b style={{ color: INK }}>{vc.taskBudgetPerDay}/day</b></span> : null}
                 <button onClick={() => updateVentureField(vc.id, { paused: !vc.paused })}
-                  style={{ background: vc.paused ? 'rgba(52,211,153,0.15)' : 'rgba(248,113,113,0.12)', border: `1px solid ${vc.paused ? '#34d399' : '#f87171'}`, color: vc.paused ? '#6ee7b7' : '#fca5a5', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>
+                  style={{ background: vc.paused ? 'rgba(52,211,153,0.15)' : 'rgba(248,113,113,0.12)', border: `1px solid ${vc.paused ? 'var(--ss-success)' : 'var(--ss-danger)'}`, color: vc.paused ? 'var(--ss-success-light)' : 'var(--ss-danger-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>
                   {vc.paused ? 'RESUME' : 'PAUSE'}
                 </button>
               </div>
@@ -3020,18 +3020,18 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 <input value={ventureSchedInput} onChange={(e) => setVentureSchedInput(e.target.value)} placeholder="cycle min (60+)"
                   style={{ width: 90, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(56,189,248,0.35)', color: INK, fontFamily: MONO, fontSize: 9, padding: '2px 6px', borderRadius: 2, outline: 'none' }} />
                 <button onClick={() => { const m = parseInt(ventureSchedInput, 10); if (m >= 60) { updateVentureField(vc.id, { scheduleMinutes: m }); setVentureSchedInput(''); } }}
-                  style={{ background: 'rgba(56,189,248,0.12)', border: '1px solid #38bdf8', color: '#7dd3fc', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET SCHEDULE</button>
+                  style={{ background: 'rgba(56,189,248,0.12)', border: '1px solid var(--ss-accent)', color: 'var(--ss-accent-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET SCHEDULE</button>
                 {vc.scheduleMinutes ? <button onClick={() => updateVentureField(vc.id, { scheduleMinutes: 0 })}
                   style={{ background: 'none', border: '1px solid rgba(148,163,184,0.3)', color: DIM, fontFamily: MONO, fontSize: 8.5, padding: '2px 8px', borderRadius: 2, cursor: 'pointer' }}>CLEAR</button> : null}
                 <span style={{ width: 8 }} />
                 <input value={ventureBudgetInput} onChange={(e) => setVentureBudgetInput(e.target.value)} placeholder="cycles/day cap"
                   style={{ width: 90, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(167,139,250,0.35)', color: INK, fontFamily: MONO, fontSize: 9, padding: '2px 6px', borderRadius: 2, outline: 'none' }} />
                 <button onClick={() => { const b = parseInt(ventureBudgetInput, 10); if (b > 0) { updateVentureField(vc.id, { budgetPerDay: b }); setVentureBudgetInput(''); } }}
-                  style={{ background: 'rgba(167,139,250,0.12)', border: '1px solid #a78bfa', color: '#c4b5fd', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET CYCLE CAP</button>
+                  style={{ background: 'rgba(167,139,250,0.12)', border: '1px solid var(--ss-violet)', color: 'var(--ss-violet-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET CYCLE CAP</button>
                 <input value={ventureTaskBudgetInput} onChange={(e) => setVentureTaskBudgetInput(e.target.value)} placeholder="tasks/day cap"
                   style={{ width: 90, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(52,211,153,0.35)', color: INK, fontFamily: MONO, fontSize: 9, padding: '2px 6px', borderRadius: 2, outline: 'none' }} />
                 <button onClick={() => { const b = parseInt(ventureTaskBudgetInput, 10); if (b > 0) { updateVentureField(vc.id, { taskBudgetPerDay: b }); setVentureTaskBudgetInput(''); } }}
-                  style={{ background: 'rgba(52,211,153,0.12)', border: '1px solid #34d399', color: '#6ee7b7', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET TASK CAP</button>
+                  style={{ background: 'rgba(52,211,153,0.12)', border: '1px solid var(--ss-success)', color: 'var(--ss-success-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET TASK CAP</button>
               </div>
               {/* Venture console tabs — all sections render inline, no navigation */}
               {(() => {
@@ -3095,7 +3095,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           id === 'inbox' ? inboxProps.length : 0;
                         return (
                           <button key={id} onClick={() => setVentureTab(id)}
-                            style={{ background: active ? 'rgba(167,139,250,0.22)' : 'rgba(167,139,250,0.06)', border: `1px solid ${active ? '#a78bfa' : 'rgba(167,139,250,0.25)'}`, color: active ? '#e9d5ff' : '#c4b5fd', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '3px 9px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>
+                            style={{ background: active ? 'rgba(167,139,250,0.22)' : 'rgba(167,139,250,0.06)', border: `1px solid ${active ? 'var(--ss-violet)' : 'rgba(167,139,250,0.25)'}`, color: active ? 'var(--ss-violet-pale)' : 'var(--ss-violet-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '3px 9px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>
                             {label}{count ? ` ${count}` : ''}
                           </button>
                         );
@@ -3113,7 +3113,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                             onClick={() => { setNewTaskVenture(vc.id); setShowNewTask((p) => !p); }}
                             style={{
                               background: showNewTask ? 'rgba(52,211,153,0.3)' : 'rgba(52,211,153,0.15)',
-                              border: '1px solid #34d399', color: '#6ee7b7', fontFamily: MONO, fontSize: 8.5,
+                              border: '1px solid var(--ss-success)', color: 'var(--ss-success-light)', fontFamily: MONO, fontSize: 8.5,
                               fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em',
                             }}
                           >
@@ -3123,13 +3123,13 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         {showNewTask && renderNewTaskDrawer()}
                         {vcAgentTasks.length > 0 && (
                           <div style={{ marginBottom: 6 }}>
-                            <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: '#67e8f9', borderBottom: '1px solid rgba(103,232,249,0.2)', paddingBottom: 2, marginBottom: 3 }}>
+                            <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-accent-bright)', borderBottom: '1px solid rgba(103,232,249,0.2)', paddingBottom: 2, marginBottom: 3 }}>
                               AGENT LEDGER · {vcAgentTasks.length} OPEN{vcDoneTasks.length ? ` · ${vcDoneTasks.length} CLOSED` : ''}
                             </div>
                             {vcAgentTasks.slice(0, 8).map((t: any) => (
                               <Row key={t.id}>
                                 <span style={{ color: STATUS_COLOR[String(t.status)] || DIM, minWidth: 52, fontSize: 8 }}>{String(t.status || '').toUpperCase()}</span>
-                                <span style={{ color: '#67e8f9', minWidth: 80, fontSize: 8 }}>{String(t.agentId || t.agentName || '').toUpperCase()}</span>
+                                <span style={{ color: 'var(--ss-accent-bright)', minWidth: 80, fontSize: 8 }}>{String(t.agentId || t.agentName || '').toUpperCase()}</span>
                                 <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{t.title}</span>
                               </Row>
                             ))}
@@ -3140,12 +3140,12 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                   <span style={{ color: STATUS_COLOR[String(t.status)] || DIM, fontSize: 8, minWidth: 52 }}>{String(t.status || '').toUpperCase()}</span>
                                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: DIM, fontSize: 8.5 }}>{t.title}</span>
                                 </div>
-                                <div style={{ fontSize: 7.5, color: t.assetCheck.includes('landed') ? '#6ee7b7' : '#fcd34d', paddingLeft: 58 }}>{t.assetCheck}</div>
+                                <div style={{ fontSize: 7.5, color: t.assetCheck.includes('landed') ? 'var(--ss-success-light)' : 'var(--ss-warning-light)', paddingLeft: 58 }}>{t.assetCheck}</div>
                               </div>
                             ))}
                           </div>
                         )}
-                        <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: '#fcd34d', borderBottom: '1px solid rgba(251,191,36,0.2)', paddingBottom: 2, marginBottom: 3 }}>
+                        <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-warning-light)', borderBottom: '1px solid rgba(251,191,36,0.2)', paddingBottom: 2, marginBottom: 3 }}>
                           YOUR TASKS · {vcOpen.length} OPEN
                         </div>
                         {userTasks === null && empty('LOADING…')}
@@ -3163,7 +3163,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                             onClick={() => { setNewGoalVenture(vc.id); setShowNewGoal((p) => !p); }}
                             style={{
                               background: showNewGoal ? 'rgba(56,189,248,0.25)' : 'rgba(56,189,248,0.12)',
-                              border: '1px solid #38bdf8', color: '#7dd3fc', fontFamily: MONO, fontSize: 8.5,
+                              border: '1px solid var(--ss-accent)', color: 'var(--ss-accent-light)', fontFamily: MONO, fontSize: 8.5,
                               fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em',
                             }}
                           >
@@ -3179,13 +3179,13 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           if (!mg.length) return null;
                           return (
                             <div style={{ marginTop: 8 }}>
-                              <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: '#fbbf24', borderBottom: '1px solid rgba(251,191,36,0.2)', paddingBottom: 2, marginBottom: 3 }}>
+                              <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-warning)', borderBottom: '1px solid rgba(251,191,36,0.2)', paddingBottom: 2, marginBottom: 3 }}>
                                 MISSION GOALS · ENGINE-OWNED · {mg.length}
                               </div>
                               {mg.map((g: any) => (
                                 <Row key={g.id}>
                                   <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{g.title}</span>
-                                  <span style={{ fontSize: 8, color: g.status === 'active' ? '#34d399' : DIM }}>{String(g.status || '').toUpperCase()}</span>
+                                  <span style={{ fontSize: 8, color: g.status === 'active' ? 'var(--ss-success)' : DIM }}>{String(g.status || '').toUpperCase()}</span>
                                 </Row>
                               ))}
                               <div style={{ fontSize: 8, color: DIM, marginTop: 2 }}>LIFE GOALS ABOVE ARE YOURS · MISSION GOALS ARE THE ENGINE'S — BOTH COUNT ON THE CARD</div>
@@ -3247,10 +3247,10 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                       <button onClick={() => setExpandedAgent(expanded ? null : a.id)}
                                         style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', padding: 0, textAlign: 'left' }}>
                                         <span style={{ color: DIM, fontSize: 8, width: 10 }}>{expanded ? '▾' : '▸'}</span>
-                                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: STATUS_COLOR[String(a.status)] || '#64748b', display: 'inline-block', flexShrink: 0 }} />
+                                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: STATUS_COLOR[String(a.status)] || 'var(--ss-text-muted)', display: 'inline-block', flexShrink: 0 }} />
                                         <span style={{ color: INK, minWidth: 100, fontSize: 9, fontWeight: 700 }}>{a.name || a.id}</span>
                                         <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: DIM, fontSize: 8 }}>{a.role || ''}</span>
-                                        <span style={{ fontSize: 8.5, color: open ? '#7dd3fc' : DIM, fontWeight: 800 }}>{open ? `${open} OPEN` : '—'}</span>
+                                        <span style={{ fontSize: 8.5, color: open ? 'var(--ss-accent-light)' : DIM, fontWeight: 800 }}>{open ? `${open} OPEN` : '—'}</span>
                                       </button>
                                     </Row>
                                     {expanded && (
@@ -3279,7 +3279,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                       <div>
                         {/* NEW MISSION — crew-scheduled block, dispatches to agent when due */}
                         <div style={{ border: '1px solid rgba(251,191,36,0.3)', borderRadius: 3, padding: '6px 8px', marginBottom: 6, background: 'rgba(251,191,36,0.03)' }}>
-                          <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.18em', color: '#fbbf24', marginBottom: 4 }}>+ NEW MISSION</div>
+                          <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.18em', color: 'var(--ss-warning)', marginBottom: 4 }}>+ NEW MISSION</div>
                           <input aria-label="Mission objective" value={missionTitle} onChange={(e) => setMissionTitle(e.target.value)}
                             onKeyDown={(e) => { if (e.key === 'Enter') addMissionBlock(); }}
                             placeholder="mission objective…"
@@ -3305,7 +3305,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                               {agents.map((a: any) => <option key={a.id} value={a.id}>{String(a.name || a.id).toUpperCase()}</option>)}
                             </select>
                             <button onClick={addMissionBlock} disabled={!missionTitle.trim() || missionBusy}
-                              style={{ background: 'rgba(251,191,36,0.15)', border: '1px solid #fbbf24', color: '#fde68a', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: missionTitle.trim() && !missionBusy ? 'pointer' : 'not-allowed', marginLeft: 'auto' }}>
+                              style={{ background: 'rgba(251,191,36,0.15)', border: '1px solid var(--ss-warning)', color: '#fde68a', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: missionTitle.trim() && !missionBusy ? 'pointer' : 'not-allowed', marginLeft: 'auto' }}>
                               {missionBusy ? '…' : '+ SCHEDULE'}
                             </button>
                           </div>
@@ -3313,7 +3313,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         </div>
                         {missionBlocks.map((b: any) => (
                           <Row key={b.id}>
-                            <span style={{ color: '#fbbf24', minWidth: 86, fontSize: 8.5 }}>{new Date(b.start).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
+                            <span style={{ color: 'var(--ss-warning)', minWidth: 86, fontSize: 8.5 }}>{new Date(b.start).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>
                             <span style={{ color: 'rgba(125,211,252,0.8)', fontSize: 8, minWidth: 60 }}>{String(b.agentId || b.kind || 'agent').toUpperCase()}</span>
                             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{b.title}</span>
                           </Row>
@@ -3330,7 +3330,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           <>
                             {/* NEW CAMPAIGN — registry write, draft status */}
                             <div style={{ border: '1px solid rgba(52,211,153,0.3)', borderRadius: 3, padding: '6px 8px', marginBottom: 6, background: 'rgba(52,211,153,0.03)' }}>
-                              <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.18em', color: '#34d399', marginBottom: 4 }}>+ NEW CAMPAIGN</div>
+                              <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.18em', color: 'var(--ss-success)', marginBottom: 4 }}>+ NEW CAMPAIGN</div>
                               <input value={campForm.name} onChange={(e) => setCampForm(f => ({ ...f, name: e.target.value }))} placeholder="campaign name…"
                                 style={{ width: '100%', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(52,211,153,0.3)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none', marginBottom: 4, boxSizing: 'border-box' }} />
                               <input value={campForm.productUrl} onChange={(e) => setCampForm(f => ({ ...f, productUrl: e.target.value }))} placeholder="product URL (gumroad /l/…)"
@@ -3347,7 +3347,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                     await campApi({ name: campForm.name, product: campForm.product || campForm.name, productUrl: campForm.productUrl, price: campForm.price || undefined, niche: campForm.niche || undefined, channels: campForm.channels.split(',').map(s => s.trim()).filter(Boolean) });
                                     setCampForm({ name: '', product: '', productUrl: '', price: '', niche: '', channels: 'pinterest,reddit' });
                                   }}
-                                  style={{ background: 'rgba(52,211,153,0.15)', border: '1px solid #34d399', color: '#6ee7b7', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer' }}>+ CREATE</button>
+                                  style={{ background: 'rgba(52,211,153,0.15)', border: '1px solid var(--ss-success)', color: 'var(--ss-success-light)', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer' }}>+ CREATE</button>
                               </div>
                             </div>
                             {campaignsData === null && empty('LOADING…')}
@@ -3380,7 +3380,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                       <div style={{ display: 'flex', gap: 8, fontSize: 8.5, color: DIM, marginBottom: 5, flexWrap: 'wrap' }}>
                                         <span>FUNNEL</span>
                                         {['queued', 'running', 'done', 'failed', 'pending'].map(k => (
-                                          <span key={k} style={{ color: k === 'done' ? '#34d399' : k === 'failed' ? '#f87171' : k === 'running' ? '#7dd3fc' : DIM }}>{k.toUpperCase()} {funnel[k] || 0}</span>
+                                          <span key={k} style={{ color: k === 'done' ? 'var(--ss-success)' : k === 'failed' ? 'var(--ss-danger)' : k === 'running' ? 'var(--ss-accent-light)' : DIM }}>{k.toUpperCase()} {funnel[k] || 0}</span>
                                         ))}
                                       </div>
                                       {/* status lifecycle */}
@@ -3388,7 +3388,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                         <span style={{ fontSize: 8, color: DIM, marginRight: 2 }}>STATUS:</span>
                                         {['draft', 'live', 'paused', 'killed'].map(s => (
                                           <button key={s} disabled={campBusy} onClick={() => campApi({ action: 'update', id: c.id, status: s })}
-                                            style={{ background: c.status === s ? 'rgba(52,211,153,0.25)' : 'rgba(8,14,24,0.6)', border: `1px solid ${c.status === s ? '#34d399' : 'rgba(148,163,184,0.2)'}`, color: c.status === s ? '#6ee7b7' : DIM, fontFamily: MONO, fontSize: 8, padding: '1px 6px', borderRadius: 2, cursor: 'pointer', textDecoration: s === 'killed' ? 'line-through' : 'none' }}>{s.toUpperCase()}</button>
+                                            style={{ background: c.status === s ? 'rgba(52,211,153,0.25)' : 'rgba(8,14,24,0.6)', border: `1px solid ${c.status === s ? 'var(--ss-success)' : 'rgba(148,163,184,0.2)'}`, color: c.status === s ? 'var(--ss-success-light)' : DIM, fontFamily: MONO, fontSize: 8, padding: '1px 6px', borderRadius: 2, cursor: 'pointer', textDecoration: s === 'killed' ? 'line-through' : 'none' }}>{s.toUpperCase()}</button>
                                         ))}
                                       </div>
                                       {/* metrics */}
@@ -3402,23 +3402,23 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                           </span>
                                         ))}
                                         <button disabled={campBusy} onClick={() => saveCampMetrics(c.id)}
-                                          style={{ background: 'rgba(56,189,248,0.12)', border: '1px solid #38bdf8', color: '#7dd3fc', fontFamily: MONO, fontSize: 8, padding: '1px 7px', borderRadius: 2, cursor: 'pointer' }}>SAVE</button>
+                                          style={{ background: 'rgba(56,189,248,0.12)', border: '1px solid var(--ss-accent)', color: 'var(--ss-accent-light)', fontFamily: MONO, fontSize: 8, padding: '1px 7px', borderRadius: 2, cursor: 'pointer' }}>SAVE</button>
                                         <span style={{ fontSize: 8, color: DIM }}>GUMROAD {m.gumroad?.totalEarnings ?? 0} · {m.gumroad?.last7d ?? 0} 7d</span>
                                       </div>
                                       {/* verified urls */}
                                       {(c.verifiedUrls || []).length > 0 && (
                                         <div style={{ marginBottom: 5 }}>
                                           {c.verifiedUrls.slice(0, 4).map((u: string) => (
-                                            <div key={u} style={{ fontSize: 8, color: '#7dd3fc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>✓ {u}</div>
+                                            <div key={u} style={{ fontSize: 8, color: 'var(--ss-accent-light)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>✓ {u}</div>
                                           ))}
                                         </div>
                                       )}
                                       {/* enqueue */}
                                       <div style={{ borderTop: '1px solid rgba(148,163,184,0.08)', paddingTop: 5 }}>
-                                        <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.18em', color: '#a78bfa', marginBottom: 3 }}>+ ENQUEUE DISTRIBUTION</div>
+                                        <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.18em', color: 'var(--ss-violet)', marginBottom: 3 }}>+ ENQUEUE DISTRIBUTION</div>
                                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
                                           <select value={enq.type} onChange={(e) => setEnq({ type: e.target.value, f1: '', f2: '', f3: '', f4: '' })}
-                                            style={{ background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(167,139,250,0.4)', color: '#c4b5fd', fontFamily: MONO, fontSize: 8, borderRadius: 2, outline: 'none' }}>
+                                            style={{ background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(167,139,250,0.4)', color: 'var(--ss-violet-light)', fontFamily: MONO, fontSize: 8, borderRadius: 2, outline: 'none' }}>
                                             <option value="pinterest_pin">PINTEREST PIN</option>
                                             <option value="reddit_comment">REDDIT COMMENT</option>
                                             <option value="dreamina_generate">DREAMINA GEN</option>
@@ -3437,7 +3437,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                           )}
                                           <button disabled={campBusy || !enq.f1.trim() || (enq.type === 'pinterest_pin' && (!enq.f2.trim() || !enq.f3.trim())) || (enq.type === 'reddit_comment' && !enq.f2.trim())}
                                             onClick={() => enqueueForCampaign(c.id)}
-                                            style={{ background: 'rgba(167,139,250,0.15)', border: '1px solid #a78bfa', color: '#c4b5fd', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer' }}>QUEUE</button>
+                                            style={{ background: 'rgba(167,139,250,0.15)', border: '1px solid var(--ss-violet)', color: 'var(--ss-violet-light)', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer' }}>QUEUE</button>
                                         </div>
                                         <div style={{ fontSize: 8, color: DIM, marginTop: 2 }}>QUEUED ITEMS CARRY campaignId — FUNNEL ATTRIBUTION IS AUTOMATIC</div>
                                       </div>
@@ -3457,14 +3457,14 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         {inbox === null && empty('LOADING…')}
                         {inboxProps.map((p: any) => (
                           <div key={p.id || p.planNote} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', borderBottom: '1px solid rgba(148,163,184,0.06)' }}>
-                            <span style={{ color: '#fbbf24', fontSize: 8, minWidth: 60 }}>{String(p.status || 'pending').toUpperCase()}</span>
+                            <span style={{ color: 'var(--ss-warning)', fontSize: 8, minWidth: 60 }}>{String(p.status || 'pending').toUpperCase()}</span>
                             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{p.title || p.planNote || p.planTaskId || p.id}</span>
                             {p.id && (
                               <span style={{ display: 'flex', gap: 3 }}>
                                 <button onClick={async () => { await decideProposal(p.id, 'approved'); ventureDecisionsRef.current?.(); }}
-                                  style={{ background: 'rgba(52,211,153,0.15)', border: '1px solid #34d399', color: '#6ee7b7', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '1px 6px', borderRadius: 2, cursor: 'pointer' }}>✓</button>
+                                  style={{ background: 'rgba(52,211,153,0.15)', border: '1px solid var(--ss-success)', color: 'var(--ss-success-light)', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '1px 6px', borderRadius: 2, cursor: 'pointer' }}>✓</button>
                                 <button onClick={async () => { await decideProposal(p.id, 'dismissed'); ventureDecisionsRef.current?.(); }}
-                                  style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.5)', color: '#fca5a5', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '1px 6px', borderRadius: 2, cursor: 'pointer' }}>✕</button>
+                                  style={{ background: 'rgba(248,113,113,0.1)', border: '1px solid rgba(248,113,113,0.5)', color: 'var(--ss-danger-light)', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '1px 6px', borderRadius: 2, cursor: 'pointer' }}>✕</button>
                               </span>
                             )}
                           </div>
@@ -3496,14 +3496,14 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                     {ventureTab === 'plan' && (
                       <div>
                         {/* VENTURE PLAN — user-authored, editable, persisted server-side */}
-                        <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: '#34d399', borderBottom: '1px solid rgba(52,211,153,0.25)', paddingBottom: 2, marginBottom: 4 }}>
+                        <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-success)', borderBottom: '1px solid rgba(52,211,153,0.25)', paddingBottom: 2, marginBottom: 4 }}>
                           VENTURE PLAN · {vPlanItems.filter((i: any) => !i.done).length} OPEN / {vPlanItems.length}
                         </div>
                         {planItems === null && empty('LOADING…')}
                         {vPlanItems.map((i: any) => (
                           <div key={i.id} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '3px 0', borderBottom: '1px solid rgba(148,163,184,0.06)' }}>
-                            <input type="checkbox" aria-label="Mark plan item done" checked={!!i.done} onChange={() => planApi({ action: 'upsert', id: i.id, done: !i.done })} style={{ accentColor: '#34d399' }} />
-                            <span style={{ fontSize: 8, color: i.kind === 'initiative' ? '#fbbf24' : '#67e8f9', minWidth: 56 }}>{i.kind === 'initiative' ? 'INIT' : 'TASK'}</span>
+                            <input type="checkbox" aria-label="Mark plan item done" checked={!!i.done} onChange={() => planApi({ action: 'upsert', id: i.id, done: !i.done })} style={{ accentColor: 'var(--ss-success)' }} />
+                            <span style={{ fontSize: 8, color: i.kind === 'initiative' ? 'var(--ss-warning)' : 'var(--ss-accent-bright)', minWidth: 56 }}>{i.kind === 'initiative' ? 'INIT' : 'TASK'}</span>
                             <span style={{ flex: 1, fontSize: 9.5, color: INK, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: i.done ? 'line-through' : 'none', opacity: i.done ? 0.5 : 1 }}>{i.title}</span>
                             {typeof i.dueDate === 'number' && (
                               <input type="date" aria-label="Plan item due date" value={(() => { const d = new Date(i.dueDate); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()}
@@ -3529,38 +3529,38 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           <input type="date" value={planItemDue} onChange={(e) => setPlanItemDue(e.target.value)} title="due date (optional — lands on calendar)"
                             style={{ background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: DIM, fontFamily: MONO, fontSize: 8, padding: '2px 4px', borderRadius: 2, outline: 'none', width: 108 }} />
                           <button onClick={addPlanItem} disabled={!planItemTitle.trim()}
-                            style={{ background: 'rgba(52,211,153,0.15)', border: '1px solid #34d399', color: '#6ee7b7', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '0 8px', borderRadius: 2, cursor: planItemTitle.trim() ? 'pointer' : 'not-allowed' }}>+ ADD</button>
+                            style={{ background: 'rgba(52,211,153,0.15)', border: '1px solid var(--ss-success)', color: 'var(--ss-success-light)', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '0 8px', borderRadius: 2, cursor: planItemTitle.trim() ? 'pointer' : 'not-allowed' }}>+ ADD</button>
                         </div>
                         <div style={{ fontSize: 8, color: DIM, marginTop: 3 }}>YOURS — PERSISTED · MISSION STREAMS BELOW ARE ENGINE-OWNED (READ-ONLY)</div>
 
                         {venturePlan === null && empty('LOADING…')}
                         {venturePlan !== null && (
                           <>
-                            <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: '#7dd3fc', borderBottom: '1px solid rgba(56,189,248,0.2)', paddingBottom: 2, marginBottom: 3 }}>
+                            <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-accent-light)', borderBottom: '1px solid rgba(56,189,248,0.2)', paddingBottom: 2, marginBottom: 3 }}>
                               MISSION GOALS · {planGoals.length}
                             </div>
                             {planGoals.map((g: any) => (
                               <Row key={g.id}>
                                 <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{g.title}</span>
-                                <span style={{ fontSize: 8, color: g.status === 'active' ? '#34d399' : DIM }}>{String(g.status || '').toUpperCase()}</span>
+                                <span style={{ fontSize: 8, color: g.status === 'active' ? 'var(--ss-success)' : DIM }}>{String(g.status || '').toUpperCase()}</span>
                               </Row>
                             ))}
-                            <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: '#fcd34d', borderBottom: '1px solid rgba(251,191,36,0.2)', paddingBottom: 2, margin: '8px 0 3px' }}>
+                            <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-warning-light)', borderBottom: '1px solid rgba(251,191,36,0.2)', paddingBottom: 2, margin: '8px 0 3px' }}>
                               OPS ITEMS · {planOps.length}{planOps.length ? ` · ${planOps.filter((o: any) => o.done).length} DONE` : ''}
                             </div>
                             {planOps.map((o: any) => (
                               <Row key={o.id}>
-                                <span style={{ color: o.done ? '#34d399' : '#fbbf24', fontSize: 8, minWidth: 40 }}>{o.done ? '✓' : '◌'}</span>
+                                <span style={{ color: o.done ? 'var(--ss-success)' : 'var(--ss-warning)', fontSize: 8, minWidth: 40 }}>{o.done ? '✓' : '◌'}</span>
                                 <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{o.label}</span>
                                 <span style={{ fontSize: 8, color: DIM }}>{o.evidence?.itemStatus || ''}</span>
                               </Row>
                             ))}
-                            <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: '#a78bfa', borderBottom: '1px solid rgba(167,139,250,0.2)', paddingBottom: 2, margin: '8px 0 3px' }}>
+                            <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-violet)', borderBottom: '1px solid rgba(167,139,250,0.2)', paddingBottom: 2, margin: '8px 0 3px' }}>
                               SCHEDULED BLOCKS · {planBlocks.length}
                             </div>
                             {planBlocks.map((b: any) => (
                               <Row key={b.id}>
-                                <span style={{ color: '#a78bfa', minWidth: 56, fontSize: 8.5 }}>{b.start ? new Date(b.start).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'}</span>
+                                <span style={{ color: 'var(--ss-violet)', minWidth: 56, fontSize: 8.5 }}>{b.start ? new Date(b.start).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'}</span>
                                 <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{b.title}</span>
                                 <span style={{ fontSize: 8, color: DIM }}>{String(b.status || '').toUpperCase()}</span>
                               </Row>
@@ -3577,7 +3577,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                         {ventureRoutines !== null && !wfRoutines.length && empty(vc.id === 'omni' ? 'NO DISTRIBUTOR ROUTINES — THE REVENUE ENGINE HAS NO SCHEDULED WORKFLOWS' : 'NO VENTURE-SCOPED ROUTINES')}
                         {wfRoutines.map((r: any) => (
                           <Row key={r.id}>
-                            <span style={{ color: '#67e8f9', minWidth: 90, fontSize: 8 }}>{String(r.agentId || '').toUpperCase()}</span>
+                            <span style={{ color: 'var(--ss-accent-bright)', minWidth: 90, fontSize: 8 }}>{String(r.agentId || '').toUpperCase()}</span>
                             <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{r.title || r.kind}</span>
                             <span style={{ fontSize: 8, color: DIM, minWidth: 60, textAlign: 'right' }}>
                               {r.everyMinutes ? `EVERY ${r.everyMinutes >= 60 ? `${Math.round(r.everyMinutes / 60)}H` : `${r.everyMinutes}M`}` : ''}{r.runCount ? ` · ${r.runCount}×` : ''}
@@ -3596,7 +3596,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           N8N BRIDGE — WORKFLOW AUTOMATION
                         </div>
                         <div style={{ fontSize: 8.5, color: DIM, lineHeight: 1.6, marginBottom: 6 }}>
-                          SyncScript emits signed webhook events (<span style={{ color: '#7dd3fc' }}>X-SyncScript-Signature</span>, HMAC-SHA256) that n8n / Make / Zapier consume. Subscription management lives in <span style={{ color: INK }}>SETTINGS → WEBHOOKS</span> (auth-gated). Below: prebuilt workflow recipes — download the JSON and import via n8n Workflows → Import from File.
+                          SyncScript emits signed webhook events (<span style={{ color: 'var(--ss-accent-light)' }}>X-SyncScript-Signature</span>, HMAC-SHA256) that n8n / Make / Zapier consume. Subscription management lives in <span style={{ color: INK }}>SETTINGS → WEBHOOKS</span> (auth-gated). Below: prebuilt workflow recipes — download the JSON and import via n8n Workflows → Import from File.
                         </div>
                         {([
                           { id: 'launch-ops', label: 'LAUNCH OPS', desc: 'Slack + GitHub — campaign launches, deploy notices', ventures: ['omni', 'cortex'] },
@@ -3675,14 +3675,14 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           const card = (t: any) => (
                             <div key={t.name} style={{ border: '1px solid rgba(103,232,249,0.2)', borderRadius: 3, padding: '7px 9px', marginBottom: 6, background: 'rgba(8,15,30,0.55)' }}>
                               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                                <span style={{ fontSize: 10.5, fontWeight: 800, color: '#e0f2fe', fontFamily: MONO }}>{t.name}</span>
+                                <span style={{ fontSize: 10.5, fontWeight: 800, color: 'var(--ss-info-pale)', fontFamily: MONO }}>{t.name}</span>
                                 <span style={{ fontSize: 8, color: DIM, fontFamily: MONO }}>{t.packageName}@{t.version} · {String(t.license).toUpperCase()}</span>
                                 <span style={{ marginLeft: 'auto', display: 'flex', gap: 4 }}>
-                                  {t.hasTests && <span style={{ fontSize: 7.5, fontWeight: 800, color: '#6ee7b7', border: '1px solid rgba(110,231,183,0.4)', borderRadius: 2, padding: '1px 5px', letterSpacing: '0.06em' }}>TESTS</span>}
+                                  {t.hasTests && <span style={{ fontSize: 7.5, fontWeight: 800, color: 'var(--ss-success-light)', border: '1px solid rgba(110,231,183,0.4)', borderRadius: 2, padding: '1px 5px', letterSpacing: '0.06em' }}>TESTS</span>}
                                   {t.hasReadme && <span style={{ fontSize: 7.5, fontWeight: 800, color: '#93c5fd', border: '1px solid rgba(147,197,253,0.4)', borderRadius: 2, padding: '1px 5px', letterSpacing: '0.06em' }}>README</span>}
                                   {t.pushed
-                                    ? <span style={{ fontSize: 7.5, fontWeight: 800, color: '#fcd34d', border: '1px solid rgba(252,211,77,0.4)', borderRadius: 2, padding: '1px 5px', letterSpacing: '0.06em' }}>PUSHED</span>
-                                    : <span style={{ fontSize: 7.5, fontWeight: 800, color: '#c084fc', border: '1px solid rgba(192,132,252,0.4)', borderRadius: 2, padding: '1px 5px', letterSpacing: '0.06em' }}>LOCAL</span>}
+                                    ? <span style={{ fontSize: 7.5, fontWeight: 800, color: 'var(--ss-warning-light)', border: '1px solid rgba(252,211,77,0.4)', borderRadius: 2, padding: '1px 5px', letterSpacing: '0.06em' }}>PUSHED</span>
+                                    : <span style={{ fontSize: 7.5, fontWeight: 800, color: 'var(--ss-violet-bright)', border: '1px solid rgba(192,132,252,0.4)', borderRadius: 2, padding: '1px 5px', letterSpacing: '0.06em' }}>LOCAL</span>}
                                 </span>
                               </div>
                               {t.description && <div style={{ fontSize: 9, color: INK, marginTop: 3, lineHeight: 1.4 }}>{t.description}</div>}
@@ -3691,7 +3691,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           );
                           return (
                             <div>
-                              <div style={{ fontSize: 8, fontWeight: 800, color: '#a78bfa', letterSpacing: '0.14em', marginBottom: 4 }}>TIER 1 · FLAGSHIPS — FULL LAUNCH KIT</div>
+                              <div style={{ fontSize: 8, fontWeight: 800, color: 'var(--ss-violet)', letterSpacing: '0.14em', marginBottom: 4 }}>TIER 1 · FLAGSHIPS — FULL LAUNCH KIT</div>
                               {tier1.map(card)}
                               <div style={{ fontSize: 8, fontWeight: 800, color: DIM, letterSpacing: '0.14em', margin: '8px 0 4px' }}>TIER 2 · INFRASTRUCTURE — BASELINE KIT</div>
                               {tier2.map(card)}
@@ -3710,7 +3710,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                           <div key={h.id} style={{ padding: '4px 0', borderBottom: '1px solid rgba(148,163,184,0.08)' }}>
                             <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                               <span style={{ color: STATUS_COLOR[String(h.status)] || DIM, fontSize: 8, minWidth: 55 }}>{String(h.status || '').toUpperCase()}</span>
-                              <span style={{ color: '#67e8f9', fontSize: 8, minWidth: 70 }}>{String(h.kind || '').toUpperCase()}</span>
+                              <span style={{ color: 'var(--ss-accent-bright)', fontSize: 8, minWidth: 70 }}>{String(h.kind || '').toUpperCase()}</span>
                               <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: INK, fontSize: 9 }}>{h.title}</span>
                               <span style={{ fontSize: 8, color: DIM }}>{h.createdAt ? new Date(h.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''}</span>
                             </div>
@@ -3741,7 +3741,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 onClick={() => { setVentureConsole(v.id); setVentureTab('tasks'); }}
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setVentureConsole(v.id); setVentureTab('tasks'); } }}
                 style={{
-                border: '1px solid rgba(167,139,250,0.22)', borderLeft: `3px solid ${v.status === 'active' ? '#a78bfa' : DIM}`,
+                border: '1px solid rgba(167,139,250,0.22)', borderLeft: `3px solid ${v.status === 'active' ? 'var(--ss-violet)' : DIM}`,
                 borderRadius: 3, padding: '8px 10px', marginBottom: 8, background: 'rgba(167,139,250,0.04)',
                 cursor: 'pointer', transition: 'border-color 0.15s',
               }}
@@ -3749,10 +3749,10 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                 onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'rgba(167,139,250,0.22)')}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                  <span style={{ fontSize: 11, fontWeight: 800, color: '#c4b5fd', letterSpacing: '0.12em' }}>{v.callSign || v.name}</span>
+                  <span style={{ fontSize: 11, fontWeight: 800, color: 'var(--ss-violet-light)', letterSpacing: '0.12em' }}>{v.callSign || v.name}</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                    {v.paused && <span style={{ fontSize: 8, fontWeight: 800, color: '#f87171', border: '1px solid rgba(248,113,113,0.5)', borderRadius: 2, padding: '0 4px' }}>PAUSED</span>}
-                    {!v.paused && v.scheduleMinutes ? <span style={{ fontSize: 8, fontWeight: 800, color: '#7dd3fc', border: '1px solid rgba(56,189,248,0.4)', borderRadius: 2, padding: '0 4px' }}>⏱ {v.scheduleMinutes >= 60 ? `${Math.round(v.scheduleMinutes / 60)}H` : `${v.scheduleMinutes}M`}</span> : null}
+                    {v.paused && <span style={{ fontSize: 8, fontWeight: 800, color: 'var(--ss-danger)', border: '1px solid rgba(248,113,113,0.5)', borderRadius: 2, padding: '0 4px' }}>PAUSED</span>}
+                    {!v.paused && v.scheduleMinutes ? <span style={{ fontSize: 8, fontWeight: 800, color: 'var(--ss-accent-light)', border: '1px solid rgba(56,189,248,0.4)', borderRadius: 2, padding: '0 4px' }}>⏱ {v.scheduleMinutes >= 60 ? `${Math.round(v.scheduleMinutes / 60)}H` : `${v.scheduleMinutes}M`}</span> : null}
                     {v.health?.score != null && (
                       <span style={{ fontSize: 8.5, fontWeight: 800, color: HEALTH_COLOR[v.health.band] || DIM, border: `1px solid ${HEALTH_COLOR[v.health.band] || DIM}55`, borderRadius: 2, padding: '0 4px' }}>
                         {v.health.band.toUpperCase()}{v.health.score != null ? ` ${v.health.score}` : ''}
@@ -3768,8 +3768,8 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                   <span>OPS <b style={{ color: INK }}>{v.opsItems ?? 0}</b></span>
                   <span>BLOCKS <b style={{ color: INK }}>{v.openBlocks ?? 0}</b></span>
                   <span>DIST <b style={{ color: INK }}>{d.pending}◌ {d.done}✓ {d.failed}✗</b></span>
-                  <span>DECISIONS <b style={{ color: (v.pendingProposals || 0) > 0 ? '#fbbf24' : INK }}>{v.pendingProposals ?? 0}</b></span>
-                  <span>STALLED <b style={{ color: (v.stalledGoals || 0) > 0 ? '#f87171' : INK }}>{v.stalledGoals ?? 0}</b></span>
+                  <span>DECISIONS <b style={{ color: (v.pendingProposals || 0) > 0 ? 'var(--ss-warning)' : INK }}>{v.pendingProposals ?? 0}</b></span>
+                  <span>STALLED <b style={{ color: (v.stalledGoals || 0) > 0 ? 'var(--ss-danger)' : INK }}>{v.stalledGoals ?? 0}</b></span>
                   <span>YIELD 7D <b style={{ color: INK }}>{y.runs} runs{yieldRate != null ? ` · ${yieldRate}%` : ''}</b></span>
                 </div>
                 {v.health?.reasons?.length > 0 && (
@@ -3786,7 +3786,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             );
           })}
           {!vc && (ventures?.unregisteredYield || []).length > 0 && (
-            <div style={{ fontSize: 9, color: '#fbbf24', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 3, padding: '6px 8px', marginTop: 4 }}>
+            <div style={{ fontSize: 9, color: 'var(--ss-warning)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 3, padding: '6px 8px', marginTop: 4 }}>
               UNREGISTERED YIELD ACTIVITY: {ventures!.unregisteredYield!.join(', ')} — work exists outside the registry; register or re-scope it.
             </div>
           )}

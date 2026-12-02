@@ -17892,3 +17892,59 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   /* Smaller min for icon-only buttons */
   button[size="icon"], .h-6, .h-7, .h-8 { min-height: unset; min-width: unset; }
 }
+
+/* ============================================================
+   SyncScript Canonical Design Tokens (Phase 5 branding foundation)
+   Derived from actual production usage — see BRAND.md.
+   Migration path: replace raw hex literals with var(--ss-*)
+   ============================================================ */
+:root {
+  /* Surfaces — dark slate system (most-used hexes in codebase) */
+  --ss-bg-app: #141619;        /* app shell background */
+  --ss-bg-deep: #0c0d12;       /* deepest void */
+  --ss-bg-night: #0a0e1a;      /* alternate deep (cortex surfaces) */
+  --ss-surface-1: #1a1c20;     /* primary card/panel */
+  --ss-surface-2: #1e2128;     /* elevated card (most-used hex, 695x) */
+  --ss-surface-3: #252830;     /* hover/active surface */
+  --ss-surface-4: #2a2d35;     /* highest surface / borders */
+
+  /* Text */
+  --ss-text-primary: #e2e8f0;
+  --ss-text-secondary: #94a3b8;
+  --ss-text-muted: #64748b;
+  --ss-text-faint: rgba(148, 163, 184, 0.55);
+
+  /* Accents — semantic hierarchy */
+  --ss-accent: #38bdf8;            /* primary cyan (sky-400) */
+  --ss-accent-bright: #67e8f9;     /* bright cyan highlight */
+  --ss-accent-deep: #06b6d4;       /* deep cyan */
+  --ss-accent-glow: rgba(56, 189, 248, 0.25);
+
+  --ss-success: #34d399;
+  --ss-success-deep: #10b981;
+  --ss-warning: #fbbf24;
+  --ss-warning-deep: #f59e0b;
+  --ss-danger: #f87171;
+  --ss-danger-deep: #ef4444;
+  --ss-violet: #a78bfa;
+  --ss-violet-bright: #c084fc;
+
+  /* Lines */
+  --ss-border-subtle: rgba(148, 163, 184, 0.12);
+  --ss-border-default: rgba(148, 163, 184, 0.22);
+  --ss-border-strong: rgba(148, 163, 184, 0.35);
+}
+
+/* Token tier-2: light variants used in gradients/highlights */
+:root {
+  --ss-accent-light: #7dd3fc;
+  --ss-accent-pale: #a5f3fc;
+  --ss-success-light: #6ee7b7;
+  --ss-warning-light: #fcd34d;
+  --ss-danger-light: #fca5a5;
+  --ss-violet-light: #c4b5fd;
+  --ss-violet-pale: #e9d5ff;
+  --ss-info-pale: #e0f2fe;
+  --ss-text-hi: #f8fafc;
+  --ss-text-cool: #cbd5e1;
+}
