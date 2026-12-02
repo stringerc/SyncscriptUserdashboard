@@ -1187,6 +1187,9 @@ interface StreamOpts {
   onReasoning?: (reasoning: string) => void;
   /** Extra context appended to the system prompt (e.g. recalled memories). */
   systemSuffix?: string;
+  /** Server flagged the stream as truncated ('length' = token cap, 'drop' =
+   *  mid-flight death) — the reply ended early, not complete. */
+  onTruncated?: (kind: string) => void;
 }
 
 /** nexus-guest SSE stream → accumulated text; sentences fire as they complete. */
@@ -1284,6 +1287,9 @@ async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<str
         if (!token && typeof parsed.content === 'string') token = parsed.content;
         if (parsed.toolCall) toolCallEvents.push(parsed.toolCall);
         if (Array.isArray(parsed.tool_calls)) toolCallEvents.push(...parsed.tool_calls);
+        // Control frame (no token): server reporting the reply was cut —
+        // token-cap 'length' or mid-flight 'drop'.
+        if (parsed.truncated) opts.onTruncated?.(String(parsed.truncated));
       } catch {
         try { token = JSON.parse(`"${payload}"`); } catch {}
       }
@@ -1639,6 +1645,10 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     // ever name work that truly happened (same honesty contract as the
     // epistemic layer: no unmeasured claims, even in filler speech).
     const turnTools: string[] = [];
+    // Set when the server flags the latest stream as truncated — drives the
+    // auto-continue loop so she finishes cut-off replies instead of stopping.
+    let streamTruncated: string | null = null;
+    const onStreamTruncated = (kind: string) => { streamTruncated = kind; };
     const turnToolsBeganAt = Date.now();
     // Legible-cognition beats: each newly-executed tool earns one short
     // spoken narration (throttled ~9s, gated to ≥6s into the turn so it
@@ -1726,11 +1736,13 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         missionProgress: -1,
         text: 'Analyzing directive & planning execution…',
       });
+      streamTruncated = null;
       let reply = await streamLLM(historyRef.current, {
         signal,
         systemSuffix: sysSuffix,
         onSentence: speakUnlessEmpty,
         onReasoning,
+        onTruncated: onStreamTruncated,
       });
       for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
         if (state.interruptRequested || cancelled) break;
@@ -1815,11 +1827,13 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           missionProgress: -1,
           text: 'Synthesizing response…',
         });
+        streamTruncated = null;
         reply = await streamLLM(historyRef.current, {
           signal,
           systemSuffix: sysSuffix,
           onSentence: speakUnlessEmpty,
           onReasoning,
+          onTruncated: onStreamTruncated,
         });
       }
       vsRef.current.finishStreaming();
@@ -1829,10 +1843,12 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       // giving up, then an honest artifact-aware fallback.
       if (!finalReply || EMPTY_RESPONSE_RE.test(finalReply)) {
         historyRef.current.push({ role: 'user', content: 'Answer the user now — one or two short spoken sentences, no tool calls.' });
+        streamTruncated = null;
         const retry = await streamLLM(historyRef.current, {
           signal,
           systemSuffix: sysSuffix,
           onSentence: speakUnlessEmpty,
+          onTruncated: onStreamTruncated,
         });
         finalReply = cleanSpeech(stripResidualToolCalls(retry));
         if (!finalReply || EMPTY_RESPONSE_RE.test(finalReply)) {
@@ -1840,6 +1856,28 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
             ? 'Done — it is ready. Say "pin that" if you want it docked on the surface.'
             : 'Sorry, I missed that — could you say it again?';
         }
+      }
+      // Token-cap truncation or mid-flight drop: the stream ended early, not
+      // complete. Continue the partial reply (max 2 hops) so she finishes her
+      // thought instead of stopping mid-sentence — each continuation streams
+      // its own sentences through the same speech path.
+      for (let cont = 0; cont < 2 && streamTruncated && !cancelled && !state.interruptRequested; cont++) {
+        const tail = finalReply.slice(-600);
+        historyRef.current.push({
+          role: 'user',
+          content: `Continue your cut-off reply exactly where it stopped — resume mid-thought, do not repeat what you already said. It ended with: "${tail}"`,
+        });
+        streamTruncated = null;
+        const contReply = await streamLLM(historyRef.current, {
+          signal,
+          systemSuffix: sysSuffix,
+          onSentence: speakUnlessEmpty,
+          onReasoning,
+          onTruncated: onStreamTruncated,
+        });
+        const contText = cleanSpeech(stripResidualToolCalls(contReply));
+        if (!contText || EMPTY_RESPONSE_RE.test(contText)) break;
+        finalReply = `${finalReply} ${contText}`.replace(/\s+/g, ' ').trim();
       }
       return finalReply;
     };

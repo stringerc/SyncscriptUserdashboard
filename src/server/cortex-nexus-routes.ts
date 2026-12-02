@@ -913,6 +913,7 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                   let sawContent = false;
                   let sawReasoning = false;
                   let sawProperFinish = false;
+                  let sawLengthFinish = false;
                   let streamError: any = null;
 
                   // Thinking models (qwen3, gpt-oss, nemotron) sometimes leak
@@ -1021,6 +1022,16 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                             sawProperFinish = true;
                             continue;
                           }
+                          // Anthropic emits stop_reason on message_delta before
+                          // message_stop — 'max_tokens' means the reply was cut
+                          // by the token cap, not completed.
+                          if (obj.type === 'message_delta') {
+                            if (obj.delta?.stop_reason === 'max_tokens') {
+                              sawLengthFinish = true;
+                              sawProperFinish = true;
+                            }
+                            continue;
+                          }
 
                           // OpenAI format
                           const token = obj.choices?.[0]?.delta?.content;
@@ -1033,6 +1044,9 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                           // finish_reason often arrives on a final chunk with an EMPTY
                           // delta.content — count it as a proper finish regardless.
                           if (finishReason) sawProperFinish = true;
+                          // 'length' = hit max_tokens mid-reply: the stream ends
+                          // cleanly but the answer is truncated, not complete.
+                          if (finishReason === 'length') sawLengthFinish = true;
                           const toolDeltas = obj.choices?.[0]?.delta?.tool_calls;
                           if (Array.isArray(toolDeltas)) {
                             for (const td of toolDeltas) {
@@ -1127,11 +1141,17 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                         // or died before any content — never leave a silent empty response.
                         res.write(`data: ${JSON.stringify({ token: 'The upstream model returned an empty response for that request. Try rephrasing, or say "retry" and I will run it again.' })}\n\n`);
                       }
+                    } else if (sawLengthFinish) {
+                      // Token-cap truncation: not a clean finish and not a dead
+                      // stream — flag it so voice clients auto-continue the
+                      // partial reply instead of leaving her mid-thought.
+                      res.write(`data: ${JSON.stringify({ truncated: 'length' })}\n\n`);
                     } else if (!sawProperFinish) {
                       // Stream dropped mid-flight (provider closed connection without
                       // finish_reason) — tell the user honestly instead of silently
                       // ending mid-word.
                       res.write(`data: ${JSON.stringify({ token: '\n\n*[Response cut off — the upstream stream dropped. Say "continue" and I will pick up where it stopped.]*', finishReason: null })}\n\n`);
+                      res.write(`data: ${JSON.stringify({ truncated: 'drop' })}\n\n`);
                     }
                     res.write('data: [DONE]\n\n');
                     res.end();
