@@ -181,10 +181,10 @@ export function IntelligentDashboardView() {
             className="pointer-events-none absolute -top-32 -left-32 h-64 w-64 rounded-full blur-[100px] opacity-30"
             style={{
               background: readinessPercent > 70
-                ? 'radial-gradient(circle, #10b981, transparent)'
+                ? 'radial-gradient(circle, var(--ss-success-deep), transparent)'
                 : readinessPercent > 40
                   ? 'radial-gradient(circle, #3b82f6, transparent)'
-                  : 'radial-gradient(circle, #f59e0b, transparent)',
+                  : 'radial-gradient(circle, var(--ss-warning-deep), transparent)',
             }}
           />
 
@@ -202,7 +202,7 @@ export function IntelligentDashboardView() {
                   {/* Pulse ring */}
                   <motion.div
                     className="absolute inset-0 rounded-2xl border-2"
-                    style={{ borderColor: readinessPercent > 70 ? '#10b98140' : readinessPercent > 40 ? '#3b82f640' : '#f59e0b40' }}
+                    style={{ borderColor: readinessPercent > 70 ? 'var(--ss-success-deep)40' : readinessPercent > 40 ? '#3b82f640' : 'var(--ss-warning-deep)40' }}
                     animate={{ scale: [1, 1.15, 1], opacity: [0.5, 0, 0.5] }}
                     transition={{ duration: 2, repeat: Infinity }}
                   />

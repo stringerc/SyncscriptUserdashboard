@@ -144,15 +144,15 @@ export function CortexCouncilFloor({ session: s }: FloorProps) {
               {i > 0 && <span style={{ color: 'rgba(148,163,184,0.3)', fontSize: 9 }}>→</span>}
               <span style={{
                 fontSize: 8, fontWeight: 800, letterSpacing: '0.16em', fontFamily: MONO,
-                color: active ? '#c084fc' : done ? '#34d399' : DIM,
+                color: active ? 'var(--ss-violet-bright)' : done ? 'var(--ss-success)' : DIM,
                 textShadow: active ? '0 0 8px rgba(192,132,252,0.8)' : 'none',
                 animation: active ? 'councilPulse 1.6s ease-in-out infinite' : 'none',
               }}>{PHASE_LABEL[ph] || ph.toUpperCase()}</span>
             </React.Fragment>
           );
         })}
-        {hasR2 && <span style={{ fontSize: 7.5, color: '#7dd3fc', border: '1px solid rgba(56,189,248,0.4)', borderRadius: 2, padding: '0 4px', fontFamily: MONO }}>R2 REBUTTAL</span>}
-        {s.mode === 'premortem' && <span style={{ fontSize: 7.5, color: '#f87171', border: '1px solid rgba(248,113,113,0.4)', borderRadius: 2, padding: '0 4px', fontFamily: MONO }}>PREMORTEM</span>}
+        {hasR2 && <span style={{ fontSize: 7.5, color: 'var(--ss-accent-light)', border: '1px solid rgba(56,189,248,0.4)', borderRadius: 2, padding: '0 4px', fontFamily: MONO }}>R2 REBUTTAL</span>}
+        {s.mode === 'premortem' && <span style={{ fontSize: 7.5, color: 'var(--ss-danger)', border: '1px solid rgba(248,113,113,0.4)', borderRadius: 2, padding: '0 4px', fontFamily: MONO }}>PREMORTEM</span>}
         <span style={{ marginLeft: 'auto', fontSize: 8, color: DIM, fontFamily: MONO }}>{responded}/{members.length} SEATED · {tempo.toFixed(1)}/min</span>
       </div>
 
@@ -218,7 +218,7 @@ export function CortexCouncilFloor({ session: s }: FloorProps) {
             <span style={{ color: STANCE_COLOR.conditional }}>■ COND {counts.conditional}</span>
             <span style={{ color: STANCE_COLOR['no-go'] }}>■ NO-GO {counts.noGo}</span>
             {counts.noResponse > 0 && <span>□ SILENT {counts.noResponse}</span>}
-            {hasR2 && <span style={{ color: '#7dd3fc' }}>⟳ R2 LIVE</span>}
+            {hasR2 && <span style={{ color: 'var(--ss-accent-light)' }}>⟳ R2 LIVE</span>}
           </div>
 
           {/* Filing timeline */}
@@ -232,7 +232,7 @@ export function CortexCouncilFloor({ session: s }: FloorProps) {
                     position: 'absolute', left: `${p.x * 100}%`, bottom: 6, width: 6, height: 6, borderRadius: '50%',
                     background: STANCE_COLOR[p.stance] || DIM, transform: 'translateX(-50%)',
                     boxShadow: `0 0 5px ${STANCE_COLOR[p.stance] || DIM}`,
-                    border: (p.round ?? 1) === 2 ? '1px solid #38bdf8' : 'none',
+                    border: (p.round ?? 1) === 2 ? '1px solid var(--ss-accent)' : 'none',
                   }} />
               ))}
             </div>
@@ -241,7 +241,7 @@ export function CortexCouncilFloor({ session: s }: FloorProps) {
           {/* Risk surface */}
           {riskSurface.length > 0 && (
             <div style={{ marginBottom: 6 }}>
-              <div style={{ fontSize: 7.5, fontWeight: 800, letterSpacing: '0.2em', color: '#f87171', marginBottom: 2 }}>RISK SURFACE</div>
+              <div style={{ fontSize: 7.5, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-danger)', marginBottom: 2 }}>RISK SURFACE</div>
               {riskSurface.map(([k, n]) => (
                 <div key={k} style={{ fontSize: 8.5, color: 'rgba(252,165,165,0.75)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   • {String(k)}{n > 1 ? ` ×${n}` : ''}
@@ -260,8 +260,8 @@ export function CortexCouncilFloor({ session: s }: FloorProps) {
                 <button key={mem} onClick={() => setOpenMember(active ? null : mem)}
                   style={{
                     background: active ? 'rgba(192,132,252,0.18)' : 'rgba(8,14,24,0.6)',
-                    border: `1px solid ${active ? '#c084fc' : 'rgba(103,232,249,0.18)'}`,
-                    color: active ? '#e9d5ff' : DIM, fontFamily: MONO, fontSize: 8, padding: '2px 7px', borderRadius: 2,
+                    border: `1px solid ${active ? 'var(--ss-violet-bright)' : 'rgba(103,232,249,0.18)'}`,
+                    color: active ? 'var(--ss-violet-pale)' : DIM, fontFamily: MONO, fontSize: 8, padding: '2px 7px', borderRadius: 2,
                     cursor: 'pointer', letterSpacing: '0.08em',
                   }}>
                   {String(mem).slice(0, 10).toUpperCase()} <span style={{ color: STANCE_COLOR[st] }}>●</span>
@@ -279,24 +279,24 @@ export function CortexCouncilFloor({ session: s }: FloorProps) {
                   <span style={{ color: STANCE_COLOR[p.stance], fontWeight: 800 }}>{p.stance?.toUpperCase()}</span>
                   <span style={{ color: DIM }}>conf {Math.round((p.confidence ?? 0) * 100)}%</span>
                   <span style={{ color: DIM }}>R{p.round ?? 1}</span>
-                  {drift.get(openMember) === 'shifted' && <span style={{ color: '#38bdf8' }}>SHIFTED</span>}
+                  {drift.get(openMember) === 'shifted' && <span style={{ color: 'var(--ss-accent)' }}>SHIFTED</span>}
                 </div>
                 {p.reasoning && <div style={{ color: 'rgba(224,242,254,0.75)', marginBottom: 4 }}>{String(p.reasoning).slice(0, 400)}</div>}
                 {(p.requiredConditions || []).length > 0 && (
                   <div style={{ marginBottom: 3 }}>
-                    <span style={{ color: '#34d399', fontWeight: 800, fontSize: 7.5, letterSpacing: '0.15em' }}>CONDITIONS </span>
+                    <span style={{ color: 'var(--ss-success)', fontWeight: 800, fontSize: 7.5, letterSpacing: '0.15em' }}>CONDITIONS </span>
                     {p.requiredConditions.slice(0, 3).map((c: string, i: number) => <div key={i} style={{ color: 'rgba(110,231,183,0.7)' }}>▸ {String(c).slice(0, 120)}</div>)}
                   </div>
                 )}
                 {(p.risks || []).length > 0 && (
                   <div style={{ marginBottom: 3 }}>
-                    <span style={{ color: '#f87171', fontWeight: 800, fontSize: 7.5, letterSpacing: '0.15em' }}>RISKS </span>
+                    <span style={{ color: 'var(--ss-danger)', fontWeight: 800, fontSize: 7.5, letterSpacing: '0.15em' }}>RISKS </span>
                     {p.risks.slice(0, 3).map((r: string, i: number) => <div key={i} style={{ color: 'rgba(252,165,165,0.7)' }}>▸ {String(r).slice(0, 120)}</div>)}
                   </div>
                 )}
                 {(p.keyEvidence || []).length > 0 && (
                   <div>
-                    <span style={{ color: '#7dd3fc', fontWeight: 800, fontSize: 7.5, letterSpacing: '0.15em' }}>EVIDENCE </span>
+                    <span style={{ color: 'var(--ss-accent-light)', fontWeight: 800, fontSize: 7.5, letterSpacing: '0.15em' }}>EVIDENCE </span>
                     {p.keyEvidence.slice(0, 4).map((e: string, i: number) => <div key={i} style={{ color: 'rgba(125,211,252,0.65)' }}>· {String(e).slice(0, 110)}</div>)}
                   </div>
                 )}

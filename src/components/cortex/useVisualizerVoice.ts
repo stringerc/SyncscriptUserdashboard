@@ -1213,6 +1213,9 @@ async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<str
       systemPrompt: VOICE_SYSTEM_PROMPT + (opts.systemSuffix ? `\n\n${opts.systemSuffix}` : ''),
       messages: history.slice(-12),
       stream: true,
+      // Capability flag: this client auto-continues truncated replies, so the
+      // server skips the spoken "say continue" marker — no redundant prompt.
+      autoContinue: true,
     }),
   });
   clearTimeout(connTimer);
@@ -1858,14 +1861,14 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         }
       }
       // Token-cap truncation or mid-flight drop: the stream ended early, not
-      // complete. Continue the partial reply (max 2 hops) so she finishes her
-      // thought instead of stopping mid-sentence — each continuation streams
-      // its own sentences through the same speech path.
-      for (let cont = 0; cont < 2 && streamTruncated && !cancelled && !state.interruptRequested; cont++) {
+      // complete. Continue the partial reply (cap 3 — the production-standard
+      // bound for output continuation) so she finishes her thought instead of
+      // stopping mid-sentence. Degenerate continuations (<30 chars) break early.
+      for (let cont = 0; cont < 3 && streamTruncated && !cancelled && !state.interruptRequested; cont++) {
         const tail = finalReply.slice(-600);
         historyRef.current.push({
           role: 'user',
-          content: `Continue your cut-off reply exactly where it stopped — resume mid-thought, do not repeat what you already said. It ended with: "${tail}"`,
+          content: `Continue your cut-off reply exactly where it stopped — resume mid-thought in prose, no tool calls, do not repeat what you already said. It ended with: "${tail}"`,
         });
         streamTruncated = null;
         const contReply = await streamLLM(historyRef.current, {
@@ -1876,7 +1879,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           onTruncated: onStreamTruncated,
         });
         const contText = cleanSpeech(stripResidualToolCalls(contReply));
-        if (!contText || EMPTY_RESPONSE_RE.test(contText)) break;
+        if (!contText || EMPTY_RESPONSE_RE.test(contText) || contText.length < 30) break;
         finalReply = `${finalReply} ${contText}`.replace(/\s+/g, ' ').trim();
       }
       return finalReply;

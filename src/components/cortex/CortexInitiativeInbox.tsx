@@ -740,8 +740,8 @@ export function CortexInitiativeInbox() {
                       disabled={healingAll}
                       style={{
                         background: 'rgba(239,68,68,0.15)',
-                        border: '1px solid #ef444466',
-                        color: '#f87171',
+                        border: '1px solid var(--ss-danger-deep)66',
+                        color: 'var(--ss-danger)',
                         borderRadius: 4,
                         padding: '2px 8px',
                         fontSize: 9,
@@ -776,11 +776,11 @@ export function CortexInitiativeInbox() {
                   const aging = !stale && ageH >= 0.25;
                   return (
                   <div key={inc.id} style={{
-                    border: `1px solid ${C.border}`, borderLeft: `3px solid ${stale ? '#ef4444' : aging ? '#f59e0b' : '#f87171'}`,
+                    border: `1px solid ${C.border}`, borderLeft: `3px solid ${stale ? 'var(--ss-danger-deep)' : aging ? 'var(--ss-warning-deep)' : 'var(--ss-danger)'}`,
                     borderRadius: 8, padding: '8px 12px', background: C.surface, marginBottom: 6,
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 9, fontFamily: MONO, color: '#f87171', border: '1px solid #f8717155', borderRadius: 3, padding: '0 4px' }}>
+                      <span style={{ fontSize: 9, fontFamily: MONO, color: 'var(--ss-danger)', border: '1px solid var(--ss-danger)55', borderRadius: 3, padding: '0 4px' }}>
                         {inc.failureClass.toUpperCase()}
                       </span>
                       <span style={{ fontSize: 11, fontWeight: 600, color: C.text, fontFamily: MONO }}>
@@ -788,12 +788,12 @@ export function CortexInitiativeInbox() {
                       </span>
                       <span style={{ fontSize: 9, color: C.dim, fontFamily: MONO }}>×{inc.count}</span>
                       {stale && (
-                        <span style={{ fontSize: 9, fontFamily: MONO, color: '#ef4444', border: '1px solid #ef444455', borderRadius: 3, padding: '0 4px' }}>
+                        <span style={{ fontSize: 9, fontFamily: MONO, color: 'var(--ss-danger-deep)', border: '1px solid var(--ss-danger-deep)55', borderRadius: 3, padding: '0 4px' }}>
                           STALE {ageH}h — fix unverified
                         </span>
                       )}
                       {aging && (
-                        <span style={{ fontSize: 9, fontFamily: MONO, color: '#f59e0b', border: '1px solid #f59e0b55', borderRadius: 3, padding: '0 4px' }}>
+                        <span style={{ fontSize: 9, fontFamily: MONO, color: 'var(--ss-warning-deep)', border: '1px solid var(--ss-warning-deep)55', borderRadius: 3, padding: '0 4px' }}>
                           AGING {ageH >= 1 ? `${Math.floor(ageH)}h` : `${Math.floor(ageH * 60)}m`}
                         </span>
                       )}
@@ -808,8 +808,8 @@ export function CortexInitiativeInbox() {
                         disabled={incidentLoading[inc.id] === 'verifying...'}
                         style={{
                           background: 'rgba(239,68,68,0.12)',
-                          border: '1px solid #ef444455',
-                          color: '#f87171',
+                          border: '1px solid var(--ss-danger-deep)55',
+                          color: 'var(--ss-danger)',
                           borderRadius: 4,
                           padding: '2px 8px',
                           fontSize: 9,

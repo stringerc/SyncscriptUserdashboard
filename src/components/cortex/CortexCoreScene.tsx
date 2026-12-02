@@ -432,7 +432,7 @@ const CortexCoreSceneBase: React.FC<CortexCoreSceneProps> = ({
         <div style={{
           position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
           alignItems: 'center', justifyContent: 'center', background: 'rgba(3,4,10,0.94)',
-          color: '#67e8f9', fontFamily: '"IBM Plex Mono", monospace', fontSize: 10,
+          color: 'var(--ss-accent-bright)', fontFamily: '"IBM Plex Mono", monospace', fontSize: 10,
           letterSpacing: '0.24em', zIndex: 50, pointerEvents: 'none',
         }}>
           <div>◌ GPU CONTEXT RECOVERING</div>

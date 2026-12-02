@@ -47,7 +47,7 @@ function FloatingDebris({ size, intensity }: { size: number; intensity: number }
               bottom: '-15%',
               width: i % 3 === 0 ? 3 : 2,
               height: i % 3 === 0 ? 3 : 2,
-              background: i % 2 === 0 ? '#fbbf24' : '#f59e0b',
+              background: i % 2 === 0 ? 'var(--ss-warning)' : 'var(--ss-warning-deep)',
               boxShadow: '0 0 4px rgba(251, 191, 36, 0.8)',
             }}
             animate={{
@@ -211,7 +211,7 @@ function LightningBolts({ size }: { size: number }) {
             top: '50%',
             width: size * 0.6,
             height: 2,
-            background: 'linear-gradient(90deg, transparent, #fbbf24, transparent)',
+            background: 'linear-gradient(90deg, transparent, var(--ss-warning), transparent)',
             transformOrigin: 'center',
           }}
           animate={{
@@ -366,7 +366,7 @@ function SoundWaves({ size }: { size: number }) {
                 left: direction === -1 ? '-20px' : '0px',
                 top: `${-4 + i * 3}px`,
                 width: '16px',
-                background: `linear-gradient(${direction === -1 ? '270deg' : '90deg'}, transparent, #10b981, transparent)`,
+                background: `linear-gradient(${direction === -1 ? '270deg' : '90deg'}, transparent, var(--ss-success-deep), transparent)`,
               }}
               animate={{
                 scaleX: [0.4, 1.4, 0.4],

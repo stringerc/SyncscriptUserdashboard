@@ -127,9 +127,9 @@ function InlineProcessingBubble({ payload }: { payload: CortexSignalBusPayload }
             display: 'flex', gap: 6, alignItems: 'center',
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }}>
-            <span style={{ color: '#38bdf8', fontWeight: 700, letterSpacing: '0.1em' }}>THOUGHT:</span>
+            <span style={{ color: 'var(--ss-accent)', fontWeight: 700, letterSpacing: '0.1em' }}>THOUGHT:</span>
             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{payload.thought}</span>
-            <span style={{ color: '#38bdf8' }}>▮</span>
+            <span style={{ color: 'var(--ss-accent)' }}>▮</span>
           </div>
         )}
 
@@ -142,7 +142,7 @@ function InlineProcessingBubble({ payload }: { payload: CortexSignalBusPayload }
             {typeof payload.missionProgress === 'number' && payload.missionProgress >= 0 ? (
               <div style={{
                 width: `${Math.round(payload.missionProgress * 100)}%`, height: '100%',
-                background: `linear-gradient(90deg, #38bdf8, ${color})`,
+                background: `linear-gradient(90deg, var(--ss-accent), ${color})`,
                 transition: 'width 0.4s ease',
               }} />
             ) : (
@@ -246,7 +246,7 @@ function TranscriptMessage({ msg, speaking, onSpeak }: TranscriptMessageProps) {
             title={speaking ? 'Stop playback' : 'Play response aloud'}
             style={{
               background: 'none', border: 'none', cursor: 'pointer',
-              color: speaking ? '#67e8f9' : 'rgba(148,233,255,0.4)', padding: 2,
+              color: speaking ? 'var(--ss-accent-bright)' : 'rgba(148,233,255,0.4)', padding: 2,
               display: 'flex', alignItems: 'center',
             }}
           >
@@ -258,7 +258,7 @@ function TranscriptMessage({ msg, speaking, onSpeak }: TranscriptMessageProps) {
           title="Copy"
           style={{
             marginLeft: isAi && !msg.streaming ? 0 : 'auto', background: 'none', border: 'none', cursor: 'pointer',
-            color: copied ? '#34d399' : 'rgba(148,233,255,0.4)', padding: 2,
+            color: copied ? 'var(--ss-success)' : 'rgba(148,233,255,0.4)', padding: 2,
             display: 'flex', alignItems: 'center',
           }}
         >

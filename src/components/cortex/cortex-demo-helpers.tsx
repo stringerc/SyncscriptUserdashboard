@@ -462,7 +462,7 @@ export const cortexMarkdownComponents = {
   th: ({ children }: any) => (
     <th style={{
       padding: '8px 12px',
-      color: '#38bdf8',
+      color: 'var(--ss-accent)',
       fontWeight: 600,
       fontSize: 11,
       textTransform: 'uppercase',
@@ -485,7 +485,7 @@ export const cortexMarkdownComponents = {
   td: ({ children }: any) => (
     <td style={{
       padding: '8px 12px',
-      color: '#e2e8f0',
+      color: 'var(--ss-text-primary)',
       lineHeight: 1.5,
       verticalAlign: 'top',
     }}>
@@ -493,13 +493,13 @@ export const cortexMarkdownComponents = {
     </td>
   ),
   h1: ({ children }: any) => (
-    <h1 style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', margin: '14px 0 6px 0', letterSpacing: '-0.01em' }}>{children}</h1>
+    <h1 style={{ fontSize: 16, fontWeight: 700, color: 'var(--ss-text-hi)', margin: '14px 0 6px 0', letterSpacing: '-0.01em' }}>{children}</h1>
   ),
   h2: ({ children }: any) => (
-    <h2 style={{ fontSize: 15, fontWeight: 600, color: '#38bdf8', margin: '12px 0 6px 0' }}>{children}</h2>
+    <h2 style={{ fontSize: 15, fontWeight: 600, color: 'var(--ss-accent)', margin: '12px 0 6px 0' }}>{children}</h2>
   ),
   h3: ({ children }: any) => (
-    <h3 style={{ fontSize: 13, fontWeight: 600, color: '#c084fc', margin: '10px 0 4px 0' }}>{children}</h3>
+    <h3 style={{ fontSize: 13, fontWeight: 600, color: 'var(--ss-violet-bright)', margin: '10px 0 4px 0' }}>{children}</h3>
   ),
   ul: ({ children }: any) => (
     <ul style={{ margin: '6px 0 10px 0', paddingLeft: 20, color: '#d4d4d8', lineHeight: 1.6 }}>{children}</ul>
@@ -525,7 +525,7 @@ export const cortexMarkdownComponents = {
         padding: '1px 5px',
         fontSize: 12,
         fontFamily: '"SF Mono", monospace',
-        color: '#38bdf8',
+        color: 'var(--ss-accent)',
       }}>
         {children}
       </code>
@@ -548,7 +548,7 @@ export const cortexMarkdownComponents = {
     )
   ),
   strong: ({ children }: any) => (
-    <strong style={{ fontWeight: 600, color: '#f8fafc' }}>{children}</strong>
+    <strong style={{ fontWeight: 600, color: 'var(--ss-text-hi)' }}>{children}</strong>
   ),
 };
 

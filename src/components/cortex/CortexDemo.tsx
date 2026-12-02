@@ -3139,7 +3139,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(59, 130, 246, 0.4)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#60a5fa',
+            color: 'var(--ss-blue)',
             fontSize: 11,
             cursor: isSending ? 'not-allowed' : 'pointer',
             fontFamily: 'monospace',

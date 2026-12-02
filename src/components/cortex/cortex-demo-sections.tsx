@@ -287,7 +287,7 @@ export function SomaticDrawer(s: any) {
           <div style={{ display: 'flex', gap: 24, alignItems: 'center' }}>
             <div>
               <div style={{ color: 'var(--ss-text-muted)', fontSize: 10 }}>ALLOSTATIC LOAD</div>
-              <div style={{ color: somaticState.allostaticLoad > 0.75 ? '#ef4444' : 'var(--ss-success-deep)', fontWeight: 700, fontSize: 14 }}>
+              <div style={{ color: somaticState.allostaticLoad > 0.75 ? 'var(--ss-danger-deep)' : 'var(--ss-success-deep)', fontWeight: 700, fontSize: 14 }}>
                 {somaticState.allostaticLoad.toFixed(2)} ({somaticState.emotionalValence.toUpperCase()})
               </div>
             </div>
@@ -375,8 +375,8 @@ export function MissionDrawer(s: any) {
                 padding: '2px 8px',
                 borderRadius: 10,
                 background: autonomousRunning ? 'rgba(234, 179, 8, 0.2)' : 'rgba(34, 197, 94, 0.2)',
-                color: autonomousRunning ? '#facc15' : '#4ade80',
-                border: `1px solid ${autonomousRunning ? '#facc15' : '#4ade80'}`,
+                color: autonomousRunning ? '#facc15' : 'var(--ss-green)',
+                border: `1px solid ${autonomousRunning ? '#facc15' : 'var(--ss-green)'}`,
               }}>
                 {autonomousRunning ? '● EXECUTING CLOSED LOOP' : '● READY FOR DIRECTIVE'}
               </span>
@@ -469,7 +469,7 @@ export function MissionDrawer(s: any) {
               border: '1px solid rgba(148, 163, 184, 0.2)',
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-                <span style={{ fontWeight: 700, color: '#4ade80' }}>
+                <span style={{ fontWeight: 700, color: 'var(--ss-green)' }}>
                   ✓ {autonomousResult.summary}
                 </span>
                 <span style={{ color: 'var(--ss-text-secondary)', fontSize: 10 }}>
@@ -485,7 +485,7 @@ export function MissionDrawer(s: any) {
                     padding: '6px 10px',
                     borderRadius: 6,
                     background: step.status === 'completed' ? 'rgba(34, 197, 94, 0.08)' : step.status === 'vetoed' ? 'rgba(234, 179, 8, 0.1)' : 'rgba(239, 68, 68, 0.1)',
-                    border: `1px solid ${step.status === 'completed' ? '#22c55e55' : step.status === 'vetoed' ? '#eab30855' : '#ef444455'}`,
+                    border: `1px solid ${step.status === 'completed' ? '#22c55e55' : step.status === 'vetoed' ? '#eab30855' : 'var(--ss-danger-deep)55'}`,
                     fontSize: 11,
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -504,7 +504,7 @@ export function MissionDrawer(s: any) {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <span style={{ color: 'var(--ss-text-muted)', fontSize: 10 }}>{step.durationMs}ms</span>
                       <span style={{
-                        color: step.status === 'completed' ? '#4ade80' : step.status === 'vetoed' ? '#facc15' : 'var(--ss-danger)',
+                        color: step.status === 'completed' ? 'var(--ss-green)' : step.status === 'vetoed' ? '#facc15' : 'var(--ss-danger)',
                         fontWeight: 600,
                         fontSize: 10,
                       }}>
@@ -580,7 +580,7 @@ export function DreamModal(s: any) {
                 borderRadius: 6,
                 background: 'linear-gradient(135deg, #7c3aed, #4f46e5)',
                 border: 'none',
-                color: '#ffffff',
+                color: 'var(--ss-white)',
                 fontWeight: 600,
                 cursor: 'pointer',
               }}
@@ -787,8 +787,8 @@ export function WorkspaceBody(s: any) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{
                   width: 8, height: 8, borderRadius: '50%',
-                  background: canvasTab === 'sheet' ? 'var(--ss-success-deep)' : canvasTab === 'doc' ? 'var(--ss-violet-bright)' : canvasTab === 'file' ? 'var(--ss-warning-deep)' : canvasTab === 'artifact' ? '#e879f9' : 'var(--ss-accent-bright)',
-                  boxShadow: `0 0 8px ${canvasTab === 'sheet' ? 'var(--ss-success-deep)' : canvasTab === 'doc' ? 'var(--ss-violet-bright)' : canvasTab === 'file' ? 'var(--ss-warning-deep)' : canvasTab === 'artifact' ? '#e879f9' : 'var(--ss-accent-bright)'}`,
+                  background: canvasTab === 'sheet' ? 'var(--ss-success-deep)' : canvasTab === 'doc' ? 'var(--ss-violet-bright)' : canvasTab === 'file' ? 'var(--ss-warning-deep)' : canvasTab === 'artifact' ? 'var(--ss-fuchsia)' : 'var(--ss-accent-bright)',
+                  boxShadow: `0 0 8px ${canvasTab === 'sheet' ? 'var(--ss-success-deep)' : canvasTab === 'doc' ? 'var(--ss-violet-bright)' : canvasTab === 'file' ? 'var(--ss-warning-deep)' : canvasTab === 'artifact' ? 'var(--ss-fuchsia)' : 'var(--ss-accent-bright)'}`,
                   animation: 'pulse 1.5s infinite',
                 }} />
                 <span style={{ fontWeight: 600, color: 'var(--ss-text-hi)', letterSpacing: '-0.01em' }}>
@@ -862,7 +862,7 @@ export function WorkspaceBody(s: any) {
                     padding: '3px 8px', borderRadius: 4,
                     background: 'rgba(232, 121, 249, 0.12)',
                     border: '1px solid rgba(232, 121, 249, 0.35)',
-                    color: '#e879f9', fontSize: 10, fontFamily: 'monospace',
+                    color: 'var(--ss-fuchsia)', fontSize: 10, fontFamily: 'monospace',
                     cursor: 'pointer', fontWeight: 600,
                   }}
                 >
@@ -1076,7 +1076,7 @@ export function WorkspaceBody(s: any) {
                     borderRadius: 4,
                     border: 'none',
                     background: canvasTab === 'artifact' ? 'rgba(232, 121, 249, 0.16)' : 'transparent',
-                    color: canvasTab === 'artifact' ? '#e879f9' : C.dim,
+                    color: canvasTab === 'artifact' ? 'var(--ss-fuchsia)' : C.dim,
                     fontWeight: canvasTab === 'artifact' ? 600 : 400,
                     cursor: 'pointer',
                     display: 'flex', alignItems: 'center', gap: 5,
@@ -1762,7 +1762,7 @@ export function WorkspaceBody(s: any) {
                         textAlign: 'center',
                       }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8 }}>
-                          <span style={{ color: '#e879f9', fontSize: 18 }}>◈</span>
+                          <span style={{ color: 'var(--ss-fuchsia)', fontSize: 18 }}>◈</span>
                           <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ss-text-hi)' }}>Cortex Generative Artifact Substrate</span>
                         </div>
                         <p style={{ fontSize: 12, color: C.dim, lineHeight: 1.5, margin: '0 0 20px 0' }}>

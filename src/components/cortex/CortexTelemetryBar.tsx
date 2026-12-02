@@ -45,10 +45,10 @@ export function CortexTelemetryBar({ proactiveAuditData, iitPhi, sendMessage }: 
           }}
         >
           <span style={{ display: 'inline-flex', gap: 4 }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: sysWarn ? '#ef4444' : '#3b82f6' }} />
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: prodWarn ? '#eab308' : '#10b981' }} />
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: sysWarn ? 'var(--ss-danger-deep)' : '#3b82f6' }} />
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: prodWarn ? '#eab308' : 'var(--ss-success-deep)' }} />
             <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#a855f7' }} />
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#06b6d4' }} />
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-accent-deep)' }} />
           </span>
           <span>
             {proactiveAuditData?.system ? `${proactiveAuditData.system.usedPercent}% RAM` : 'Host'}
@@ -90,7 +90,7 @@ export function CortexTelemetryBar({ proactiveAuditData, iitPhi, sendMessage }: 
           border: `1px solid ${sysWarn ? 'rgba(239, 68, 68, 0.4)' : 'rgba(59, 130, 246, 0.3)'}`,
           borderRadius: 4,
           padding: '2px 7px',
-          color: sysWarn ? '#fca5a5' : '#93c5fd',
+          color: sysWarn ? 'var(--ss-danger-light)' : '#93c5fd',
           cursor: 'pointer',
           display: 'flex', alignItems: 'center', gap: 4,
         }}
@@ -111,7 +111,7 @@ export function CortexTelemetryBar({ proactiveAuditData, iitPhi, sendMessage }: 
           border: `1px solid ${prodWarn ? 'rgba(234, 179, 8, 0.4)' : 'rgba(16, 185, 129, 0.3)'}`,
           borderRadius: 4,
           padding: '2px 7px',
-          color: prodWarn ? '#fde047' : '#6ee7b7',
+          color: prodWarn ? '#fde047' : 'var(--ss-success-light)',
           cursor: 'pointer',
           display: 'flex', alignItems: 'center', gap: 4,
         }}
@@ -132,7 +132,7 @@ export function CortexTelemetryBar({ proactiveAuditData, iitPhi, sendMessage }: 
           border: '1px solid rgba(168, 85, 247, 0.3)',
           borderRadius: 4,
           padding: '2px 7px',
-          color: '#d8b4fe',
+          color: 'var(--ss-fuchsia-light)',
           cursor: 'pointer',
           display: 'flex', alignItems: 'center', gap: 4,
         }}
@@ -153,7 +153,7 @@ export function CortexTelemetryBar({ proactiveAuditData, iitPhi, sendMessage }: 
           border: '1px solid rgba(6, 182, 212, 0.3)',
           borderRadius: 4,
           padding: '2px 7px',
-          color: '#67e8f9',
+          color: 'var(--ss-accent-bright)',
           cursor: 'pointer',
           display: 'flex', alignItems: 'center', gap: 4,
         }}

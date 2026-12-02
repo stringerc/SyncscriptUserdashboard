@@ -65,7 +65,7 @@ export function CustomCursor() {
           marginLeft: -4,
           marginTop: -4,
           borderRadius: '50%',
-          backgroundColor: '#e2e8f0',
+          backgroundColor: 'var(--ss-text-primary)',
         }}
       />
       <div

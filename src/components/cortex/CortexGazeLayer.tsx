@@ -94,12 +94,12 @@ export default function CortexGazeLayer() {
         position: 'fixed', inset: 0, zIndex: 10000, display: 'flex',
         alignItems: 'center', justifyContent: 'center',
         background: 'rgba(2,6,10,0.82)', backdropFilter: 'blur(10px)',
-        fontFamily: MONO, fontSize: 11, letterSpacing: '0.2em', color: '#f87171',
+        fontFamily: MONO, fontSize: 11, letterSpacing: '0.2em', color: 'var(--ss-danger)',
       }}>
         {msg}
         <button
           onClick={() => window.location.search = window.location.search.replace(/([?&])gaze=1&?/, '$1').replace(/[?&]$/, '')}
-          style={{ marginLeft: 16, background: 'none', border: '1px solid rgba(248,113,113,0.5)', color: '#f87171', padding: '6px 14px', borderRadius: 4, cursor: 'pointer', fontFamily: MONO, fontSize: 10, letterSpacing: '0.18em' }}
+          style={{ marginLeft: 16, background: 'none', border: '1px solid rgba(248,113,113,0.5)', color: 'var(--ss-danger)', padding: '6px 14px', borderRadius: 4, cursor: 'pointer', fontFamily: MONO, fontSize: 10, letterSpacing: '0.18em' }}
         >
           DISMISS
         </button>

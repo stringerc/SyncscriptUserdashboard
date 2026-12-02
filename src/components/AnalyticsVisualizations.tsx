@@ -293,7 +293,7 @@ export const ActivityHeatmap = memo(function ActivityHeatmap({ data }: ActivityH
             <span>Low</span>
           </div>
           <div className="flex items-center gap-1">
-            <div className="w-3 h-3 rounded" style={{ backgroundColor: '#f59e0b' }}></div>
+            <div className="w-3 h-3 rounded" style={{ backgroundColor: 'var(--ss-warning-deep)' }}></div>
             <span>Med</span>
           </div>
           <div className="flex items-center gap-1">
@@ -301,7 +301,7 @@ export const ActivityHeatmap = memo(function ActivityHeatmap({ data }: ActivityH
             <span>Good</span>
           </div>
           <div className="flex items-center gap-1">
-            <div className="w-3 h-3 rounded" style={{ backgroundColor: '#10b981' }}></div>
+            <div className="w-3 h-3 rounded" style={{ backgroundColor: 'var(--ss-success-deep)' }}></div>
             <span>High</span>
           </div>
         </div>

@@ -496,7 +496,7 @@ export function CortexTimelineScene() {
 
       {/* HUD header */}
       <div style={{ position: 'absolute', top: 84, left: 64, zIndex: 8, pointerEvents: 'none' }}>
-        <div style={{ fontSize: 10, letterSpacing: '0.5em', color: '#67e8f9', fontFamily: MONO, fontWeight: 800 }}>
+        <div style={{ fontSize: 10, letterSpacing: '0.5em', color: 'var(--ss-accent-bright)', fontFamily: MONO, fontWeight: 800 }}>
           ⌛ TVA // SACRED TIMELINE
         </div>
         <div style={{ fontSize: 9, letterSpacing: '0.22em', color: DIM, fontFamily: MONO, marginTop: 5 }}>
@@ -528,10 +528,10 @@ export function CortexTimelineScene() {
         zIndex: 8, pointerEvents: 'none', textAlign: 'center',
       }}>
         <div style={{
-          fontSize: 9, letterSpacing: '0.4em', color: '#e0f2fe', fontFamily: MONO, fontWeight: 800,
+          fontSize: 9, letterSpacing: '0.4em', color: 'var(--ss-info-pale)', fontFamily: MONO, fontWeight: 800,
           textShadow: '0 0 14px rgba(103,232,249,0.8)', writingMode: 'vertical-rl',
         }}>◈ NOW</div>
-        <div style={{ width: 1, height: 90, margin: '8px auto 0', background: 'linear-gradient(180deg, transparent, #67e8f9, transparent)' }} />
+        <div style={{ width: 1, height: 90, margin: '8px auto 0', background: 'linear-gradient(180deg, transparent, var(--ss-accent-bright), transparent)' }} />
       </div>
 
       {/* Time direction hint */}
@@ -563,7 +563,7 @@ export function CortexTimelineScene() {
               style={{ background: 'none', border: 'none', color: DIM, cursor: 'pointer', fontSize: 11, fontFamily: MONO }}
             >✕</button>
           </div>
-          <div style={{ fontSize: 11, color: '#e0f2fe', fontFamily: MONO, fontWeight: 700, marginBottom: 4 }}>
+          <div style={{ fontSize: 11, color: 'var(--ss-info-pale)', fontFamily: MONO, fontWeight: 700, marginBottom: 4 }}>
             {selEv.type}
           </div>
           {selEv.summary && (

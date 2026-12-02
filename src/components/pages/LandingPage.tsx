@@ -1882,7 +1882,7 @@ export function LandingPage() {
                       className={`flex items-center justify-between bg-white/5 border ${item.color} rounded-lg p-3`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-2 h-2 rounded-full bg-current shrink-0" style={{ color: item.color.includes('purple') ? '#a855f7' : item.color.includes('indigo') ? '#818cf8' : item.color.includes('amber') ? '#f59e0b' : '#14b8a6' }} />
+                        <div className="w-2 h-2 rounded-full bg-current shrink-0" style={{ color: item.color.includes('purple') ? '#a855f7' : item.color.includes('indigo') ? '#818cf8' : item.color.includes('amber') ? 'var(--ss-warning-deep)' : '#14b8a6' }} />
                         <span className="text-sm text-white/90 truncate">{item.task}</span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">

@@ -347,7 +347,7 @@ export function AgentLiveCanvas({ runId, isActive, fallbackScreenshotB64, fallba
         style={{
           backgroundColor: status === 'live' ? 'rgba(16, 185, 129, 0.18)' : 'rgba(75, 85, 99, 0.4)',
           border: `1px solid ${status === 'live' ? 'rgba(52, 211, 153, 0.6)' : 'rgba(156, 163, 175, 0.4)'}`,
-          color: status === 'live' ? '#6ee7b7' : '#9ca3af',
+          color: status === 'live' ? 'var(--ss-success-light)' : '#9ca3af',
         }}>
         {status === 'live' ? <Wifi className="w-2.5 h-2.5" /> : <WifiOff className="w-2.5 h-2.5" />}
         {status === 'live' && (

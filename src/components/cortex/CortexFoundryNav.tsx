@@ -3511,7 +3511,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                 style={{ background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: DIM, fontFamily: MONO, fontSize: 8, padding: '1px 3px', borderRadius: 2, outline: 'none', width: 92 }} />
                             )}
                             <button onClick={() => planApi({ action: 'delete', id: i.id })}
-                              style={{ background: 'none', border: 'none', color: '#fb7185', fontSize: 10, cursor: 'pointer', padding: '0 2px' }}>✕</button>
+                              style={{ background: 'none', border: 'none', color: 'var(--ss-rose)', fontSize: 10, cursor: 'pointer', padding: '0 2px' }}>✕</button>
                           </div>
                         ))}
                         {planItems !== null && !vPlanItems.length && empty('NO PLAN ITEMS YET — ADD ONE BELOW')}
@@ -3653,7 +3653,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 1 }}>
                                     <span style={{ fontSize: 7.5, color: DIM }}>{sizeStr} · {new Date(a.mtime).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
                                     <button onClick={() => deleteVentureAsset(a.name)}
-                                      style={{ background: 'none', border: 'none', color: '#fb7185', fontSize: 10, cursor: 'pointer', padding: 0 }}>✕</button>
+                                      style={{ background: 'none', border: 'none', color: 'var(--ss-rose)', fontSize: 10, cursor: 'pointer', padding: 0 }}>✕</button>
                                   </div>
                                 </div>
                               </div>

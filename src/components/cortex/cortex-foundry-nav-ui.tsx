@@ -98,7 +98,7 @@ export const STATUS_COLOR: Record<string, string> = {
 
 export function Lamp({ status }: { status: string }) {
   const c = STATUS_COLOR[status] || DIM;
-  return <span style={{ width: 6, height: 6, borderRadius: '50%', background: c, boxShadow: c === '#34d399' ? `0 0 5px ${c}` : 'none', flexShrink: 0 }} />;
+  return <span style={{ width: 6, height: 6, borderRadius: '50%', background: c, boxShadow: c === 'var(--ss-success)' ? `0 0 5px ${c}` : 'none', flexShrink: 0 }} />;
 }
 
 export function Panel({ title, right, onClose, children }: { title: string; right?: React.ReactNode; onClose?: () => void; children: React.ReactNode }) {
@@ -107,12 +107,12 @@ export function Panel({ title, right, onClose, children }: { title: string; righ
       position: 'absolute', left: 80, top: '50%', transform: 'translateY(-50%)', zIndex: 25,
       width: 490, maxWidth: 'calc(100vw - 360px)', maxHeight: '76vh', display: 'flex', flexDirection: 'column',
       background: 'linear-gradient(165deg, rgba(8,14,24,0.96), rgba(5,8,15,0.94))',
-      border: '1px solid rgba(103,232,249,0.25)', borderLeft: '3px solid #38bdf8', borderRadius: 4,
+      border: '1px solid rgba(103,232,249,0.25)', borderLeft: '3px solid var(--ss-accent)', borderRadius: 4,
       padding: '12px 14px', fontFamily: MONO, backdropFilter: 'blur(12px)',
       boxShadow: '0 12px 48px rgba(0,0,0,0.7), 0 0 24px rgba(56,189,248,0.12)',
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexShrink: 0 }}>
-        <span style={{ fontSize: 12, letterSpacing: '0.3em', color: '#67e8f9', fontWeight: 700 }}>{title}</span>
+        <span style={{ fontSize: 12, letterSpacing: '0.3em', color: 'var(--ss-accent-bright)', fontWeight: 700 }}>{title}</span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {right}
           {onClose && (

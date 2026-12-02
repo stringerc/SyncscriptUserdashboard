@@ -339,7 +339,7 @@ export const ResonanceWaveGraph = memo(function ResonanceWaveGraph({
               <span className="text-xs text-gray-400">Your Resonance</span>
             </div>
             <div className="flex items-center gap-2">
-              <div className="w-6 h-1 rounded-full bg-purple-500 opacity-60" style={{ borderTop: '2px dashed #8b5cf6' }} />
+              <div className="w-6 h-1 rounded-full bg-purple-500 opacity-60" style={{ borderTop: '2px dashed var(--ss-violet-deep)' }} />
               <span className="text-xs text-gray-400">Recommended</span>
             </div>
             <div className="flex items-center gap-2">

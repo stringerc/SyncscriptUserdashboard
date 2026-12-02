@@ -1043,14 +1043,14 @@ function NewsletterComposer() {
           <div className="p-6" style={{ background: '#0a0612' }}>
             <div style={{ maxWidth: 600, margin: '0 auto', background: '#1e1829', borderRadius: 16, border: '1px solid rgba(139,92,246,0.2)', padding: 32 }}>
               <div style={{ textAlign: 'center', marginBottom: 24 }}>
-                <h1 style={{ margin: 0, color: '#a78bfa', fontSize: 28, fontWeight: 700 }}>✨ SyncScript</h1>
+                <h1 style={{ margin: 0, color: 'var(--ss-violet)', fontSize: 28, fontWeight: 700 }}>✨ SyncScript</h1>
                 <p style={{ margin: '4px 0 0', color: '#9ca3af', fontSize: 13 }}>Tune Your Day, Amplify Your Life</p>
               </div>
-              {subject && <h2 style={{ color: '#e9d5ff', fontSize: 20, fontWeight: 700, marginBottom: 16 }}>{subject}</h2>}
+              {subject && <h2 style={{ color: 'var(--ss-violet-pale)', fontSize: 20, fontWeight: 700, marginBottom: 16 }}>{subject}</h2>}
               <div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(previewHtml) }} />
               <div style={{ marginTop: 24, paddingTop: 16, borderTop: '1px solid rgba(139,92,246,0.2)', textAlign: 'center' }}>
                 <p style={{ margin: 0, color: '#6b7280', fontSize: 11 }}>
-                  <span style={{ color: '#a78bfa' }}>Unsubscribe</span> · <span style={{ color: '#a78bfa' }}>Manage preferences</span>
+                  <span style={{ color: 'var(--ss-violet)' }}>Unsubscribe</span> · <span style={{ color: 'var(--ss-violet)' }}>Manage preferences</span>
                 </p>
                 <p style={{ margin: '6px 0 0', color: '#4b5563', fontSize: 10 }}>SyncScript, Inc. · San Francisco, CA 94102</p>
               </div>

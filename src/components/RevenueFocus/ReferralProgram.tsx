@@ -170,7 +170,7 @@ Try it out and let me know what you think!`;
         <div className="absolute inset-0 overflow-hidden pointer-events-none">
           <motion.div
             className="absolute -top-20 -left-20 w-40 h-40 rounded-full blur-3xl"
-            style={{ backgroundColor: '#8b5cf6' }}
+            style={{ backgroundColor: 'var(--ss-violet-deep)' }}
             animate={{
               scale: [1, 1.2, 1],
               opacity: [0.1, 0.15, 0.1]

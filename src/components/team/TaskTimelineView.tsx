@@ -434,7 +434,7 @@ export function TaskTimelineView({
                         style={{
                           ...barStyle,
                           backgroundColor: task.isCritical && viewConfig.showCriticalPath
-                            ? '#ef4444'
+                            ? 'var(--ss-danger-deep)'
                             : PRIORITY_COLORS[task.priority ?? 'medium'],
                           top: '8px',
                         }}

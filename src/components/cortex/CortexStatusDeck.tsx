@@ -175,7 +175,7 @@ export default function CortexStatusDeck({ speaking }: { speaking: boolean }) {
         style={{
           ...GLASS,
           padding: '10px 18px', cursor: 'pointer',
-          color: '#3ddc84', fontSize: 11, letterSpacing: '0.26em', fontWeight: 600,
+          color: 'var(--ss-success-bright)', fontSize: 11, letterSpacing: '0.26em', fontWeight: 600,
           fontFamily: '"SF Mono", Menlo, monospace',
           display: 'flex', alignItems: 'center', gap: 9,
         }}
@@ -183,8 +183,8 @@ export default function CortexStatusDeck({ speaking }: { speaking: boolean }) {
       >
         <span style={{
           width: 8, height: 8, borderRadius: '50%',
-          background: speaking ? '#38e1ff' : '#3ddc84',
-          boxShadow: `0 0 10px ${speaking ? '#38e1ff' : '#3ddc84'}`,
+          background: speaking ? '#38e1ff' : 'var(--ss-success-bright)',
+          boxShadow: `0 0 10px ${speaking ? '#38e1ff' : 'var(--ss-success-bright)'}`,
           animation: speaking ? 'cortexPulse 1s ease-in-out infinite' : 'none',
         }} />
         {open ? 'CLOSE' : 'SYSTEMS'}

@@ -264,9 +264,9 @@ export const HoloHandOverlay: React.FC<{ hand?: HandPinchState | null; gazeMode?
           gap: 10,
         }}
       >
-        <span><b style={{ color: '#38bdf8' }}>INDEX</b> POINT</span>
-        <span><b style={{ color: '#34d399' }}>PINCH</b> CLICK / GRAB</span>
-        <span><b style={{ color: '#f59e0b' }}>FIST</b> PAUSE</span>
+        <span><b style={{ color: 'var(--ss-accent)' }}>INDEX</b> POINT</span>
+        <span><b style={{ color: 'var(--ss-success)' }}>PINCH</b> CLICK / GRAB</span>
+        <span><b style={{ color: 'var(--ss-warning-deep)' }}>FIST</b> PAUSE</span>
       </div>
     </>
   );

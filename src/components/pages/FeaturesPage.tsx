@@ -268,9 +268,9 @@ function EnergyMockup() {
             <motion.div
               className="w-full rounded-sm"
               style={{
-                background: level > 75 ? 'linear-gradient(to top, #06b6d4, #22d3ee)' :
+                background: level > 75 ? 'linear-gradient(to top, var(--ss-accent-deep), #22d3ee)' :
                   level > 50 ? 'linear-gradient(to top, #14b8a6, #2dd4bf)' :
-                  'linear-gradient(to top, #64748b, #94a3b8)',
+                  'linear-gradient(to top, var(--ss-text-muted), var(--ss-text-secondary))',
               }}
               initial={{ height: 0 }}
               whileInView={{ height: `${level}%` }}
@@ -394,9 +394,9 @@ function TeamMockup() {
                 <motion.div
                   className="h-full rounded-full"
                   style={{
-                    background: m.energy > 75 ? 'linear-gradient(to right, #06b6d4, #22d3ee)' :
-                      m.energy > 55 ? 'linear-gradient(to right, #8b5cf6, #a78bfa)' :
-                      'linear-gradient(to right, #64748b, #94a3b8)',
+                    background: m.energy > 75 ? 'linear-gradient(to right, var(--ss-accent-deep), #22d3ee)' :
+                      m.energy > 55 ? 'linear-gradient(to right, var(--ss-violet-deep), var(--ss-violet))' :
+                      'linear-gradient(to right, var(--ss-text-muted), var(--ss-text-secondary))',
                   }}
                   initial={{ width: 0 }}
                   whileInView={{ width: `${m.energy}%` }}

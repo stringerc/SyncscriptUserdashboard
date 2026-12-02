@@ -426,8 +426,8 @@ export function AnalyticsInsightsPage() {
                           className="flex-1 h-8 rounded"
                           style={{
                             backgroundColor: 
-                              value > 70 ? '#10b981' :
-                              value > 40 ? '#fbbf24' :
+                              value > 70 ? 'var(--ss-success-deep)' :
+                              value > 40 ? 'var(--ss-warning)' :
                               value > 20 ? '#3b82f6' :
                               '#2a2d35',
                           }}

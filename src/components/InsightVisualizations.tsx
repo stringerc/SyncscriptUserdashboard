@@ -203,7 +203,7 @@ export const ComparisonBars = memo(function ComparisonBars({ data }: ComparisonB
                   className="h-full rounded-full transition-all duration-500"
                   style={{ 
                     width: `${percentage}%`,
-                    backgroundColor: item.color || '#06b6d4'
+                    backgroundColor: item.color || 'var(--ss-accent-deep)'
                   }}
                 />
               </div>
@@ -434,7 +434,7 @@ const HeatmapCell = memo(function HeatmapCell({ value, max = 100 }: HeatmapCellP
     <div 
       className="w-3 h-3 rounded-sm transition-all duration-300"
       style={{ 
-        backgroundColor: '#06b6d4',
+        backgroundColor: 'var(--ss-accent-deep)',
         opacity: opacity
       }}
       title={`${value}`}
@@ -485,7 +485,7 @@ export const ActivityHeatmap = memo(function ActivityHeatmap({
               <div 
                 key={i}
                 className="w-2 h-2 rounded-sm"
-                style={{ backgroundColor: '#06b6d4', opacity }}
+                style={{ backgroundColor: 'var(--ss-accent-deep)', opacity }}
               />
             ))}
           </div>
@@ -1038,7 +1038,7 @@ export const ProductivityVsMeetings = memo(function ProductivityVsMeetings({ dat
           <span className="text-[9px] text-gray-400">Your Productivity</span>
         </div>
         <div className="flex items-center gap-1">
-          <div className="w-3 h-0.5 bg-orange-500" style={{ backgroundImage: 'repeating-linear-gradient(90deg, #f59e0b 0, #f59e0b 3px, transparent 3px, transparent 5px)' }} />
+          <div className="w-3 h-0.5 bg-orange-500" style={{ backgroundImage: 'repeating-linear-gradient(90deg, var(--ss-warning-deep) 0, var(--ss-warning-deep) 3px, transparent 3px, transparent 5px)' }} />
           <span className="text-[9px] text-gray-400">Meeting Density</span>
         </div>
       </div>

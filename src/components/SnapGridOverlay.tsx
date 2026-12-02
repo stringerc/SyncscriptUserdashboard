@@ -184,7 +184,7 @@ export function SnapGridOverlay({
                     transition={{ duration: 0.2, delay: 0.05 }}
                     className="absolute left-[-60px] text-[10px] font-medium"
                     style={{
-                      color: isTopEdge ? '#60a5fa' : '#c084fc',
+                      color: isTopEdge ? 'var(--ss-blue)' : 'var(--ss-violet-bright)',
                     }}
                   >
                     {hour === 0 ? '12 AM' : hour === 12 ? '12 PM' : hour > 12 ? `${hour - 12} PM` : `${hour} AM`}
@@ -278,7 +278,7 @@ export function SnapPointIndicator({
               transition={{ duration: 0.2, delay: 0.05 }}
               className="absolute left-[-60px] top-1/2 -translate-y-1/2 text-[10px] font-bold"
               style={{
-                color: isTopEdge ? '#60a5fa' : '#c084fc',
+                color: isTopEdge ? 'var(--ss-blue)' : 'var(--ss-violet-bright)',
               }}
             >
               {hour === 0 ? '12 AM' : hour === 12 ? '12 PM' : hour > 12 ? `${hour - 12} PM` : `${hour} AM`}

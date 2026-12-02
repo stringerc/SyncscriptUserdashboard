@@ -69,7 +69,7 @@ export function WelcomeModal({
                 />
                 <motion.div
                   className="absolute bottom-0 right-1/4 w-64 h-64 rounded-full blur-3xl"
-                  style={{ backgroundColor: '#8b5cf6' }}
+                  style={{ backgroundColor: 'var(--ss-violet-deep)' }}
                   animate={{
                     scale: [1.2, 1, 1.2],
                     opacity: [0.06, 0.1, 0.06]

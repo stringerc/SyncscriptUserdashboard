@@ -1157,9 +1157,13 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                       res.write(`data: ${JSON.stringify({ truncated: 'length' })}\n\n`);
                     } else if (!sawProperFinish) {
                       // Stream dropped mid-flight (provider closed connection without
-                      // finish_reason) — tell the user honestly instead of silently
-                      // ending mid-word.
-                      res.write(`data: ${JSON.stringify({ token: '\n\n*[Response cut off — the upstream stream dropped. Say "continue" and I will pick up where it stopped.]*', finishReason: null })}\n\n`);
+                      // finish_reason). Clients that negotiate autoContinue get the
+                      // {truncated} frame only — the spoken marker would contradict
+                      // the seamless continuation that follows. Other surfaces keep
+                      // the honest "say continue" prompt.
+                      if (parsed.autoContinue !== true) {
+                        res.write(`data: ${JSON.stringify({ token: '\n\n*[Response cut off — the upstream stream dropped. Say "continue" and I will pick up where it stopped.]*', finishReason: null })}\n\n`);
+                      }
                       res.write(`data: ${JSON.stringify({ truncated: 'drop' })}\n\n`);
                     }
                     res.write('data: [DONE]\n\n');

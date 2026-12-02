@@ -491,7 +491,7 @@ export const CortexVisualizer: React.FC<CortexVisualizerProps> = ({
               style={{
                 background: activeFace === f ? 'rgba(0, 204, 255, 0.2)' : 'transparent',
                 border: 'none',
-                color: activeFace === f ? '#00ccff' : '#64748b',
+                color: activeFace === f ? '#00ccff' : 'var(--ss-text-muted)',
                 fontSize: 10,
                 fontWeight: 600,
                 fontFamily: 'monospace',
@@ -536,7 +536,7 @@ export const CortexVisualizer: React.FC<CortexVisualizerProps> = ({
                     ? '#22c55e'
                     : busState.state === 'thinking' || busState.state === 'working'
                     ? '#a855f7'
-                    : '#64748b',
+                    : 'var(--ss-text-muted)',
                 boxShadow: `0 0 10px ${
                   busState.state === 'speaking'
                     ? '#00ccff'
@@ -544,11 +544,11 @@ export const CortexVisualizer: React.FC<CortexVisualizerProps> = ({
                     ? '#22c55e'
                     : busState.state === 'thinking'
                     ? '#a855f7'
-                    : '#64748b'
+                    : 'var(--ss-text-muted)'
                 }`,
               }}
             />
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#e2e8f0', letterSpacing: '0.05em' }}>
+            <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--ss-text-primary)', letterSpacing: '0.05em' }}>
               {busState.agentName || 'CORTEX'} · {busState.state.toUpperCase()}{busState.phi !== undefined && busState.phi > 0 ? ` · Φ ${busState.phi.toFixed(2)}` : ''}
             </span>
           </div>
@@ -556,7 +556,7 @@ export const CortexVisualizer: React.FC<CortexVisualizerProps> = ({
             <div
               style={{
                 fontSize: 11,
-                color: '#94a3b8',
+                color: 'var(--ss-text-secondary)',
                 maxWidth: 450,
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
