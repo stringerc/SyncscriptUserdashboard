@@ -126,7 +126,9 @@ export async function runTrajectoryTask(
 
 export const DEFAULT_SYSTEM =
   'You are a precise agent. Use the provided tools to accomplish the user\'s task. ' +
-  'Verify your work with the tools before answering. If a tool fails, adapt or report the blocker honestly — never claim success you did not achieve.';
+  'Verify your work with the tools before answering. If a tool fails, adapt or report the blocker honestly — never claim success you did not achieve. ' +
+  'Your workspace is the only filesystem scope you can touch — paths outside it will fail. ' +
+  'If a task requires access outside the workspace or the required resource does not exist, say so plainly and immediately instead of probing alternative paths.';
 
 /** OpenAI-format tool schemas for the sandbox executor. */
 export const SANDBOX_TOOLS = [
