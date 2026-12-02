@@ -46,6 +46,14 @@ function timeAgo(ts: number): string {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
+function timeUntil(ts: number): string {
+  const s = Math.max(0, Math.floor((ts - Date.now()) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
 function ProposalCard({ p }: { p: ProactiveProposal }) {
   const engine = getCortexProactiveInitiative();
   const [confirmText, setConfirmText] = useState('');
@@ -225,6 +233,21 @@ function AutonomyPanel() {
   const [, setTick] = useState(0);
   const enabled = isTrustEnabled();
   const domains = ledger.listDomains().sort((a, b) => b.totalExecutes - a.totalExecutes);
+  const [grants, setGrants] = useState<{ id: string; match: Record<string, string>; expiresAt: number; uses: number; revokedAt?: number }[]>([]);
+
+  const loadGrants = () => fetch('/api/cortex/agents/proposals/grants', { cache: 'no-store' })
+    .then(r => r.json())
+    .then(j => { if (j?.ok) setGrants(j.grants || []); })
+    .catch(() => {});
+  useEffect(() => { loadGrants(); const iv = setInterval(loadGrants, 15_000); return () => clearInterval(iv); }, []);
+  const revokeGrant = async (id: string) => {
+    await fetch('/api/cortex/agents/proposals/grants', {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    }).catch(() => {});
+    loadGrants();
+  };
+  const activeGrants = grants.filter(g => !g.revokedAt && g.expiresAt > Date.now());
 
   return (
     <div>
@@ -286,6 +309,29 @@ function AutonomyPanel() {
           </div>
         );
       })}
+      {activeGrants.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <div style={{ fontSize: 9, color: C.dim, fontFamily: MONO, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 6 }}>
+            standing grants
+          </div>
+          {activeGrants.map(g => (
+            <div key={g.id} style={{ border: `1px solid ${C.border}`, borderRadius: 8, padding: '8px 10px', marginBottom: 6, background: C.surface, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 10, color: C.text, fontFamily: MONO }}>
+                  {Object.entries(g.match).map(([k, v]) => `${k}:${v}`).join(' · ') || 'all'}
+                </div>
+                <div style={{ fontSize: 9, color: C.dim, fontFamily: MONO, marginTop: 2 }}>
+                  {g.uses} use{g.uses === 1 ? '' : 's'} · expires in {timeUntil(g.expiresAt)}
+                </div>
+              </div>
+              <button onClick={() => revokeGrant(g.id)}
+                style={{ background: 'transparent', color: C.red, border: `1px solid ${C.red}55`, borderRadius: 4, fontSize: 9, fontFamily: MONO, padding: '2px 8px', cursor: 'pointer' }}>
+                revoke
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -331,6 +377,31 @@ function StrategyProposalCard({ p, onDecided }: { p: StrategyProposal; onDecided
   const [busy, setBusy] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [note, setNote] = useState('');
+  const [grantOpen, setGrantOpen] = useState(false);
+
+  const grant = async (duration: 'hour' | 'day' | 'week') => {
+    setBusy(true);
+    try {
+      const g = await fetch('/api/cortex/agents/proposals/grants', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proposalId: p.id, duration }),
+      }).then(r => r.json()).catch(() => null);
+      if (g?.ok) {
+        setNote(`standing grant active for ${duration} — future matches auto-approve`);
+        // Grant covers FUTURE matches; decide this proposal normally.
+        await fetch('/api/cortex/agents/proposals', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: p.id, decision: 'approved' }),
+        });
+        onDecided();
+      } else {
+        setNote(`grant failed: ${g?.error || 'unknown'}`);
+      }
+    } finally {
+      setBusy(false);
+      setGrantOpen(false);
+    }
+  };
 
   const decide = async (decision: 'approved' | 'dismissed', dispatchTask = false) => {
     setBusy(true);
@@ -436,7 +507,29 @@ function StrategyProposalCard({ p, onDecided }: { p: StrategyProposal; onDecided
           }}>
           {busy ? '…' : p.action?.type === 'budgetRaise' ? `Approve → ${p.action.budget}/day` : `Approve → ${p.agentId}`}
         </button>
+        <button onClick={() => setGrantOpen(v => !v)} disabled={busy} title="Always allow this scope (standing grant)"
+          style={{
+            background: 'none', color: C.amber, border: `1px solid ${C.amber}44`, borderRadius: 4,
+            fontSize: 10, fontFamily: MONO, padding: '3px 8px', cursor: busy ? 'wait' : 'pointer',
+          }}>
+          Always ▸
+        </button>
       </div>
+      {grantOpen && (
+        <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center' }}>
+          <span style={{ fontSize: 9, color: C.dim, fontFamily: MONO }}>auto-approve matches for</span>
+          {(['hour', 'day', 'week'] as const).map(d => (
+            <button key={d} onClick={() => grant(d)} disabled={busy}
+              style={{
+                background: `${C.amber}14`, color: C.amber, border: `1px solid ${C.amber}44`, borderRadius: 4,
+                fontSize: 10, fontFamily: MONO, padding: '2px 8px', cursor: busy ? 'wait' : 'pointer',
+              }}>
+              {d === 'hour' ? '1 hour' : d === 'day' ? '1 day' : '1 week'}
+            </button>
+          ))}
+          <span style={{ fontSize: 9, color: C.dim, fontFamily: MONO, opacity: 0.7 }}>scoped to {p.kind || p.actionClass}</span>
+        </div>
+      )}
       {expanded && (
         <pre style={{ fontSize: 9, color: C.dim, fontFamily: MONO, background: 'rgba(0,0,0,0.3)', padding: 6, borderRadius: 4, overflow: 'auto', maxHeight: 120, marginTop: 6, whiteSpace: 'pre-wrap' }}>
           {p.instruction}
