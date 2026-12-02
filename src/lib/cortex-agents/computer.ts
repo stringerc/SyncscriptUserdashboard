@@ -336,9 +336,16 @@ export async function computerBrowserExec(agentId: string, spec: Record<string, 
   if (!ensured.ok) return { ok: false, error: ensured.error };
   if (!ensured.desktop) return { ok: false, error: 'browser requires the cortex-computer image (chromium + CDP)' };
   const name = containerName(agentId);
-  // Ensure CDP endpoint is live; launch chromium headed on Xvfb if not.
-  const probe = await docker(['exec', '-u', `${RUN_UID}:${RUN_GID}`, name, 'sh', '-c', `curl -sf -m 2 http://127.0.0.1:${CDP_PORT}/json/version >/dev/null && echo up || echo down`], 10_000);
-  if (!probe.ok || !probe.out.includes('up')) {
+  // Chromium launches at container boot (start-computer.sh) but takes
+  // 10-30s on cold start — poll CDP first, only relaunch if truly down.
+  const cdpUp = `curl -sf -m 2 http://127.0.0.1:${CDP_PORT}/json/version >/dev/null && echo up || echo down`;
+  let up = false;
+  for (let i = 0; i < 50 && !up; i++) {
+    const probe = await docker(['exec', '-u', `${RUN_UID}:${RUN_GID}`, name, 'sh', '-c', cdpUp], 10_000);
+    up = probe.ok && probe.out.includes('up');
+    if (!up) await new Promise((r) => setTimeout(r, 500));
+  }
+  if (!up) {
     await computerExec(agentId,
       `pkill -f 'remote-debugging-port=${CDP_PORT}' 2>/dev/null; ` +
       // /home/agent is a persistent bind mount — a dead container's
@@ -347,8 +354,8 @@ export async function computerBrowserExec(agentId: string, spec: Record<string, 
       `nohup chromium --remote-debugging-port=${CDP_PORT} --remote-allow-origins='*' ` +
       `--user-data-dir=/home/agent/.chromium-profile --no-first-run --no-default-browser-check about:blank ` +
       `>/tmp/chromium-cdp.log 2>&1 & ` +
-      `for i in $(seq 1 30); do curl -sf -m 1 http://127.0.0.1:${CDP_PORT}/json/version >/dev/null && exit 0; sleep 0.5; done; exit 1`,
-      30_000);
+      `for i in $(seq 1 60); do curl -sf -m 1 http://127.0.0.1:${CDP_PORT}/json/version >/dev/null && exit 0; sleep 0.5; done; exit 1`,
+      45_000);
   }
   const specJson = JSON.stringify(spec).slice(0, 4000).replace(/'/g, `'\\''`);
   const r = await computerExec(agentId, `node /usr/local/lib/cortex/browser-cdp.mjs '${specJson}'`, 50_000);
