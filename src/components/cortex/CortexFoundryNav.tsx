@@ -20,6 +20,7 @@ import { CortexFoundryCalendar } from './CortexFoundryCalendar';
 import { CortexFoundryTaskCard, RecommendNextStrip } from './CortexFoundryTaskCard';
 import { CortexFoundryGoalCard } from './CortexFoundryGoalCard';
 import { CortexStrategicReview } from './CortexStrategicReview';
+import { CortexCoachReview } from './CortexCoachReview';
 import { CortexCouncilFloor } from './CortexCouncilFloor';
 import { playAudioArbitrated } from '../../lib/cortex-tts-arbiter';
 import type { StrategicDashboard } from '../../lib/cortex-strategic-dashboard-types';
@@ -1652,6 +1653,18 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
         >
           <div style={{ height: 560, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <CortexStrategicReview />
+          </div>
+        </Panel>
+      )}
+
+      {view === 'coach' && (
+        <Panel
+          title="EXECUTION COACH"
+          onClose={() => setView(null)}
+          right={<span style={{ fontSize: 9.5, color: DIM }}>LIVE · 30S POLL</span>}
+        >
+          <div style={{ height: 560, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <CortexCoachReview />
           </div>
         </Panel>
       )}

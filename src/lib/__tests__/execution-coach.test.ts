@@ -1,0 +1,135 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+let coach: typeof import('../cortex-agents/execution-coach');
+let graph: typeof import('../cortex-agents/recipient-graph');
+let tmpDir: string;
+
+beforeAll(async () => {
+  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'coach-test-'));
+  process.env.CORTEX_AGENTS_STATE_DIR = tmpDir;
+  coach = await import('../cortex-agents/execution-coach');
+  graph = await import('../cortex-agents/recipient-graph');
+});
+
+afterAll(() => {
+  delete process.env.CORTEX_AGENTS_STATE_DIR;
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+const llmOk = async () => JSON.stringify({
+  reception: { stance: 'neutral', confidence: 0.7, reasoning: 'test reception', personas: ['skeptic'] },
+  findings: [{ kind: 'recipient_fit', severity: 'caution', claim: 'test finding', evidence: [{ kind: 'artifact', ref: 'draft' }] }],
+});
+
+describe('recipient-graph', () => {
+  it('normalizes refs and round-trips profiles', () => {
+    expect(graph.normalizeRecipientRef('Dana Smith')).toBe('dana-smith');
+    expect(graph.normalizeRecipientRef('Dana@Firm.COM')).toBe('dana@firm.com');
+    const p = graph.touchRecipient('dana@firm.com', { name: 'Dana' })!;
+    expect(p.ref).toBe('dana@firm.com');
+    expect(graph.getRecipient('DANA@FIRM.COM')?.name).toBe('Dana');
+  });
+
+  it('records outbound/inbound and computes median latency', () => {
+    graph.recordOutbound('bob@test.com', { kind: 'call' });
+    graph.recordInbound('bob@test.com', { latencyMs: 48 * 3600_000, stance: 'positive' });
+    graph.recordInbound('bob@test.com', { latencyMs: 72 * 3600_000, stance: 'neutral' });
+    const p = graph.getRecipient('bob@test.com')!;
+    expect(p.outboundCount).toBe(1);
+    expect(p.inboundCount).toBe(2);
+    expect(graph.medianReplyLatency(p)).toBe(72 * 3600_000);
+  });
+
+  it('aliases resolve to the same profile', () => {
+    graph.touchRecipient('carol@test.com', { alias: 'carol.n@test.com' });
+    expect(graph.getRecipient('carol.n@test.com')?.ref).toBe('carol@test.com');
+  });
+});
+
+describe('coachAction', () => {
+  it('returns proceed for a clean artifact to a cold recipient', async () => {
+    const v = await coach.coachAction(
+      { kind: 'message', content: 'Hi — following up on Tuesday\'s note, no rush.', recipient: { ref: 'nobody@test.com' } },
+      { llm: llmOk, searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    // LLM injected a caution finding → revise. Deterministic missing_context is info only.
+    expect(['proceed', 'revise']).toContain(v.verdict);
+    expect(v.findings.length).toBeGreaterThan(0);
+    expect(v.reception.stance).toBe('neutral');
+  });
+
+  it('drops zero-evidence LLM findings (evidence contract)', async () => {
+    const badLlm = async () => JSON.stringify({
+      reception: { stance: 'hostile', confidence: 0.9, reasoning: 'x', personas: [] },
+      findings: [
+        { kind: 'recipient_fit', severity: 'block', claim: 'no evidence here', evidence: [] },
+        { kind: 'timing', severity: 'caution', claim: 'real one', evidence: [{ kind: 'profile', ref: 'responseLatencySamples' }] },
+      ],
+    });
+    const v = await coach.coachAction(
+      { kind: 'email', content: 'test', recipient: { ref: 'eve@test.com' } },
+      { llm: badLlm, searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    expect(v.findings.find((f) => f.claim === 'no evidence here')).toBeUndefined();
+    expect(v.findings.find((f) => f.claim === 'real one')).toBeDefined();
+    expect(v.verdict).toBe('revise'); // caution → revise, not hold (block finding was dropped)
+  });
+
+  it('hold verdict when a block finding survives with evidence', async () => {
+    const blockLlm = async () => JSON.stringify({
+      reception: { stance: 'hostile', confidence: 0.95, reasoning: 'x', personas: [] },
+      findings: [{ kind: 'relationship_risk', severity: 'block', claim: 'legally risky', evidence: [{ kind: 'gmail', ref: 'thread-1' }] }],
+    });
+    const v = await coach.coachAction(
+      { kind: 'email', content: 'test', recipient: { ref: 'frank@test.com' } },
+      { llm: blockLlm, searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    expect(v.verdict).toBe('hold');
+  });
+
+  it('deterministic timing finding fires on urgency + slow replier', async () => {
+    graph.recordInbound('slow@test.com', { latencyMs: 96 * 3600_000 });
+    graph.recordInbound('slow@test.com', { latencyMs: 120 * 3600_000 });
+    graph.touchRecipient('slow@test.com');
+    const v = await coach.coachAction(
+      { kind: 'message', content: 'This is URGENT — need an answer ASAP today.', recipient: { ref: 'slow@test.com' } },
+      { llm: async () => JSON.stringify({ reception: { stance: 'unknown', confidence: 0, reasoning: '', personas: [] }, findings: [] }), searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    const timing = v.findings.find((f) => f.kind === 'timing');
+    expect(timing).toBeDefined();
+    expect(timing!.severity).toBe('caution');
+    expect(v.verdict).toBe('revise');
+  });
+
+  it('LLM failure degrades to deterministic-only, never throws', async () => {
+    const v = await coach.coachAction(
+      { kind: 'call', content: 'script', recipient: { ref: 'down@test.com' } },
+      { llm: async () => { throw new Error('llm down'); }, searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    expect(v.verdict).toBe('proceed'); // cold recipient → only info finding
+    expect(v.findings.some((f) => f.claim.includes('unavailable'))).toBe(true);
+  });
+
+  it('empty recipient/content short-circuits', async () => {
+    const v = await coach.coachAction(
+      { kind: 'message', content: '', recipient: { ref: '' } },
+      { llm: llmOk },
+    );
+    expect(v.verdict).toBe('proceed');
+    expect(v.error).toBeTruthy();
+  });
+
+  it('writes verdict log readable by recentCoachVerdicts', async () => {
+    await coach.coachAction(
+      { kind: 'message', content: 'hello', recipient: { ref: 'log@test.com' } },
+      { llm: llmOk, searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    const recent = coach.recentCoachVerdicts(10);
+    expect(recent.length).toBeGreaterThan(0);
+    expect(recent[0].recipient).toBe('log@test.com');
+    expect(recent[0].verdict).toBeDefined();
+  });
+});

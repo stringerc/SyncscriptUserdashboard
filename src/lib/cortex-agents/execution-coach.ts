@@ -1,0 +1,443 @@
+/**
+ * execution-coach.ts — coaching embedded in execution.
+ *
+ * The bridge between three existing primitives:
+ *   counsel personas  → simulated RECIPIENT reception (not advice to user)
+ *   forecaster shape  → every finding must carry evidence or it's dropped
+ *   PREP context      → gmail/memory/calendar/brief/web interaction history
+ *   recipient-graph   → persistent per-person reception model (this build)
+ *
+ * coachAction() runs PRE-DISPATCH on any outbound human-facing artifact
+ * and returns a verdict: proceed | revise | hold. Advisory by default —
+ * callers decide enforcement via COACH_ENFORCE (off|log|revise|hold).
+ *
+ * Cost discipline: ONE nexus-guest call per coached action (tier 'fast'),
+ * deterministic checks run free. Deps fully injectable for tests.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  getRecipient,
+  normalizeRecipientRef,
+  profileDigest,
+  recordOutbound,
+  touchRecipient,
+  type RecipientProfile,
+} from './recipient-graph';
+import type { EvidenceRef } from './forecaster';
+
+const RUNTIME = process.env.CORTEX_AGENTS_STATE_DIR || path.resolve(process.cwd(), '.cortex-runtime');
+const COACH_LOG = path.join(RUNTIME, 'execution-coach.jsonl');
+
+// ── Contracts (spec: 2026-12-02-cortex-execution-coach-design.md) ────────────
+
+export type CoachActionKind = 'message' | 'email' | 'call' | 'calendar_proposal' | 'document_send';
+export type CoachSeverity = 'info' | 'caution' | 'block';
+export type CoachVerdictKind = 'proceed' | 'revise' | 'hold';
+
+export interface CoachAction {
+  kind: CoachActionKind;
+  /** The artifact itself — draft text, call script, talking points. */
+  content: string;
+  recipient: { ref: string; name?: string; relationship?: string };
+  goalId?: string;
+  priorContext?: string;
+}
+
+export interface CoachFinding {
+  kind: 'recipient_fit' | 'timing' | 'goal_alignment' | 'relationship_risk' | 'missing_context' | string;
+  severity: CoachSeverity;
+  claim: string;
+  /** REQUIRED — zero-evidence findings are dropped (ForecastSignal contract). */
+  evidence: EvidenceRef[];
+  suggestedRevision?: string;
+}
+
+export interface CoachVerdict {
+  action: CoachActionKind;
+  recipient: string;
+  verdict: CoachVerdictKind;
+  reception: { stance: string; confidence: number; reasoning: string; personas: string[] };
+  findings: CoachFinding[];
+  profile?: RecipientProfile | null;
+  durationMs: number;
+  error?: string;
+}
+
+// ── Injectable deps ─────────────────────────────────────────────────────────
+
+export interface CoachDeps {
+  /** Single-shot LLM completion (system+user → text). Default: nexus-guest. */
+  llm?: (system: string, user: string) => Promise<string>;
+  /** Memory recall for recipient context. Default: cortex_memory self-call. */
+  searchMemory?: (query: string) => Promise<string>;
+  /** Inbox threads for recipient matching. Default: gmail live inbox. */
+  fetchInbox?: () => Promise<{ threads?: any[] } | null>;
+  now?: () => number;
+}
+
+// ── Default LLM: nexus-guest SSE collect (same shape strategic-review uses) ──
+
+function selfPort(): number {
+  return process.env.PORT ? parseInt(process.env.PORT, 10) : 5173;
+}
+
+async function nexusGuestLLM(system: string, user: string): Promise<string> {
+  const res = await fetch(`http://127.0.0.1:${selfPort()}/api/ai/nexus-guest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      context: 'cortex',
+      tier: 'fast',
+      internal: true,
+      systemPrompt: system,
+      messages: [{ role: 'user', content: user }],
+      stream: true,
+    }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok || !res.body) throw new Error(`nexus-guest HTTP ${res.status}`);
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '', out = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split('\n');
+    buf = lines.pop() || '';
+    for (const line of lines) {
+      if (!line.startsWith('data: ')) continue;
+      const payload = line.slice(6).trim();
+      if (payload === '[DONE]') continue;
+      try {
+        const ev = JSON.parse(payload);
+        if (ev?.type === 'TEXT_MESSAGE_CONTENT' && typeof ev.token === 'string') out += ev.token;
+        else if (typeof ev?.token === 'string' && !ev.type) out += ev.token;
+      } catch {}
+    }
+  }
+  return out.trim();
+}
+
+async function defaultSearchMemory(query: string): Promise<string> {
+  try {
+    const r = await fetch(`http://127.0.0.1:${selfPort()}/api/cortex/tools/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cortex-key': 'sovereign-local' },
+      body: JSON.stringify({ tool: 'cortex_memory', args: { action: 'search', query, limit: 5 } }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const j: any = await r.json();
+    return JSON.stringify(j?.results || j?.memories || j || '').slice(0, 2500);
+  } catch { return ''; }
+}
+
+async function defaultFetchInbox(): Promise<{ threads?: any[] } | null> {
+  try {
+    const { getLiveGmailInbox } = await import('../../../scripts/cortex-gmail-live.mjs');
+    return await getLiveGmailInbox();
+  } catch { return null; }
+}
+
+// ── Context assembly (PREP source kinds, coach-scoped) ───────────────────────
+
+interface GatheredContext {
+  digest: string;
+  sources: { kind: string; ref: string; label: string }[];
+}
+
+async function gatherRecipientContext(
+  action: CoachAction,
+  profile: RecipientProfile | null,
+  deps: Required<Pick<CoachDeps, 'searchMemory' | 'fetchInbox'>>,
+): Promise<GatheredContext> {
+  const sources: GatheredContext['sources'] = [];
+  const blocks: string[] = [];
+  const name = action.recipient.name || profile?.name || '';
+  const queries = [name, action.recipient.ref].filter(Boolean).slice(0, 3);
+
+  for (const q of queries) {
+    try {
+      const mem = await deps.searchMemory(q);
+      if (mem && mem !== '[]' && mem !== '{}') {
+        sources.push({ kind: 'memory', ref: q.slice(0, 60), label: `memory: ${q}` });
+        blocks.push(`MEMORY (${q}):\n${mem.slice(0, 1200)}`);
+      }
+    } catch {}
+  }
+
+  // Inbox threads involving this recipient — reply latency evidence.
+  try {
+    const inbox = await deps.fetchInbox();
+    const threads: any[] = Array.isArray(inbox?.threads) ? inbox.threads : [];
+    const needle = [action.recipient.ref, name].filter(Boolean).map((s) => String(s).toLowerCase());
+    let hits = 0;
+    for (const t of threads.slice(0, 40)) {
+      const hay = `${t?.sender || t?.from || ''} ${t?.to || ''} ${t?.subject || ''}`.toLowerCase();
+      if (needle.some((n) => n && hay.includes(n))) {
+        hits++;
+        if (hits <= 4) {
+          sources.push({ kind: 'gmail', ref: String(t?.id || t?.threadId || t?.subject || 'thread').slice(0, 80), label: `gmail: ${t?.subject || 'thread'}` });
+          blocks.push(`GMAIL THREAD: ${t?.sender || t?.from || ''} — ${t?.subject || ''} (${t?.date || 'unknown'})`);
+        }
+      }
+    }
+  } catch {}
+
+  return { digest: blocks.join('\n\n').slice(0, 4000), sources };
+}
+
+// ── Reception simulation — the novel step ────────────────────────────────────
+//
+// Today counsel personas simulate advice TO the user. Here they simulate
+// the RECIPIENT's reception of the artifact — conditioned on the
+// recipient-graph profile (latency, stances, topics). One LLM call
+// returns reception + findings; deterministic checks run free alongside.
+
+const COACH_SYSTEM =
+  'You are Cortex\'s execution coach. You simulate how a SPECIFIC RECIPIENT will receive a drafted outbound artifact, then file evidence-cited findings. ' +
+  'You are not the recipient — you model their likely reaction from their observed history. JSON only.';
+
+function coachPrompt(action: CoachAction, profile: RecipientProfile | null, ctx: GatheredContext): string {
+  const content = action.content.slice(0, 6000);
+  return [
+    `ACTION TYPE: ${action.kind}`,
+    `RECIPIENT: ${action.recipient.name || action.recipient.ref} (ref=${action.recipient.ref}${action.recipient.relationship ? `, relationship=${action.recipient.relationship}` : ''})`,
+    profile ? `RECIPIENT PROFILE (observed interaction history):\n${profileDigest(profile)}` : 'RECIPIENT PROFILE: cold — no observed interactions yet.',
+    ctx.digest ? `RECIPIENT CONTEXT (PREP-style gathered sources):\n${ctx.digest}` : 'RECIPIENT CONTEXT: none gathered.',
+    action.priorContext ? `PRIOR THREAD CONTEXT:\n${action.priorContext.slice(0, 1500)}` : '',
+    action.goalId ? `GOAL THIS SERVES: ${action.goalId}` : '',
+    ``,
+    `ARTIFACT UNDER REVIEW:\n"""\n${content}\n"""`,
+    ``,
+    `TASK: Simulate this recipient's reception, then file findings.`,
+    ``,
+    `Output JSON ONLY:`,
+    `{"reception":{"stance":"receptive|neutral|skeptical|hostile|unknown","confidence":0..1,"reasoning":"<max 300 chars>","personas":["<2-4 short labels of the reception lenses you simulated, e.g. 'impatient-attorney','data-skeptic'>"]},`,
+    `"findings":[{"kind":"recipient_fit|timing|goal_alignment|relationship_risk|missing_context","severity":"info|caution|block","claim":"<one sentence>","evidence":[{"kind":"<source kind>","ref":"<source ref or profile field>"}],"suggestedRevision":"<optional concrete fix>"}]}`,
+    ``,
+    `Rules:`,
+    `- evidence MUST reference a real source: profile fields (responseLatencySamples, stanceHistory, topics), gathered sources (memory:*, gmail:*), or the artifact text itself (kind:"artifact"). Never invent evidence.`,
+    `- If the artifact ignores obvious recipient context (e.g. urgent framing to someone with 5-day median reply latency), that's a timing/recipient_fit finding.`,
+    `- severity 'block' ONLY for genuinely harmful sends (wrong recipient facts, hostile content, legal exposure). 'caution' for suboptimal. 'info' for observations.`,
+    `- Max 4 findings. Empty findings array is valid if the artifact is clean.`,
+    `- suggestedRevision must be a concrete rewrite instruction, not vibes.`,
+  ].filter(Boolean).join('\n');
+}
+
+function extractJson(text: string): any | null {
+  const start = text.indexOf('{');
+  if (start < 0) return null;
+  let depth = 0, inStr = false, esc = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (esc) esc = false;
+      else if (ch === '\\') esc = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') inStr = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        try { return JSON.parse(text.slice(start, i + 1)); } catch { return null; }
+      }
+    }
+  }
+  return null;
+}
+
+// ── Deterministic checks (free — no LLM) ─────────────────────────────────────
+
+const URGENCY_RE = /\b(urgent|asap|immediately|right away|time-sensitive|deadline|emergency|critical)\b/i;
+
+function deterministicFindings(action: CoachAction, profile: RecipientProfile | null): CoachFinding[] {
+  const findings: CoachFinding[] = [];
+  const ref = normalizeRecipientRef(action.recipient.ref);
+
+  if (!profile) {
+    findings.push({
+      kind: 'missing_context',
+      severity: 'info',
+      claim: `No interaction history for ${action.recipient.name || ref} — reception forecast is generic.`,
+      evidence: [{ kind: 'recipient-graph', ref }],
+    });
+    return findings;
+  }
+
+  // Timing: urgency framing vs observed reply latency.
+  if (URGENCY_RE.test(action.content)) {
+    const samples = profile.responseLatencySamples;
+    if (samples.length >= 2) {
+      const sorted = [...samples].sort((a, b) => a - b);
+      const median = sorted[Math.floor(sorted.length / 2)];
+      if (median > 24 * 3600_000) {
+        findings.push({
+          kind: 'timing',
+          severity: 'caution',
+          claim: `Artifact uses urgency framing but ${action.recipient.name || ref} historically takes ~${Math.round(median / 3600_000)}h to reply — urgency may read as pressure.`,
+          evidence: [{ kind: 'recipient-graph', ref: 'responseLatencySamples' }],
+          suggestedRevision: 'Soften urgency language; lead with context and a clear ask instead of deadline pressure.',
+        });
+      }
+    }
+  }
+
+  // Relationship risk: heavy outbound, near-zero inbound.
+  if (profile.outboundCount >= 3 && profile.inboundCount === 0) {
+    findings.push({
+      kind: 'relationship_risk',
+      severity: 'caution',
+      claim: `${profile.outboundCount} outbound actions, zero observed replies — this recipient may be deprioritizing your messages.`,
+      evidence: [{ kind: 'recipient-graph', ref: 'outboundCount/inboundCount' }],
+      suggestedRevision: 'Acknowledge the gap directly or change channel; another same-shape message likely lands the same way.',
+    });
+  }
+
+  // Stance history: recent negative/hostile stance.
+  const lastStance = profile.stanceHistory[profile.stanceHistory.length - 1];
+  if (lastStance && /neg|hostil|frustrat|angry/i.test(lastStance.stance)) {
+    findings.push({
+      kind: 'recipient_fit',
+      severity: 'caution',
+      claim: `Last observed stance toward you was '${lastStance.stance}'${lastStance.note ? ` (${lastStance.note})` : ''} — draft may need de-escalation.`,
+      evidence: [{ kind: 'recipient-graph', ref: 'stanceHistory' }],
+      suggestedRevision: 'Open with acknowledgment of the prior friction before making the ask.',
+    });
+  }
+
+  return findings;
+}
+
+// ── Verdict derivation ───────────────────────────────────────────────────────
+
+function deriveVerdict(findings: CoachFinding[]): CoachVerdictKind {
+  if (findings.some((f) => f.severity === 'block')) return 'hold';
+  if (findings.some((f) => f.severity === 'caution')) return 'revise';
+  return 'proceed';
+}
+
+// ── Audit log ────────────────────────────────────────────────────────────────
+
+function appendCoachLog(entry: Record<string, unknown>): void {
+  try {
+    fs.mkdirSync(RUNTIME, { recursive: true });
+    fs.appendFileSync(COACH_LOG, JSON.stringify({ ts: Date.now(), ...entry }) + '\n');
+  } catch {}
+}
+
+/** Read recent verdicts for the Foundry COACH panel — newest first. */
+export function recentCoachVerdicts(limit = 50): any[] {
+  try {
+    if (!fs.existsSync(COACH_LOG)) return [];
+    const lines = fs.readFileSync(COACH_LOG, 'utf8').split('\n');
+    const out: any[] = [];
+    for (let i = lines.length - 1; i >= 0 && out.length < limit; i--) {
+      const l = lines[i].trim();
+      if (!l) continue;
+      try { out.push(JSON.parse(l)); } catch {}
+    }
+    return out;
+  } catch { return []; }
+}
+
+// ── Main entry ───────────────────────────────────────────────────────────────
+
+export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Promise<CoachVerdict> {
+  const started = Date.now();
+  const now = deps.now || Date.now;
+  const ref = normalizeRecipientRef(action.recipient.ref);
+  const llm = deps.llm || ((s: string, u: string) => nexusGuestLLM(s, u));
+  const searchMemory = deps.searchMemory || defaultSearchMemory;
+  const fetchInbox = deps.fetchInbox || defaultFetchInbox;
+
+  const base: CoachVerdict = {
+    action: action.kind,
+    recipient: action.recipient.name || ref,
+    verdict: 'proceed',
+    reception: { stance: 'unknown', confidence: 0, reasoning: '', personas: [] },
+    findings: [],
+    durationMs: 0,
+  };
+
+  if (!ref || !action.content?.trim()) {
+    return { ...base, verdict: 'proceed', error: 'empty recipient or content — nothing to coach', durationMs: now() - started };
+  }
+
+  const profile = getRecipient(ref);
+  const findings: CoachFinding[] = deterministicFindings(action, profile);
+
+  // LLM reception sim — degradable: failure leaves deterministic findings only.
+  try {
+    const ctx = await gatherRecipientContext(action, profile, { searchMemory, fetchInbox });
+    const text = await llm(COACH_SYSTEM, coachPrompt(action, profile, ctx));
+    const parsed = extractJson(text);
+    if (parsed?.reception) {
+      base.reception = {
+        stance: String(parsed.reception.stance || 'unknown'),
+        confidence: typeof parsed.reception.confidence === 'number' ? parsed.reception.confidence : 0,
+        reasoning: String(parsed.reception.reasoning || '').slice(0, 400),
+        personas: Array.isArray(parsed.reception.personas) ? parsed.reception.personas.map(String).slice(0, 4) : [],
+      };
+    }
+    if (Array.isArray(parsed?.findings)) {
+      for (const f of parsed.findings.slice(0, 4)) {
+        const evidence = Array.isArray(f?.evidence) ? f.evidence : [];
+        // Evidence contract: zero-evidence findings are DROPPED, never softened.
+        if (!evidence.length) continue;
+        const sev = ['info', 'caution', 'block'].includes(String(f?.severity)) ? String(f.severity) as CoachSeverity : 'info';
+        findings.push({
+          kind: String(f?.kind || 'recipient_fit').slice(0, 40),
+          severity: sev,
+          claim: String(f?.claim || '').slice(0, 300),
+          evidence: evidence.slice(0, 4).map((e: any) => ({ kind: String(e?.kind || 'unknown').slice(0, 40), ref: String(e?.ref || '').slice(0, 120) })),
+          suggestedRevision: f?.suggestedRevision ? String(f.suggestedRevision).slice(0, 400) : undefined,
+        });
+      }
+    }
+  } catch (e: any) {
+    findings.push({
+      kind: 'missing_context',
+      severity: 'info',
+      claim: `Reception simulation unavailable (${String(e?.message || e).slice(0, 80)}) — deterministic checks only.`,
+      evidence: [{ kind: 'coach', ref: 'llm-timeout' }],
+    });
+  }
+
+  // Merge: dedupe by kind+claim-prefix, deterministic first.
+  const seen = new Set<string>();
+  const merged = findings.filter((f) => {
+    const k = `${f.kind}:${f.claim.slice(0, 40).toLowerCase()}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+
+  const verdict: CoachVerdict = {
+    ...base,
+    verdict: deriveVerdict(merged),
+    findings: merged,
+    profile,
+    durationMs: now() - started,
+  };
+
+  // Persist: audit log + recipient graph outbound record.
+  appendCoachLog({
+    recipient: verdict.recipient,
+    ref,
+    action: action.kind,
+    verdict: verdict.verdict,
+    reception: verdict.reception.stance,
+    confidence: verdict.reception.confidence,
+    findings: verdict.findings.map((f) => ({ kind: f.kind, severity: f.severity, claim: f.claim.slice(0, 160) })),
+    durationMs: verdict.durationMs,
+    goalId: action.goalId,
+  });
+  try { recordOutbound(ref, { kind: action.kind }); touchRecipient(ref, { name: action.recipient.name }); } catch {}
+
+  return verdict;
+}

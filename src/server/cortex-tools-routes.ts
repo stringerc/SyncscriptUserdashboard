@@ -2088,6 +2088,41 @@ end tell`;
               }
             }
 
+            // cortex_coach — execution coach: pre-dispatch review of an
+            // outbound artifact for a specific recipient. Advisory verdict
+            // (proceed|revise|hold) + evidence-cited findings; never sends.
+            if (tool === 'cortex_coach') {
+              try {
+                const { coachAction } = await import('../lib/cortex-agents/execution-coach');
+                const kind = String(args?.kind || 'message');
+                const validKinds = ['message', 'email', 'call', 'calendar_proposal', 'document_send'];
+                const content = String(args?.content || '');
+                const recipientRef = String(args?.recipientRef || args?.recipient || '').trim();
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                if (!recipientRef || !content.trim()) {
+                  return res.end(JSON.stringify({ ok: false, tool, error: 'recipientRef and content are required' }));
+                }
+                if (!validKinds.includes(kind)) {
+                  return res.end(JSON.stringify({ ok: false, tool, error: `kind must be one of: ${validKinds.join(', ')}` }));
+                }
+                const verdict = await coachAction({
+                  kind: kind as any,
+                  content,
+                  recipient: {
+                    ref: recipientRef,
+                    name: args?.recipientName ? String(args.recipientName) : undefined,
+                    relationship: args?.relationship ? String(args.relationship) : undefined,
+                  },
+                  goalId: args?.goalId ? String(args.goalId) : undefined,
+                  priorContext: args?.priorContext ? String(args.priorContext) : undefined,
+                });
+                return res.end(JSON.stringify({ ok: true, tool, action: 'evaluate', verdict, durationMs: Date.now() - startMs }));
+              } catch (e: any) {
+                res.writeHead(200, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+                return res.end(JSON.stringify({ ok: false, tool, error: String(e?.message || e) }));
+              }
+            }
+
             if (tool === 'cortex_memory' || tool === 'memory') {
               const action = String(args?.action || 'read_hot').trim();
               const memoryPath = path.resolve(workspaceRoot, 'MEMORY.md');
@@ -3790,8 +3825,29 @@ end tell`;
                 const mode = (args?.mode === 'autonomous_ai' ? 'autonomous_ai' : 'copilot_assisted') as 'copilot_assisted' | 'autonomous_ai';
                 const talkingPoints = Array.isArray(args?.talkingPoints) ? args.talkingPoints.map(String) : undefined;
 
+                // Execution coach: pre-dispatch reception check on the
+                // talking points. Advisory by default; COACH_ENFORCE=hold
+                // blocks a 'hold' verdict, =revise attaches revision hints.
+                let coach: any = null;
+                try {
+                  const { coachAction } = await import('../lib/cortex-agents/execution-coach');
+                  coach = await coachAction({
+                    kind: 'call',
+                    content: (talkingPoints?.length ? talkingPoints.join('\n') : `Call to ${contactName || phoneNumber}`).slice(0, 6000),
+                    recipient: { ref: contactName || phoneNumber, name: contactName },
+                  });
+                } catch {}
+                const enforce = String(process.env.COACH_ENFORCE || 'log').toLowerCase();
+                if (coach && enforce === 'hold' && coach.verdict === 'hold') {
+                  return res.end(JSON.stringify({
+                    ok: false, tool, action: 'call', blocked: true,
+                    error: 'execution coach held this call — see coach.findings',
+                    coach, durationMs: Date.now() - startMs,
+                  }));
+                }
+
                 const result = await phoneService.placeCellularCall({ phoneNumber, contactName, mode, talkingPoints });
-                return res.end(JSON.stringify({ tool, action: 'call', ...result, ok: result.ok ?? true, durationMs: Date.now() - startMs }));
+                return res.end(JSON.stringify({ tool, action: 'call', ...result, ok: result.ok ?? true, coach: coach || undefined, durationMs: Date.now() - startMs }));
               }
 
               if (action === 'audio_devices' || action === 'detect_audio') {
@@ -3808,8 +3864,18 @@ end tell`;
 
               if (action === 'speech_buffer') {
                 const scriptText = String(args?.scriptText || 'Hello, I am calling regarding potential legal representation.').trim();
+                // Coach the script before it becomes the call's spoken content.
+                let coach: any = null;
+                try {
+                  const { coachAction } = await import('../lib/cortex-agents/execution-coach');
+                  coach = await coachAction({
+                    kind: 'call',
+                    content: scriptText.slice(0, 6000),
+                    recipient: { ref: String(args?.contactName || args?.recipientRef || 'call recipient'), name: args?.contactName ? String(args.contactName) : undefined },
+                  });
+                } catch {}
                 const bufferRes = await phoneService.prepareAutonomousSpeechBuffer(scriptText);
-                return res.end(JSON.stringify({ tool, action: 'speech_buffer', ...bufferRes, ok: bufferRes.ok ?? true, durationMs: Date.now() - startMs }));
+                return res.end(JSON.stringify({ tool, action: 'speech_buffer', ...bufferRes, ok: bufferRes.ok ?? true, coach: coach || undefined, durationMs: Date.now() - startMs }));
               }
 
               const session = phoneService.getActiveSession();

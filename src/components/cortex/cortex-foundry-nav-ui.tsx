@@ -10,7 +10,7 @@ export const MONO = "'IBM Plex Mono', monospace";
 export const INK = '#e0f2fe';
 export const DIM = 'rgba(148,163,184,0.55)';
 
-export type FoundryView = 'dashboard' | 'tasks' | 'goals' | 'strategic' | 'calendar' | 'agents' | 'models' | 'missions' | 'counsel' | 'simulation' | 'recon' | 'reel' | 'campaigns' | 'inbox' | 'incidents' | 'standup' | 'messages' | 'ventures' | 'evolution' | 'resonance';
+export type FoundryView = 'dashboard' | 'tasks' | 'goals' | 'strategic' | 'coach' | 'calendar' | 'agents' | 'models' | 'missions' | 'counsel' | 'simulation' | 'recon' | 'reel' | 'campaigns' | 'inbox' | 'incidents' | 'standup' | 'messages' | 'ventures' | 'evolution' | 'resonance';
 
 export const NAV_ITEMS: { id: FoundryView; glyph: string; label: string; hint: string }[] = [
   { id: 'dashboard', glyph: '◈', label: 'DASHBOARD', hint: 'Mission Control tower board' },
@@ -20,6 +20,7 @@ export const NAV_ITEMS: { id: FoundryView; glyph: string; label: string; hint: s
   { id: 'tasks', glyph: '▤', label: 'TASKS', hint: 'Agent task ledger' },
   { id: 'goals', glyph: '◎', label: 'GOALS', hint: 'Life-goal model & drift' },
   { id: 'strategic', glyph: '✦', label: 'STRATEGIC', hint: 'Live strategic review — goal health, drift & forecasts' },
+  { id: 'coach', glyph: '◉', label: 'COACH', hint: 'Execution coach — pre-dispatch verdicts & recipient graph' },
   { id: 'calendar', glyph: '▦', label: 'CALENDAR', hint: 'Upcoming events (48h)' },
   { id: 'agents', glyph: '✦', label: 'AGENTS', hint: 'Mission Control roster' },
   { id: 'models', glyph: '⬡', label: 'MODELS', hint: 'Agent model pins + NIM key-pool health' },

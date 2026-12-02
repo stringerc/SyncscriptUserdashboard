@@ -781,6 +781,27 @@ export const CORTEX_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'cortex_coach',
+      description: 'Execution coach — pre-dispatch review of an outbound artifact destined for a specific person. Simulates how THAT recipient will receive it (using their observed reply-latency, stance history, and topics from the recipient graph plus gathered gmail/memory context), then returns a verdict: proceed | revise | hold, with evidence-cited findings and concrete suggested revisions. Use BEFORE sending a message, email, or making a call to someone — especially when drafting on the user\'s behalf. Advisory: it reviews, it does not send.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['evaluate'], description: 'evaluate = coach an outbound artifact' },
+          kind: { type: 'string', enum: ['message', 'email', 'call', 'calendar_proposal', 'document_send'], description: 'What kind of outbound action this is' },
+          content: { type: 'string', description: 'The draft/script/talking-points being sent — the artifact under review' },
+          recipientRef: { type: 'string', description: 'Recipient identifier — email address or name (e.g. "dana@firm.com" or "opposing counsel")' },
+          recipientName: { type: 'string', description: 'Optional display name for the recipient' },
+          relationship: { type: 'string', description: 'Optional relationship context (e.g. "opposing counsel", "client", "daughter")' },
+          goalId: { type: 'string', description: 'Optional life-goal id this action serves' },
+          priorContext: { type: 'string', description: 'Optional prior thread/conversation context' }
+        },
+        required: ['action', 'kind', 'content', 'recipientRef']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'cortex_body',
       description: 'Self-model introspection: your body schema, attention competition, and volition veto window. Actions: proprioception (list limbs — interoceptive sense, attention, lights, surfaces, voice, agent hands, volition — with live states), attention (recent attention decisions and why each winner won), libet (pending dispatch intents in the veto window), veto (cancel a pending dispatch by id — you may veto your own about-to-fire autonomous dispatch).',
       parameters: {

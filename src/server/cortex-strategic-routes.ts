@@ -83,4 +83,21 @@ export function registerCortexStrategicRoutes(server: any, deps: Deps): void {
         }
       });
 
+      // ── Execution coach verdicts (Foundry COACH panel) ──
+      // GET /api/cortex/coach/verdicts → recent pre-dispatch coaching
+      // verdicts + recipient profiles. Read-only assembly from
+      // .cortex-runtime/execution-coach.jsonl + recipient-graph.json.
+      server.middlewares.use('/api/cortex/coach/verdicts', async (req: any, res: any) => {
+        if (!setCortexCors(req, res)) return jsonRes(res, 403, { ok: false, error: 'forbidden' });
+        if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+        if (req.method !== 'GET') return jsonRes(res, 405, { ok: false, error: 'method not allowed' });
+        try {
+          const { recentCoachVerdicts } = await import('../lib/cortex-agents/execution-coach');
+          const { listRecipients } = await import('../lib/cortex-agents/recipient-graph');
+          return jsonRes(res, 200, { ok: true, verdicts: recentCoachVerdicts(50), recipients: listRecipients(50) });
+        } catch (e: any) {
+          return jsonRes(res, 500, { ok: false, error: String(e?.message || e) });
+        }
+      });
+
 }
