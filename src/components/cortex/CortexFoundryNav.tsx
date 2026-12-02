@@ -19,6 +19,7 @@ import { CortexTowerPanel } from './CortexTowerPanel';
 import { CortexFoundryCalendar } from './CortexFoundryCalendar';
 import { CortexFoundryTaskCard, RecommendNextStrip } from './CortexFoundryTaskCard';
 import { CortexFoundryGoalCard } from './CortexFoundryGoalCard';
+import { CortexStrategicReview } from './CortexStrategicReview';
 import { CortexCouncilFloor } from './CortexCouncilFloor';
 import { playAudioArbitrated } from '../../lib/cortex-tts-arbiter';
 import type { StrategicDashboard } from '../../lib/cortex-strategic-dashboard-types';
@@ -1640,6 +1641,18 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           {ventureChips}
           {goalList.map((g) => <CortexFoundryGoalCard key={g.id} goal={g} health={healthByGoalId.get(g.id)} />)}
           {!goalList.length && <div style={{ padding: '12px 0', color: DIM }}>NO GOALS DECLARED — USE VOICE: "set a goal to …"</div>}
+        </Panel>
+      )}
+
+      {view === 'strategic' && (
+        <Panel
+          title="STRATEGIC REVIEW"
+          onClose={() => setView(null)}
+          right={<span style={{ fontSize: 9.5, color: DIM }}>LIVE · 30S POLL</span>}
+        >
+          <div style={{ height: 560, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+            <CortexStrategicReview />
+          </div>
         </Panel>
       )}
 
