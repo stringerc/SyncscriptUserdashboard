@@ -113,6 +113,13 @@ const peerVerdictHandler: WorkerHandler = async (ctx) => {
  *  reflection. Rate-limited to once per IDLE_REFLECT_EVERY_MS per agent
  *  and still subject to dailyBudget — thinking is cheap, not free. */
 export const IDLE_REFLECT_KIND = 'idle_reflect';
+
+/** Reserved kind: group-chat speech. A room message that @mentions an
+ *  agent submits one of these; the handler (wired by group-chat.ts,
+ *  which owns room state) produces the agent's reply and posts it back
+ *  to the room. Same bypass pattern as message_flush — one LLM call,
+ *  no per-agent worker vocabulary needed. */
+export const GROUP_SPEAK_KIND = 'group_speak';
 const IDLE_REFLECT_AFTER_MS = 45 * 60_000;
 const IDLE_REFLECT_EVERY_MS = 4 * 3600_000;
 
@@ -384,6 +391,7 @@ export class AgentRuntime {
   private running = new Map<string, AbortController>();
   private handlers = new Map<AgentId, WorkerHandler>();
   private idleReflectHandler: WorkerHandler | null = null;
+  private groupSpeakHandler: WorkerHandler | null = null;
   private lastActivityAt = new Map<AgentId, number>();
   private lastReflectAt = new Map<AgentId, number>();
   private events: AgentEvent[] = [];
@@ -483,6 +491,10 @@ export class AgentRuntime {
    *  kind of work. Never blocks dispatch; rides input.tomForecast. */
   setIdleReflectHandler(fn: WorkerHandler) {
     this.idleReflectHandler = fn;
+  }
+
+  setGroupSpeakHandler(fn: WorkerHandler) {
+    this.groupSpeakHandler = fn;
   }
 
   setTaskForecaster(fn: (agentId: AgentId, kind: string) => Record<string, unknown> | null) {
@@ -1144,6 +1156,8 @@ export class AgentRuntime {
         ? peerVerdictHandler
         : task.kind === IDLE_REFLECT_KIND && this.idleReflectHandler
         ? this.idleReflectHandler
+        : task.kind === GROUP_SPEAK_KIND && this.groupSpeakHandler
+        ? this.groupSpeakHandler
         : (DETERMINISTIC_TASKS[task.kind] ?? (() => handler(ctx)));
       run(ctx)
         .then((result) => {

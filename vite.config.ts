@@ -224,6 +224,7 @@ import { listGrants, createGrant, revokeGrant } from './src/lib/cortex-agent/sta
 import { recordIncidentFailure, resolveIncidentsOnSuccess, listIncidents, escalateStaleIncidents, sweepIncidentTtl, dismissIncident, dismissAllIncidents, autoVerifyIncident } from './src/lib/cortex-agents/incidents';
 import { issueDirective, listDirectives, ackDirective, cancelDirective } from './src/lib/cortex-agents/directives';
 import { listMessages, sendMessage, meshStats, deadLetters, MESH_CHANNELS } from './src/lib/cortex-agents/messages';
+import { listRooms, getRoom, roomMessages, createRoom, postToRoom, makeGroupSpeakHandler } from './src/lib/cortex-agents/group-chat';
 import { wsRead, wsWrite, wsDelete, wsList, workspaceStats, archiveMission, isValidNamespace } from './src/lib/cortex-agents/agent-workspace';
 import { MISSION_CONTROL_HTML } from './src/lib/cortex-agents/mission-control-page';
 import { openVerification, listVerifications, getVerification, verificationStats, setVerificationRuntime } from './src/lib/cortex-agents/verification';
@@ -2051,6 +2052,7 @@ function apiProxyPlugin(): Plugin {
       // host tools through the governed /api/cortex/tools path.
       const agentRuntime = getAgentRuntime();
       registerAgentWorkers(agentRuntime);
+      agentRuntime.setGroupSpeakHandler(makeGroupSpeakHandler(agentRuntime));
       agentRuntime.setSpawnWorkerFactory(makeEphemeralWorker);
       // Social ToM (depth-1): per-agent outcome predictors trained online
       // on terminal-task telemetry. Bootstrap replays the archive tail so
@@ -19979,6 +19981,43 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
         });
       });
 
+      // POST /api/cortex/agents/proposals/batch-approve — batch approval for
+      // strategy proposals. MUST register before /proposals — connect
+      // matches by prefix and the proposals handler would 400 it.
+      server.middlewares.use('/api/cortex/agents/proposals/batch-approve', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        if (req.method !== 'POST') return next();
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', async () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const allProps = listStrategyProposals('pending');
+            const targetIds: string[] = Array.isArray(parsed.ids) && parsed.ids.length > 0
+              ? parsed.ids
+              : parsed.all
+                ? allProps.map((p) => p.id)
+                : [];
+            const results: Array<{ id: string; ok: boolean; note?: string }> = [];
+            for (const id of targetIds) {
+              const r = await decideStrategyProposalWithDispatch(id, 'approved');
+              results.push({ id, ...r });
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, count: results.length, approved: results.filter((r) => r.ok).length, results }));
+          } catch (e: any) {
+            res.writeHead(500);
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'batch approve failed' }));
+          }
+        });
+      });
+
       // GET /api/cortex/agents/proposals?status=pending — STRATEGIST action
       // plans awaiting human decision (the closed-loop approval bridge).
       server.middlewares.use('/api/cortex/agents/proposals', (req: any, res: any, next: any) => {
@@ -20041,41 +20080,6 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
           return;
         }
         return next();
-      });
-
-      // POST /api/cortex/agents/proposals/batch-approve — batch approval for strategy proposals
-      server.middlewares.use('/api/cortex/agents/proposals/batch-approve', (req: any, res: any, next: any) => {
-        const origin = req.headers.origin;
-        if (req.method === 'OPTIONS') {
-          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
-          return res.end();
-        }
-        if (!isAllowedOrigin(origin, req.headers.host)) return next();
-        agentCors(req, res);
-        if (req.method !== 'POST') return next();
-        let body = '';
-        req.on('data', (c: Buffer) => { body += c.toString(); });
-        req.on('end', async () => {
-          try {
-            const parsed = JSON.parse(body || '{}');
-            const allProps = listStrategyProposals('pending');
-            const targetIds: string[] = Array.isArray(parsed.ids) && parsed.ids.length > 0
-              ? parsed.ids
-              : parsed.all
-                ? allProps.map((p) => p.id)
-                : [];
-            const results: Array<{ id: string; ok: boolean; note?: string }> = [];
-            for (const id of targetIds) {
-              const r = await decideStrategyProposalWithDispatch(id, 'approved');
-              results.push({ id, ...r });
-            }
-            res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: true, count: results.length, approved: results.filter((r) => r.ok).length, results }));
-          } catch (e: any) {
-            res.writeHead(500);
-            res.end(JSON.stringify({ ok: false, error: e?.message || 'batch approve failed' }));
-          }
-        });
       });
 
       // POST /api/cortex/agents/incidents/verify — active heal & verification probe.
@@ -20298,6 +20302,62 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             agentCors(req, res);
             res.writeHead(400);
             res.end(JSON.stringify({ ok: false, error: e?.message || 'bad request' }));
+          }
+        });
+      });
+
+      // ── Group chat rooms (/api/cortex/agents/rooms*) ──
+      // Shared channels where the Crew talks. GET ?room=<id> returns the
+      // transcript; POST {action:'create'|'message'} mutates. Agent replies
+      // dispatch real group_speak tasks — budgets/audit apply unchanged.
+      server.middlewares.use('/api/cortex/agents/rooms', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        const url = new URL(req.url || '/', 'http://localhost');
+        const sub = url.pathname.replace(/^\/api\/cortex\/agents\/rooms/, '');
+        if (req.method === 'GET') {
+          try {
+            const roomId = url.searchParams.get('room') || '';
+            if (roomId) {
+              const room = getRoom(roomId);
+              if (!room) { res.writeHead(404, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'room not found' })); }
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ ok: true, room, messages: roomMessages(roomId, Number(url.searchParams.get('limit')) || 100) }));
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: true, rooms: listRooms() }));
+          } catch (e: any) {
+            res.writeHead(500);
+            return res.end(JSON.stringify({ ok: false, error: e?.message || 'rooms read failed' }));
+          }
+        }
+        if (req.method !== 'POST') return next();
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const action = String(parsed.action || (parsed.roomId ? 'message' : 'create'));
+            if (action === 'create') {
+              const r = createRoom({ name: String(parsed.name || ''), members: Array.isArray(parsed.members) ? parsed.members.map(String) : [] });
+              res.writeHead(r.ok ? 201 : 400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r.ok ? { ok: true, room: r.room } : { ok: false, error: r.error }));
+            }
+            if (action === 'message') {
+              const r = postToRoom(agentRuntime, String(parsed.roomId || sub.replace(/^\//, '') || ''), 'user', String(parsed.text || parsed.message || ''));
+              res.writeHead(r.ok ? 201 : 400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r.ok ? { ok: true, message: r.message, tasks: r.tasks } : { ok: false, error: r.error }));
+            }
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: `unknown action: ${action}` }));
+          } catch (e: any) {
+            res.writeHead(500);
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'room op failed' }));
           }
         });
       });

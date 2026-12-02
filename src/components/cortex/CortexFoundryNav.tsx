@@ -222,7 +222,17 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
   const [ventureAssets, setVentureAssets] = useState<{ venture: string; items: any[] } | null>(null);
   const [ventureTools, setVentureTools] = useState<any[] | null>(null);
   const [ventureSection, setVentureSection] = useState<'cards' | 'pipeline'>('cards');
-  const [commsTab, setCommsTab] = useState<'bus' | 'voice'>('bus');
+  const [commsTab, setCommsTab] = useState<'bus' | 'voice' | 'rooms'>('bus');
+  // Group-chat rooms (COMMS → ROOMS): shared channels where @mentions
+  // dispatch real agent tasks. Polled while the tab is open.
+  const [rooms, setRooms] = useState<any[] | null>(null);
+  const [activeRoomId, setActiveRoomId] = useState<string>('');
+  const [roomMsgs, setRoomMsgs] = useState<any[] | null>(null);
+  const [roomDraft, setRoomDraft] = useState('');
+  const [roomBusy, setRoomBusy] = useState(false);
+  const [roomCreateOpen, setRoomCreateOpen] = useState(false);
+  const [newRoomName, setNewRoomName] = useState('');
+  const [newRoomMembers, setNewRoomMembers] = useState<Set<string>>(new Set());
   const [assetUploading, setAssetUploading] = useState(false);
   const [expandedAgent, setExpandedAgent] = useState<string | null>(null);
   const [ventureSchedInput, setVentureSchedInput] = useState('');
@@ -851,6 +861,72 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
     const iv = setInterval(load, 15_000);
     return () => clearInterval(iv);
   }, [view]);
+
+  // Group-chat rooms poll while COMMS → ROOMS is open.
+  useEffect(() => {
+    if (view !== 'messages' || commsTab !== 'rooms') return;
+    const loadRooms = () => {
+      fetch('/api/cortex/agents/rooms', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => {
+          const list = Array.isArray(d?.rooms) ? d.rooms : [];
+          setRooms(list);
+          setActiveRoomId((cur) => cur || (list[0]?.id ?? ''));
+        })
+        .catch(() => setRooms([]));
+    };
+    loadRooms();
+    const iv = setInterval(loadRooms, 10_000);
+    return () => clearInterval(iv);
+  }, [view, commsTab]);
+
+  useEffect(() => {
+    if (view !== 'messages' || commsTab !== 'rooms' || !activeRoomId) { setRoomMsgs(null); return; }
+    const loadMsgs = () => {
+      fetch(`/api/cortex/agents/rooms?room=${encodeURIComponent(activeRoomId)}&limit=100`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => setRoomMsgs(Array.isArray(d?.messages) ? d.messages : []))
+        .catch(() => setRoomMsgs([]));
+    };
+    loadMsgs();
+    const iv = setInterval(loadMsgs, 4_000);
+    return () => clearInterval(iv);
+  }, [view, commsTab, activeRoomId]);
+
+  const postRoomMessage = async () => {
+    const text = roomDraft.trim();
+    if (!text || !activeRoomId || roomBusy) return;
+    setRoomBusy(true);
+    try {
+      await fetch('/api/cortex/agents/rooms', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'message', roomId: activeRoomId, text }),
+      }).catch(() => {});
+      setRoomDraft('');
+      // Agents take a beat — refresh shortly after posting.
+      setTimeout(() => {
+        fetch(`/api/cortex/agents/rooms?room=${encodeURIComponent(activeRoomId)}&limit=100`, { cache: 'no-store' })
+          .then((r) => r.json()).then((d) => setRoomMsgs(Array.isArray(d?.messages) ? d.messages : [])).catch(() => {});
+      }, 1500);
+    } finally {
+      setRoomBusy(false);
+    }
+  };
+
+  const createChatRoom = async () => {
+    const name = newRoomName.trim();
+    if (!name || !newRoomMembers.size) return;
+    const r = await fetch('/api/cortex/agents/rooms', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'create', name, members: [...newRoomMembers] }),
+    }).then((x) => x.json()).catch(() => null);
+    if (r?.ok) {
+      setNewRoomName(''); setNewRoomMembers(new Set()); setRoomCreateOpen(false);
+      fetch('/api/cortex/agents/rooms', { cache: 'no-store' })
+        .then((x) => x.json()).then((d) => setRooms(Array.isArray(d?.rooms) ? d.rooms : [])).catch(() => {});
+      if (r.room?.id) setActiveRoomId(r.room.id);
+    }
+  };
 
   // Refresh the distribution pipeline while the PIPELINE section inside
   // VENTURES is open.
@@ -2736,10 +2812,97 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
           <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
             <button onClick={() => setCommsTab('bus')} style={{ background: commsTab === 'bus' ? 'rgba(103,232,249,0.2)' : 'none', border: `1px solid ${commsTab === 'bus' ? '#67e8f9' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'bus' ? '#67e8f9' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>BUS</button>
             <button onClick={() => setCommsTab('voice')} style={{ background: commsTab === 'voice' ? 'rgba(52,211,153,0.2)' : 'none', border: `1px solid ${commsTab === 'voice' ? '#34d399' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'voice' ? '#34d399' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>VOICE</button>
+            <button onClick={() => setCommsTab('rooms')} style={{ background: commsTab === 'rooms' ? 'rgba(251,191,36,0.2)' : 'none', border: `1px solid ${commsTab === 'rooms' ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'rooms' ? '#fbbf24' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>ROOMS</button>
             <span style={{ fontSize: 9.5, color: agentMsgs?.length ? '#67e8f9' : DIM, marginLeft: 4 }}>{agentMsgs?.length ?? '…'} MSGS</span>
           </span>
         }>
-          {commsTab === 'voice' ? renderVoiceBody() : (<>
+          {commsTab === 'rooms' ? (
+            <div>
+              {/* Room chips + create */}
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8, alignItems: 'center' }}>
+                {(rooms || []).map((r: any) => (
+                  <button key={r.id} onClick={() => setActiveRoomId(r.id)}
+                    style={{
+                      background: activeRoomId === r.id ? 'rgba(251,191,36,0.18)' : 'none',
+                      border: `1px solid ${activeRoomId === r.id ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`,
+                      color: activeRoomId === r.id ? '#fbbf24' : DIM, fontFamily: MONO, fontSize: 9,
+                      fontWeight: 700, padding: '2px 8px', borderRadius: 3, cursor: 'pointer', letterSpacing: '0.08em',
+                    }}>
+                    # {r.name} · {r.members?.length ?? 0}
+                  </button>
+                ))}
+                <button onClick={() => setRoomCreateOpen(v => !v)}
+                  style={{ background: 'none', border: '1px dashed rgba(148,163,184,0.35)', color: DIM, fontFamily: MONO, fontSize: 9, padding: '2px 8px', borderRadius: 3, cursor: 'pointer' }}>
+                  + NEW
+                </button>
+              </div>
+              {roomCreateOpen && (
+                <div style={{ border: '1px solid rgba(251,191,36,0.25)', borderRadius: 4, padding: '8px 10px', marginBottom: 8, background: 'rgba(251,191,36,0.04)' }}>
+                  <input
+                    value={newRoomName} onChange={(e) => setNewRoomName(e.target.value)}
+                    placeholder="room name"
+                    style={{ width: '100%', background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, color: INK, fontFamily: MONO, fontSize: 10, padding: '4px 8px', marginBottom: 6, outline: 'none' }}
+                  />
+                  <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 6 }}>
+                    {(snap.agents || []).filter((a: any) => a.status !== 'retired').map((a: any) => {
+                      const on = newRoomMembers.has(a.id);
+                      return (
+                        <button key={a.id} onClick={() => setNewRoomMembers((prev) => { const n = new Set(prev); n.has(a.id) ? n.delete(a.id) : n.add(a.id); return n; })}
+                          style={{
+                            background: on ? 'rgba(251,191,36,0.15)' : 'none',
+                            border: `1px solid ${on ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`,
+                            color: on ? '#fbbf24' : DIM, fontFamily: MONO, fontSize: 9, padding: '1px 6px', borderRadius: 3, cursor: 'pointer',
+                          }}>
+                          {a.id}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <button onClick={createChatRoom} disabled={!newRoomName.trim() || !newRoomMembers.size}
+                    style={{ background: 'rgba(251,191,36,0.15)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.4)', borderRadius: 3, fontFamily: MONO, fontSize: 9, fontWeight: 700, padding: '3px 10px', cursor: 'pointer' }}>
+                    CREATE ROOM
+                  </button>
+                </div>
+              )}
+              {/* Thread */}
+              {!activeRoomId && <div style={{ padding: '12px 0', color: DIM }}>NO ROOMS YET — create one and @mention agents to wake them</div>}
+              {activeRoomId && roomMsgs === null && <div style={{ padding: '12px 0', color: DIM }}>LOADING…</div>}
+              {activeRoomId && roomMsgs !== null && !roomMsgs.length && (
+                <div style={{ padding: '12px 0', color: DIM, fontSize: 10, lineHeight: 1.6 }}>
+                  Say something and @mention an agent — e.g. "@scout @strategist what's the fleet status?". Agents reply in character; they can @mention each other (max 2 hops). A post with no mentions broadcasts to all members.
+                </div>
+              )}
+              {(roomMsgs || []).map((m: any) => {
+                const isUser = m.from === 'user';
+                const col = isUser ? '#7dd3fc' : '#fbbf24';
+                return (
+                  <div key={m.id} style={{ border: '1px solid rgba(251,191,36,0.12)', borderLeft: `3px solid ${col}`, borderRadius: 3, padding: '6px 9px', marginBottom: 6, background: isUser ? 'rgba(125,211,252,0.04)' : 'rgba(251,191,36,0.04)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
+                      <span style={{ fontSize: 9.5, fontWeight: 700, color: col }}>{isUser ? 'YOU' : String(m.from).toUpperCase()}</span>
+                      <span style={{ fontSize: 8.5, color: DIM }}>{new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}{m.depth > 0 ? ` · hop ${m.depth}` : ''}</span>
+                    </div>
+                    <div style={{ fontSize: 10.5, color: INK, marginTop: 3, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{m.text}</div>
+                  </div>
+                );
+              })}
+              {/* Composer */}
+              {activeRoomId && (
+                <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+                  <input
+                    value={roomDraft}
+                    onChange={(e) => setRoomDraft(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); postRoomMessage(); } }}
+                    placeholder="Message the room — @mention agents…"
+                    style={{ flex: 1, background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, color: INK, fontFamily: MONO, fontSize: 10, padding: '6px 9px', outline: 'none' }}
+                  />
+                  <button onClick={postRoomMessage} disabled={roomBusy || !roomDraft.trim()}
+                    style={{ background: 'rgba(251,191,36,0.15)', color: '#fbbf24', border: '1px solid rgba(251,191,36,0.4)', borderRadius: 3, fontFamily: MONO, fontSize: 9.5, fontWeight: 700, padding: '0 12px', cursor: roomBusy ? 'wait' : 'pointer' }}>
+                    {roomBusy ? '…' : 'SEND'}
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : commsTab === 'voice' ? renderVoiceBody() : (<>
           {agentMsgs === null && <div style={{ padding: '12px 0', color: DIM }}>LOADING…</div>}
           {agentMsgs !== null && !agentMsgs.length && <div style={{ padding: '12px 0', color: DIM }}>NO PEER TRAFFIC YET</div>}
           {(agentMsgs || []).slice().reverse().slice(0, 40).map((m: any) => {
