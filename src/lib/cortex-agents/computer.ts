@@ -46,6 +46,12 @@ const FALLBACK_IMAGE = process.env.CORTEX_COMPUTER_IMAGE || 'node:22-alpine';
 const BUILD_DIR = path.join(process.cwd(), 'deploy', 'computer-image');
 const MEM = '512m';
 const CPUS = '0.5';
+// Run containers as the HOST uid/gid: cap-drop ALL strips CAP_DAC_OVERRIDE,
+// so root inside can't write bind mounts owned by the host user (Oracle
+// hit exactly this — /workspace is uid-1001, container root got EACCES).
+// Files the agent creates then land host-owned by the right user too.
+const RUN_UID = typeof process.getuid === 'function' ? process.getuid() : 0;
+const RUN_GID = typeof process.getgid === 'function' ? process.getgid() : 0;
 const EXEC_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT = 16_000;
 const TERM_PORT_BASE = 17800;
@@ -174,8 +180,12 @@ export async function ensureComputer(agentId: string): Promise<{ ok: boolean; er
       const liveId = await liveComputerImageId();
       const containerImg = liveId ? await docker(['inspect', '-f', '{{.Image}}', name], 10_000) : null;
       const staleImage = !!(liveId && containerImg?.ok && containerImg.out.trim() && containerImg.out.trim() !== liveId);
+      // Containers predating the host-uid fix run as root — with
+      // cap-drop ALL they can't write the host-owned bind mounts.
+      const wrongUser = RUN_UID !== 0 && await docker(['inspect', '-f', '{{.Config.User}}', name], 10_000)
+        .then((r) => r.ok && r.out.trim() !== `${RUN_UID}:${RUN_GID}`);
       const missingDesk = rec?.image === IMAGE && rec.hasDesktop !== false && !(await containerHasDesktop(name));
-      if (staleImage || (rec?.image === IMAGE && rec.hasDesktop !== false && missingDesk)) {
+      if (staleImage || wrongUser || (rec?.image === IMAGE && rec.hasDesktop !== false && missingDesk)) {
         await docker(['rm', '-f', name], 30_000);
         delete ports[agentId];
         savePorts(ports);
@@ -207,6 +217,7 @@ export async function ensureComputer(agentId: string): Promise<{ ok: boolean; er
     '--pids-limit', '128',
     '-e', 'HOME=/home/agent',
     '-e', 'DISPLAY=:0',
+    '-u', `${RUN_UID}:${RUN_GID}`,
     '-v', `${home}:/home/agent`,
     '-v', `${ws}:/workspace`,
     '-w', '/home/agent',
@@ -235,7 +246,7 @@ export async function computerExec(agentId: string, command: string, timeoutMs =
   const cmd = String(command || '').slice(0, 4000);
   if (!cmd.trim()) return { ok: false, error: 'empty command' };
   try {
-    const r = await execFileAsync('docker', ['exec', '-w', '/workspace', '-e', 'HOME=/home/agent', '-e', 'DISPLAY=:0', name, 'sh', '-c', cmd], {
+    const r = await execFileAsync('docker', ['exec', '-u', `${RUN_UID}:${RUN_GID}`, '-w', '/workspace', '-e', 'HOME=/home/agent', '-e', 'DISPLAY=:0', name, 'sh', '-c', cmd], {
       timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024,
     });
     const out = String(r.stdout || '');
