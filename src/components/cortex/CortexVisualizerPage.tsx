@@ -364,7 +364,7 @@ function BreathHud() {
             {depth.experienceTrained ? `EXP-MODEL ${depth.experienceUpdates}u` : 'EXP-MODEL WARMING'} · {depth.episodes ?? 0} CYCLES
           </div>
           {breath.vetoAgent && (
-            <div style={{ color: breath.vetoAgent.inLibetBand ? 'rgba(126,240,200,0.45)' : '#e7c368' }}>
+            <div style={{ color: breath.vetoAgent.inLibetBand ? 'rgba(126,240,200,0.45)' : 'var(--ss-gold)' }}>
               VETO-AGENT {(breath.vetoAgent.vetoRate * 100).toFixed(0)}% · θ{breath.vetoAgent.threshold.toFixed(2)}
               {breath.vetoAgent.metaVetoes > 0 ? ` · ${breath.vetoAgent.metaVetoes} META` : ''}
             </div>
@@ -372,7 +372,7 @@ function BreathHud() {
         </div>
       </div>
       {alert && (
-        <div style={{ color: '#e7c368', marginTop: 4 }}>{alert}</div>
+        <div style={{ color: 'var(--ss-gold)', marginTop: 4 }}>{alert}</div>
       )}
       <style>{`@keyframes cx-breath-pulse { 0%,100% { opacity: 0.75; } 50% { opacity: 1; } }`}</style>
     </div>
@@ -1638,7 +1638,7 @@ export default function CortexVisualizerPage() {
             zIndex: 6, padding: '6px 18px',
             border: '1px solid rgba(103,232,249,0.35)', borderRadius: 2,
             background: 'rgba(4,8,14,0.6)', backdropFilter: 'blur(8px)',
-            color: '#67e8f9', fontSize: 9, letterSpacing: '0.34em',
+            color: 'var(--ss-accent-bright)', fontSize: 9, letterSpacing: '0.34em',
             animation: reducedMotion ? 'none' : 'cx-pulse-dot 1.6s ease-in-out infinite',
           }}>
             ◌ ESTABLISHING UPLINK…
@@ -1661,7 +1661,7 @@ export default function CortexVisualizerPage() {
               style={{
                 marginTop: 8, cursor: 'pointer', padding: '10px 26px',
                 border: '1px solid rgba(103,232,249,0.5)', borderRadius: 2,
-                background: 'rgba(103,232,249,0.08)', color: '#67e8f9',
+                background: 'rgba(103,232,249,0.08)', color: 'var(--ss-accent-bright)',
                 fontSize: 11, fontWeight: 700, letterSpacing: '0.3em',
                 fontFamily: "'IBM Plex Mono', monospace",
               }}
@@ -1694,7 +1694,7 @@ export default function CortexVisualizerPage() {
               padding: '6px 14px', borderRadius: 2,
               border: '1px solid rgba(56,189,248,0.35)',
               background: 'rgba(4,8,14,0.72)', backdropFilter: 'blur(8px)',
-              color: '#7dd3fc', fontFamily: "'IBM Plex Mono', monospace",
+              color: 'var(--ss-accent-light)', fontFamily: "'IBM Plex Mono', monospace",
               fontSize: 10, letterSpacing: '0.14em', whiteSpace: 'nowrap',
             }}>
               {replayTrack ? '◉ REPLAY' : '◈ REEL'} · SEQ {chronoNowUi.seq} · {chronoNowUi.type}
@@ -1766,19 +1766,19 @@ export default function CortexVisualizerPage() {
           background: 'rgba(4, 8, 18, 0.78)', backdropFilter: 'blur(14px)',
           border: '1px solid rgba(192,132,252,0.35)',
           boxShadow: '0 4px 20px rgba(0,0,0,0.5), 0 0 16px rgba(192,132,252,0.15)',
-          color: '#c084fc', fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: '0.16em',
+          color: 'var(--ss-violet-bright)', fontFamily: "'IBM Plex Mono', monospace", fontSize: 9.5, letterSpacing: '0.16em',
           animation: 'cx-fade-up 0.4s ease both',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#34d399', boxShadow: '0 0 6px #34d399' }} />
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-success)', boxShadow: '0 0 6px var(--ss-success)' }} />
             <span style={{ fontWeight: 700 }}>HINDSIGHT 1.2.1</span>
           </div>
           <span style={{ color: 'rgba(148,163,184,0.3)' }}>|</span>
-          <span style={{ color: '#f8fafc', fontWeight: 600 }}>{memoryGraphSummary.total} ENGRAMS</span>
+          <span style={{ color: 'var(--ss-text-hi)', fontWeight: 600 }}>{memoryGraphSummary.total} ENGRAMS</span>
           <span style={{ color: 'rgba(148,163,184,0.3)' }}>|</span>
-          <span style={{ color: '#7dd3fc' }}>{memoryGraphSummary.edges} SYNAPSES</span>
+          <span style={{ color: 'var(--ss-accent-light)' }}>{memoryGraphSummary.edges} SYNAPSES</span>
           <span style={{ color: 'rgba(148,163,184,0.3)' }}>|</span>
-          <span style={{ color: '#fbbf24', fontSize: 8.5 }}>CLICK ORB TO INSPECT</span>
+          <span style={{ color: 'var(--ss-warning)', fontSize: 8.5 }}>CLICK ORB TO INSPECT</span>
         </div>
       )}
 
@@ -1839,7 +1839,7 @@ export default function CortexVisualizerPage() {
               borderRadius: 14,
               border: '1px solid rgba(148,233,255,0.18)',
               background: 'rgba(4,8,14,0.5)',
-              color: navExpanded ? '#38bdf8' : 'rgba(165,243,252,0.7)',
+              color: navExpanded ? 'var(--ss-accent)' : 'rgba(165,243,252,0.7)',
               fontFamily: "'IBM Plex Mono', monospace",
               fontSize: 10,
               fontWeight: 800,
@@ -1880,9 +1880,9 @@ export default function CortexVisualizerPage() {
           style={{
             padding: '3px 12px',
             borderRadius: 14,
-            border: faceMode === 'core' && !mapMode ? '1px solid #38bdf8' : '1px solid rgba(148,233,255,0.18)',
+            border: faceMode === 'core' && !mapMode ? '1px solid var(--ss-accent)' : '1px solid rgba(148,233,255,0.18)',
             background: faceMode === 'core' && !mapMode ? 'rgba(56,189,248,0.18)' : 'rgba(4,8,14,0.5)',
-            color: faceMode === 'core' && !mapMode ? '#f0f9ff' : 'rgba(165,243,252,0.7)',
+            color: faceMode === 'core' && !mapMode ? 'var(--ss-info-mist)' : 'rgba(165,243,252,0.7)',
             fontFamily: "'IBM Plex Mono', monospace",
             fontSize: 9.5,
             fontWeight: 800,
@@ -1907,7 +1907,7 @@ export default function CortexVisualizerPage() {
                     width: 2.5,
                     height: `${5 + level * 8 * g}px`,
                     borderRadius: 1,
-                    background: '#38bdf8',
+                    background: 'var(--ss-accent)',
                     boxShadow: level > 0.05 ? '0 0 5px rgba(56,189,248,0.8)' : '0 0 4px rgba(56,189,248,0.5)',
                     transition: 'height 80ms linear, box-shadow 200ms ease',
                     animation: 'cx-eq-breathe 1.8s ease-in-out infinite',
@@ -1918,11 +1918,11 @@ export default function CortexVisualizerPage() {
               ))}
             </span>
           ) : (
-            <span style={{ color: '#38bdf8' }}>◈</span>
+            <span style={{ color: 'var(--ss-accent)' }}>◈</span>
           )}
           <span>CORE</span>
           {faceMode === 'core' && !mapMode && (
-            <span style={{ fontSize: 8, color: coreMenuOpen ? '#38bdf8' : 'rgba(148,233,255,0.45)', transition: 'transform 0.2s', transform: coreMenuOpen ? 'rotate(180deg)' : 'none' }}>▾</span>
+            <span style={{ fontSize: 8, color: coreMenuOpen ? 'var(--ss-accent)' : 'rgba(148,233,255,0.45)', transition: 'transform 0.2s', transform: coreMenuOpen ? 'rotate(180deg)' : 'none' }}>▾</span>
           )}
         </button>
 
@@ -1938,7 +1938,7 @@ export default function CortexVisualizerPage() {
               borderRadius: 14,
               border: `1px solid ${chatOpen ? accent : 'rgba(148,233,255,0.18)'}`,
               background: chatOpen ? `${accent}22` : 'rgba(4,8,14,0.5)',
-              color: chatOpen ? '#f0f9ff' : 'rgba(165,243,252,0.7)',
+              color: chatOpen ? 'var(--ss-info-mist)' : 'rgba(165,243,252,0.7)',
               fontFamily: "'IBM Plex Mono', monospace",
               fontSize: 9.5,
               fontWeight: 700,
@@ -1978,9 +1978,9 @@ export default function CortexVisualizerPage() {
           style={{
             padding: '3px 12px',
             borderRadius: 14,
-            border: faceMode === 'agents' && !mapMode ? '1px solid #67e8f9' : '1px solid rgba(148,233,255,0.18)',
+            border: faceMode === 'agents' && !mapMode ? '1px solid var(--ss-accent-bright)' : '1px solid rgba(148,233,255,0.18)',
             background: faceMode === 'agents' && !mapMode ? 'rgba(103,232,249,0.18)' : 'rgba(4,8,14,0.5)',
-            color: faceMode === 'agents' && !mapMode ? '#f0f9ff' : 'rgba(165,243,252,0.7)',
+            color: faceMode === 'agents' && !mapMode ? 'var(--ss-info-mist)' : 'rgba(165,243,252,0.7)',
             fontFamily: "'IBM Plex Mono', monospace",
             fontSize: 9.5,
             fontWeight: 800,
@@ -1994,9 +1994,9 @@ export default function CortexVisualizerPage() {
           }}
         >
           {faceMode === 'agents' && !mapMode ? (
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#67e8f9', boxShadow: '0 0 6px #67e8f9' }} />
+            <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-accent-bright)', boxShadow: '0 0 6px var(--ss-accent-bright)' }} />
           ) : (
-            <span style={{ color: '#67e8f9' }}>◈</span>
+            <span style={{ color: 'var(--ss-accent-bright)' }}>◈</span>
           )}
           <span>FOUNDRY</span>
         </button>
@@ -2012,9 +2012,9 @@ export default function CortexVisualizerPage() {
             style={{
               padding: '3px 12px',
               borderRadius: 14,
-              border: `1px solid ${mapMode ? '#e879f9' : 'rgba(148,233,255,0.18)'}`,
+              border: `1px solid ${mapMode ? 'var(--ss-fuchsia)' : 'rgba(148,233,255,0.18)'}`,
               background: mapMode ? 'rgba(232,121,249,0.18)' : 'rgba(4,8,14,0.5)',
-              color: mapMode ? '#f5d0fe' : 'rgba(165,243,252,0.7)',
+              color: mapMode ? 'var(--ss-fuchsia-pale)' : 'rgba(165,243,252,0.7)',
               fontFamily: "'IBM Plex Mono', monospace",
               fontSize: 9.5,
               fontWeight: 700,
@@ -2026,7 +2026,7 @@ export default function CortexVisualizerPage() {
               transition: 'all 0.2s',
             }}
           >
-            <span style={{ color: '#e879f9' }}>🌍</span>
+            <span style={{ color: 'var(--ss-fuchsia)' }}>🌍</span>
             <span>{mapMode ? 'MAP ACTIVE' : 'MAP'}</span>
           </button>
 
@@ -2039,7 +2039,7 @@ export default function CortexVisualizerPage() {
               borderRadius: 14,
               border: `1px solid ${chatOpen ? accent : 'rgba(148,233,255,0.18)'}`,
               background: chatOpen ? `${accent}22` : 'rgba(4,8,14,0.5)',
-              color: chatOpen ? '#f0f9ff' : 'rgba(165,243,252,0.7)',
+              color: chatOpen ? 'var(--ss-info-mist)' : 'rgba(165,243,252,0.7)',
               fontFamily: "'IBM Plex Mono', monospace",
               fontSize: 9.5,
               fontWeight: 700,
@@ -2067,9 +2067,9 @@ export default function CortexVisualizerPage() {
             style={{
               padding: '3px 12px',
               borderRadius: 14,
-              border: `1px solid ${micLive ? '#c084fc' : micOn ? '#34d399' : 'rgba(148,233,255,0.18)'}`,
+              border: `1px solid ${micLive ? 'var(--ss-violet-bright)' : micOn ? 'var(--ss-success)' : 'rgba(148,233,255,0.18)'}`,
               background: micLive ? 'rgba(192,132,252,0.22)' : micOn ? 'rgba(52,211,153,0.18)' : 'rgba(4,8,14,0.5)',
-              color: micLive ? '#f5d0fe' : micOn ? '#bbf7d0' : 'rgba(165,243,252,0.7)',
+              color: micLive ? 'var(--ss-fuchsia-pale)' : micOn ? 'var(--ss-success-pale)' : 'rgba(165,243,252,0.7)',
               fontFamily: "'IBM Plex Mono', monospace",
               fontSize: 9.5,
               fontWeight: 700,
@@ -2084,8 +2084,8 @@ export default function CortexVisualizerPage() {
           >
             <span style={{
               width: 6, height: 6, borderRadius: '50%',
-              background: micLive ? '#c084fc' : micOn ? '#34d399' : 'rgba(148,163,184,0.4)',
-              boxShadow: micOn ? '0 0 6px #34d399' : 'none',
+              background: micLive ? 'var(--ss-violet-bright)' : micOn ? 'var(--ss-success)' : 'rgba(148,163,184,0.4)',
+              boxShadow: micOn ? '0 0 6px var(--ss-success)' : 'none',
             }} />
             <span>{micLive ? 'SPEAKING' : micOn ? 'VOICE ON' : 'VOICE MUTED'}</span>
           </button>
@@ -2123,12 +2123,12 @@ export default function CortexVisualizerPage() {
             <button
               onClick={() => { setCoreVisualMode('fleet'); try { localStorage.setItem('cortex_core_visual_mode', 'fleet'); } catch {} cortexSpeak('Fleet deck active.'); }}
               title="Fleet Deck — active agent vessels orbiting Sovereign Core"
-              style={{ flex: 1, padding: '7px 4px', cursor: 'pointer', border: 'none', background: coreVisualMode === 'fleet' ? 'rgba(56,189,248,0.22)' : 'transparent', color: coreVisualMode === 'fleet' ? '#38bdf8' : 'rgba(148,233,255,0.5)', fontSize: 9.5, fontWeight: 700, letterSpacing: '0.16em' }}
+              style={{ flex: 1, padding: '7px 4px', cursor: 'pointer', border: 'none', background: coreVisualMode === 'fleet' ? 'rgba(56,189,248,0.22)' : 'transparent', color: coreVisualMode === 'fleet' ? 'var(--ss-accent)' : 'rgba(148,233,255,0.5)', fontSize: 9.5, fontWeight: 700, letterSpacing: '0.16em' }}
             >◈ FLEET</button>
             <button
               onClick={() => { setCoreVisualMode('memory'); try { localStorage.setItem('cortex_core_visual_mode', 'memory'); } catch {} cortexSpeak('Memory bank constellation active.'); }}
               title="Hindsight Memory Bank — live cognitive engrams & synaptic filaments"
-              style={{ flex: 1, padding: '7px 4px', cursor: 'pointer', border: 'none', background: coreVisualMode === 'memory' ? 'rgba(192,132,252,0.26)' : 'transparent', color: coreVisualMode === 'memory' ? '#c084fc' : 'rgba(148,233,255,0.5)', fontSize: 9.5, fontWeight: 700, letterSpacing: '0.16em' }}
+              style={{ flex: 1, padding: '7px 4px', cursor: 'pointer', border: 'none', background: coreVisualMode === 'memory' ? 'rgba(192,132,252,0.26)' : 'transparent', color: coreVisualMode === 'memory' ? 'var(--ss-violet-bright)' : 'rgba(148,233,255,0.5)', fontSize: 9.5, fontWeight: 700, letterSpacing: '0.16em' }}
             >🧠 MEMORY</button>
           </div>
 
@@ -2254,7 +2254,7 @@ export default function CortexVisualizerPage() {
               width: '100%', textAlign: 'left', padding: '8px 10px', cursor: 'pointer',
               border: `1px solid ${micLive ? 'rgba(192,132,252,0.5)' : micOn ? 'rgba(52,211,153,0.45)' : 'rgba(148,233,255,0.14)'}`,
               borderRadius: 4,
-              color: micLive ? '#f5d0fe' : micOn ? '#bbf7d0' : 'rgba(148,233,255,0.65)',
+              color: micLive ? 'var(--ss-fuchsia-pale)' : micOn ? 'var(--ss-success-pale)' : 'rgba(148,233,255,0.65)',
               fontSize: 10, fontWeight: 600, letterSpacing: '0.2em',
               background: micLive ? 'rgba(192,132,252,0.14)' : micOn ? 'rgba(52,211,153,0.1)' : 'rgba(4,8,14,0.4)',
               boxShadow: micOn ? '0 0 12px rgba(52,211,153,0.2)' : 'none',
@@ -2292,9 +2292,9 @@ export default function CortexVisualizerPage() {
           className="cx-hud-in"
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <div style={{ fontSize: 9, letterSpacing: '0.3em', color: '#34d399' }}>INNER VOICE</div>
+            <div style={{ fontSize: 9, letterSpacing: '0.3em', color: 'var(--ss-success)' }}>INNER VOICE</div>
             <div style={{ display: 'flex', gap: 6 }}>
-              <button onClick={() => refreshInnerVoice()} title="Refresh her state" style={{ background: 'none', border: '1px solid rgba(52,211,153,0.3)', color: '#34d399', borderRadius: 6, padding: '1px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>↻</button>
+              <button onClick={() => refreshInnerVoice()} title="Refresh her state" style={{ background: 'none', border: '1px solid rgba(52,211,153,0.3)', color: 'var(--ss-success)', borderRadius: 6, padding: '1px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>↻</button>
               <button onClick={() => setInnerVoiceOpen(false)} title="Close" style={{ background: 'none', border: '1px solid rgba(148,233,255,0.2)', color: 'rgba(148,233,255,0.6)', borderRadius: 6, padding: '1px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>✕</button>
             </div>
           </div>
@@ -2358,7 +2358,7 @@ export default function CortexVisualizerPage() {
                 fontSize: 10.5, lineHeight: 1.45, padding: '6px 9px', borderRadius: 6,
                 background: item?.dir === 'her' ? 'rgba(52,211,153,0.08)' : 'rgba(148,233,255,0.06)',
                 border: `1px solid ${item?.dir === 'her' ? 'rgba(52,211,153,0.18)' : 'rgba(148,233,255,0.14)'}`,
-                color: item?.dir === 'her' ? '#d1fae5' : 'rgba(165,243,252,0.75)',
+                color: item?.dir === 'her' ? 'var(--ss-success-mist)' : 'rgba(165,243,252,0.75)',
                 fontStyle: item?.dir === 'her' ? 'italic' : 'normal',
               }}>
                 <span style={{ fontSize: 8, letterSpacing: '0.15em', opacity: 0.6, display: 'block', marginBottom: 1 }}>
@@ -2384,7 +2384,7 @@ export default function CortexVisualizerPage() {
                 padding: '7px 12px', borderRadius: 6, cursor: innerBusy ? 'wait' : 'pointer',
                 border: `1px solid ${innerRecording ? 'rgba(244,63,94,0.7)' : 'rgba(52,211,153,0.45)'}`,
                 background: innerRecording ? 'rgba(244,63,94,0.18)' : 'rgba(52,211,153,0.12)',
-                color: innerRecording ? '#fda4af' : '#34d399',
+                color: innerRecording ? '#fda4af' : 'var(--ss-success)',
                 fontSize: 12, fontFamily: 'inherit',
                 animation: innerRecording ? 'cx-eq-breathe 1.2s ease-in-out infinite' : 'none',
               }}
@@ -2400,7 +2400,7 @@ export default function CortexVisualizerPage() {
               style={{
                 flex: 1, padding: '7px 10px', borderRadius: 6, fontSize: 11,
                 background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(52,211,153,0.2)',
-                color: '#d1fae5', fontFamily: 'inherit', outline: 'none',
+                color: 'var(--ss-success-mist)', fontFamily: 'inherit', outline: 'none',
               }}
             />
             <button
@@ -2409,7 +2409,7 @@ export default function CortexVisualizerPage() {
               style={{
                 padding: '7px 12px', borderRadius: 6, cursor: innerBusy ? 'wait' : 'pointer',
                 border: '1px solid rgba(52,211,153,0.45)', background: 'rgba(52,211,153,0.12)',
-                color: '#34d399', fontSize: 10, fontWeight: 700, fontFamily: 'inherit',
+                color: 'var(--ss-success)', fontSize: 10, fontWeight: 700, fontFamily: 'inherit',
               }}
             >
               {innerBusy ? '…' : 'SEND'}
@@ -2436,14 +2436,14 @@ export default function CortexVisualizerPage() {
               display: 'flex', alignItems: 'center', gap: 6,
               padding: '3px 10px', borderRadius: 12,
               background: 'rgba(168,85,247,0.14)', border: '1px solid rgba(168,85,247,0.35)',
-              color: '#d8b4fe', fontSize: 9, fontFamily: "'IBM Plex Mono', monospace",
+              color: 'var(--ss-fuchsia-light)', fontSize: 9, fontFamily: "'IBM Plex Mono', monospace",
               letterSpacing: '0.12em', backdropFilter: 'blur(8px)',
               boxShadow: '0 0 14px rgba(168,85,247,0.15)',
             }}
           >
             <span style={{
-              width: 5, height: 5, borderRadius: '50%', background: '#c084fc',
-              boxShadow: '0 0 6px #c084fc',
+              width: 5, height: 5, borderRadius: '50%', background: 'var(--ss-violet-bright)',
+              boxShadow: '0 0 6px var(--ss-violet-bright)',
               animation: reducedMotion ? 'none' : 'cx-pulse-dot 1.4s ease-in-out infinite',
             }} />
             <span>AMBIENT: {ambientContext.app.toUpperCase()}</span>
@@ -2462,7 +2462,7 @@ export default function CortexVisualizerPage() {
               padding: '3px 10px', borderRadius: 12,
               background: vigilanceData.speculativeResolution?.readyToCommit ? 'rgba(34,197,94,0.12)' : 'rgba(56,189,248,0.12)',
               border: `1px solid ${vigilanceData.speculativeResolution?.readyToCommit ? 'rgba(34,197,94,0.35)' : 'rgba(56,189,248,0.35)'}`,
-              color: vigilanceData.speculativeResolution?.readyToCommit ? '#4ade80' : '#38bdf8',
+              color: vigilanceData.speculativeResolution?.readyToCommit ? 'var(--ss-green)' : 'var(--ss-accent)',
               fontSize: 9, fontFamily: "'IBM Plex Mono', monospace",
               letterSpacing: '0.12em', backdropFilter: 'blur(8px)',
               boxShadow: `0 0 14px ${vigilanceData.speculativeResolution?.readyToCommit ? 'rgba(34,197,94,0.15)' : 'rgba(56,189,248,0.15)'}`,
@@ -2470,14 +2470,14 @@ export default function CortexVisualizerPage() {
           >
             <span style={{
               width: 5, height: 5, borderRadius: '50%',
-              background: vigilanceData.speculativeResolution?.readyToCommit ? '#4ade80' : '#38bdf8',
-              boxShadow: `0 0 6px ${vigilanceData.speculativeResolution?.readyToCommit ? '#4ade80' : '#38bdf8'}`,
+              background: vigilanceData.speculativeResolution?.readyToCommit ? 'var(--ss-green)' : 'var(--ss-accent)',
+              boxShadow: `0 0 6px ${vigilanceData.speculativeResolution?.readyToCommit ? 'var(--ss-green)' : 'var(--ss-accent)'}`,
             }} />
             <span>✦ VIGILANCE: F={vigilanceData.report?.freeEnergy?.totalFreeEnergy !== undefined ? vigilanceData.report.freeEnergy.totalFreeEnergy.toFixed(2) : 'NOMINAL'}</span>
             {vigilanceData.speculativeResolution?.readyToCommit && (
               <span style={{
                 padding: '1px 5px', borderRadius: 3, background: 'rgba(34,197,94,0.25)',
-                fontSize: 8, fontWeight: 700, color: '#bbf7d0',
+                fontSize: 8, fontWeight: 700, color: 'var(--ss-success-pale)',
               }}>
                 AUTO-READY
               </span>
@@ -2497,14 +2497,14 @@ export default function CortexVisualizerPage() {
               display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
               padding: '3px 10px', borderRadius: 12,
               background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.4)',
-              color: '#fcd34d', fontSize: 9, fontFamily: "'IBM Plex Mono', monospace",
+              color: 'var(--ss-warning-light)', fontSize: 9, fontFamily: "'IBM Plex Mono', monospace",
               letterSpacing: '0.12em', backdropFilter: 'blur(8px)',
               boxShadow: '0 0 14px rgba(251,191,36,0.18)',
             }}
           >
             <span style={{
-              width: 5, height: 5, borderRadius: '50%', background: '#fbbf24',
-              boxShadow: '0 0 6px #fbbf24',
+              width: 5, height: 5, borderRadius: '50%', background: 'var(--ss-warning)',
+              boxShadow: '0 0 6px var(--ss-warning)',
               animation: reducedMotion ? 'none' : 'cx-pulse-dot 1.4s ease-in-out infinite',
             }} />
             <span>◈ {initiativeCount} INITIATIVE{initiativeCount === 1 ? '' : 'S'}</span>
@@ -2519,41 +2519,41 @@ export default function CortexVisualizerPage() {
           zIndex: 25, width: 340, padding: '12px 14px', borderRadius: 6,
           background: 'rgba(4,8,16,0.92)', border: '1px solid rgba(56,189,248,0.35)',
           backdropFilter: 'blur(16px)', boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
-          fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: '#e0f2fe',
+          fontFamily: "'IBM Plex Mono', monospace", fontSize: 10, color: 'var(--ss-info-pale)',
         }} className="cx-hud-center-in">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, borderBottom: '1px solid rgba(56,189,248,0.2)', paddingBottom: 4 }}>
-            <span style={{ fontWeight: 700, color: '#38bdf8', letterSpacing: '0.1em' }}>VARIATIONAL FREE ENERGY (F)</span>
+            <span style={{ fontWeight: 700, color: 'var(--ss-accent)', letterSpacing: '0.1em' }}>VARIATIONAL FREE ENERGY (F)</span>
             <button
               onClick={() => setShowVigilanceDetails(false)}
-              style={{ background: 'transparent', border: 'none', color: '#94a3b8', cursor: 'pointer', fontSize: 11 }}
+              style={{ background: 'transparent', border: 'none', color: 'var(--ss-text-secondary)', cursor: 'pointer', fontSize: 11 }}
             >
               ✕
             </button>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: '#94a3b8' }}>Status:</span>
-              <span style={{ color: '#38bdf8', fontWeight: 600 }}>{vigilanceData.report?.equilibriumStatus?.replace(/_/g, ' ').toUpperCase()}</span>
+              <span style={{ color: 'var(--ss-text-secondary)' }}>Status:</span>
+              <span style={{ color: 'var(--ss-accent)', fontWeight: 600 }}>{vigilanceData.report?.equilibriumStatus?.replace(/_/g, ' ').toUpperCase()}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: '#94a3b8' }}>Total Free Energy (F):</span>
-              <span style={{ color: '#4ade80', fontWeight: 700 }}>{vigilanceData.report?.freeEnergy?.totalFreeEnergy?.toFixed(3)}</span>
+              <span style={{ color: 'var(--ss-text-secondary)' }}>Total Free Energy (F):</span>
+              <span style={{ color: 'var(--ss-green)', fontWeight: 700 }}>{vigilanceData.report?.freeEnergy?.totalFreeEnergy?.toFixed(3)}</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: '#94a3b8' }}>Host Pressure:</span>
+              <span style={{ color: 'var(--ss-text-secondary)' }}>Host Pressure:</span>
               <span>{Math.round((vigilanceData.report?.freeEnergy?.hostPressure || 0) * 100)}%</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: '#94a3b8' }}>Browser Bloat:</span>
+              <span style={{ color: 'var(--ss-text-secondary)' }}>Browser Bloat:</span>
               <span>{Math.round((vigilanceData.report?.freeEnergy?.browserBloat || 0) * 100)}%</span>
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: '#94a3b8' }}>Working Tree Drift:</span>
+              <span style={{ color: 'var(--ss-text-secondary)' }}>Working Tree Drift:</span>
               <span>{vigilanceData.uncommittedFiles} uncommitted files</span>
             </div>
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: '1px solid rgba(148,233,255,0.15)' }}>
-              <span style={{ color: '#38bdf8', fontWeight: 600 }}>Speculative Pre-Computation:</span>
-              <div style={{ marginTop: 3, fontSize: 9, color: '#f8fafc', lineHeight: 1.4 }}>
+              <span style={{ color: 'var(--ss-accent)', fontWeight: 600 }}>Speculative Pre-Computation:</span>
+              <div style={{ marginTop: 3, fontSize: 9, color: 'var(--ss-text-hi)', lineHeight: 1.4 }}>
                 {vigilanceData.speculativeResolution?.summary}
               </div>
             </div>
@@ -2567,7 +2567,7 @@ export default function CortexVisualizerPage() {
           position: 'absolute', bottom: 95, left: narrow ? 16 : 64, zIndex: 30,
           padding: '6px 14px', borderRadius: 4,
           background: 'rgba(15,23,42,0.95)', border: '1px solid rgba(167,139,250,0.4)',
-          color: '#c4b5fd', fontSize: 10, fontFamily: "'IBM Plex Mono', monospace",
+          color: 'var(--ss-violet-light)', fontSize: 10, fontFamily: "'IBM Plex Mono', monospace",
           letterSpacing: '0.12em', backdropFilter: 'blur(12px)',
           boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
           animation: 'cx-fade-up 0.3s cubic-bezier(0.16,1,0.3,1) both',
@@ -2587,16 +2587,16 @@ export default function CortexVisualizerPage() {
           boxShadow: '0 0 32px rgba(232,121,249,0.15), inset 0 0 18px rgba(232,121,249,0.05)',
         }} className="cx-hud-center-in">
           <span style={{
-            width: 7, height: 7, borderRadius: '50%', background: '#e879f9', flexShrink: 0,
+            width: 7, height: 7, borderRadius: '50%', background: 'var(--ss-fuchsia)', flexShrink: 0,
             animation: reducedMotion ? 'none' : 'cx-pulse-dot 1.1s ease-in-out infinite',
-            boxShadow: '0 0 10px #e879f9',
+            boxShadow: '0 0 10px var(--ss-fuchsia)',
           }} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: 1 }}>
             <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 10, minWidth: 0 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, overflow: 'hidden' }}>
                 <span style={{
                   fontSize: 8.5, letterSpacing: '0.24em',
-                  color: payload.state === 'thinking' ? '#38bdf8' : '#e879f9',
+                  color: payload.state === 'thinking' ? 'var(--ss-accent)' : 'var(--ss-fuchsia)',
                   fontWeight: 700, flexShrink: 0,
                   padding: '1px 5px', borderRadius: 2,
                   background: payload.state === 'thinking' ? 'rgba(56,189,248,0.12)' : 'rgba(232,121,249,0.12)',
@@ -2644,9 +2644,9 @@ export default function CortexVisualizerPage() {
                 border: '1px solid rgba(56, 189, 248, 0.25)', maxWidth: '100%',
                 overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}>
-                <span style={{ color: '#38bdf8', fontWeight: 700, letterSpacing: '0.12em' }}>THOUGHT:</span>
+                <span style={{ color: 'var(--ss-accent)', fontWeight: 700, letterSpacing: '0.12em' }}>THOUGHT:</span>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{payload.thought}</span>
-                <span className="cx-caret" style={{ color: '#38bdf8' }}>▮</span>
+                <span className="cx-caret" style={{ color: 'var(--ss-accent)' }}>▮</span>
               </div>
             )}
 
@@ -2659,21 +2659,21 @@ export default function CortexVisualizerPage() {
                 {typeof missionProgress === 'number' && missionProgress >= 0 ? (
                   <div style={{
                     width: `${Math.round(missionProgress * 100)}%`, height: '100%',
-                    background: 'linear-gradient(90deg, #38bdf8, #818cf8, #e879f9)',
+                    background: 'linear-gradient(90deg, var(--ss-accent), #818cf8, var(--ss-fuchsia))',
                     boxShadow: '0 0 8px rgba(56,189,248,0.5)',
                     transition: 'width 0.4s cubic-bezier(0.16,1,0.3,1)',
                   }} />
                 ) : (
                   <div style={{
                     width: '40%', height: '100%',
-                    background: 'linear-gradient(90deg, transparent, #38bdf8, #e879f9, transparent)',
+                    background: 'linear-gradient(90deg, transparent, var(--ss-accent), var(--ss-fuchsia), transparent)',
                     animation: reducedMotion ? 'none' : 'cx-busy-slide 1.2s ease-in-out infinite',
                   }} />
                 )}
               </div>
               <span style={{
                 fontSize: 9, fontWeight: 700,
-                color: payload.state === 'thinking' ? '#38bdf8' : '#e879f9',
+                color: payload.state === 'thinking' ? 'var(--ss-accent)' : 'var(--ss-fuchsia)',
                 fontVariantNumeric: 'tabular-nums', fontFamily: "'IBM Plex Mono', monospace",
                 flexShrink: 0,
               }}>
@@ -2685,7 +2685,7 @@ export default function CortexVisualizerPage() {
           </div>
           {queueDepth > 0 && (
             <span style={{
-              fontSize: 9, letterSpacing: '0.22em', color: '#fbbf24', fontWeight: 700, flexShrink: 0,
+              fontSize: 9, letterSpacing: '0.22em', color: 'var(--ss-warning)', fontWeight: 700, flexShrink: 0,
               padding: '3px 8px', border: '1px solid rgba(251,191,36,0.4)', borderRadius: 2,
               background: 'rgba(251,191,36,0.08)',
             }}>
@@ -2698,7 +2698,7 @@ export default function CortexVisualizerPage() {
               style={{
                 flexShrink: 0, cursor: 'pointer', padding: '4px 10px',
                 border: '1px solid rgba(251,113,133,0.5)', borderRadius: 2,
-                background: 'rgba(251,113,133,0.10)', color: '#fb7185',
+                background: 'rgba(251,113,133,0.10)', color: 'var(--ss-rose)',
                 fontSize: 9, fontWeight: 700, letterSpacing: '0.24em',
                 fontFamily: "'IBM Plex Mono', monospace",
               }}
@@ -2714,7 +2714,7 @@ export default function CortexVisualizerPage() {
               style={{
                 flexShrink: 0, cursor: 'pointer', padding: '4px 10px',
                 border: '1px solid rgba(245,158,11,0.6)', borderRadius: 2,
-                background: 'rgba(245,158,11,0.12)', color: '#fbbf24',
+                background: 'rgba(245,158,11,0.12)', color: 'var(--ss-warning)',
                 fontSize: 9, fontWeight: 700, letterSpacing: '0.18em',
                 fontFamily: "'IBM Plex Mono', monospace",
                 transition: 'all 0.2s ease',
@@ -2736,7 +2736,7 @@ export default function CortexVisualizerPage() {
             style={{
               flexShrink: 0, cursor: 'pointer', padding: '4px 8px',
               border: '1px solid rgba(239,68,68,0.5)', borderRadius: 2,
-              background: 'rgba(239,68,68,0.10)', color: '#f87171',
+              background: 'rgba(239,68,68,0.10)', color: 'var(--ss-danger)',
               fontSize: 9, fontWeight: 700, letterSpacing: '0.18em',
               fontFamily: "'IBM Plex Mono', monospace",
             }}
@@ -2747,7 +2747,7 @@ export default function CortexVisualizerPage() {
           {escalationNotice && (
             <div style={{
               position: 'absolute', top: '100%', left: 0, marginTop: 4,
-              fontSize: 8.5, color: '#38bdf8', background: 'rgba(2,6,23,0.92)',
+              fontSize: 8.5, color: 'var(--ss-accent)', background: 'rgba(2,6,23,0.92)',
               border: '1px solid rgba(56,189,248,0.3)', borderRadius: 2, padding: '3px 8px',
               fontFamily: "'IBM Plex Mono', monospace", letterSpacing: '0.1em',
               whiteSpace: 'nowrap',
@@ -2873,7 +2873,7 @@ export default function CortexVisualizerPage() {
               {phi.toFixed(2)}
             </span>
             <div style={{ width: 52, height: 2, background: 'rgba(148,233,255,0.12)', marginTop: 2 }}>
-              <div style={{ width: `${Math.min(100, (phi / 1.5) * 100)}%`, height: '100%', background: '#a78bfa', opacity: 0.8 }} />
+              <div style={{ width: `${Math.min(100, (phi / 1.5) * 100)}%`, height: '100%', background: 'var(--ss-violet)', opacity: 0.8 }} />
             </div>
           </div>
         )}
@@ -2887,7 +2887,7 @@ export default function CortexVisualizerPage() {
               {missionTitle || 'ACTIVE'} · {Math.round(missionProgress * 100)}%
             </span>
             <div style={{ width: 52, height: 2, background: 'rgba(148,233,255,0.12)', marginTop: 2 }}>
-              <div style={{ width: `${Math.round(missionProgress * 100)}%`, height: '100%', background: '#e879f9', opacity: 0.85 }} />
+              <div style={{ width: `${Math.round(missionProgress * 100)}%`, height: '100%', background: 'var(--ss-fuchsia)', opacity: 0.85 }} />
             </div>
           </div>
         )}
@@ -3001,7 +3001,7 @@ export default function CortexVisualizerPage() {
             )}
             {recent.filter(t => t !== current).slice(0, 4).map(t => (
               <div key={t.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 8, padding: '3px 0', borderTop: '1px solid rgba(148,163,184,0.08)' }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200, color: t.status === 'failed' ? '#f87171' : 'rgba(203,213,225,0.7)' }}>{t.title}</span>
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 200, color: t.status === 'failed' ? 'var(--ss-danger)' : 'rgba(203,213,225,0.7)' }}>{t.title}</span>
                 <span style={{ color: 'rgba(148,163,184,0.5)', whiteSpace: 'nowrap', marginLeft: 10 }}>
                   {t.status.toUpperCase()}{t.finishedAt && t.startedAt ? ` · ${fmtElapsed(Math.round((t.finishedAt - t.startedAt) / 1000))}` : ''}
                   {t.status === 'failed' && t.telemetry?.failureClass ? ` · ${String(t.telemetry.failureClass).toUpperCase()}` : ''}
@@ -3045,7 +3045,7 @@ export default function CortexVisualizerPage() {
               background: 'linear-gradient(165deg, rgba(8,14,28,0.94), rgba(4,8,18,0.92))',
               backdropFilter: 'blur(16px)',
               boxShadow: `0 12px 40px rgba(0,0,0,0.65), 0 0 30px ${col}25`,
-              color: '#e2e8f0',
+              color: 'var(--ss-text-primary)',
               fontFamily: "'IBM Plex Mono', monospace",
               padding: 16,
               pointerEvents: 'auto',
@@ -3066,7 +3066,7 @@ export default function CortexVisualizerPage() {
                     ORBIT CHASE
                   </span>
                 </div>
-                <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', letterSpacing: '0.04em', lineHeight: 1.3 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-text-hi)', letterSpacing: '0.04em', lineHeight: 1.3 }}>
                   {node.label || 'Memory Engram'}
                 </div>
               </div>
@@ -3117,7 +3117,7 @@ export default function CortexVisualizerPage() {
                       style={{
                         fontSize: 8, padding: '2px 6px', borderRadius: 2,
                         background: 'rgba(56,189,248,0.1)', border: '1px solid rgba(56,189,248,0.25)',
-                        color: '#7dd3fc',
+                        color: 'var(--ss-accent-light)',
                       }}
                     >
                       {e.trim()}
@@ -3161,9 +3161,9 @@ export default function CortexVisualizerPage() {
 
               {recallHits.length > 0 && (
                 <div style={{ marginTop: 8, maxHeight: 110, overflowY: 'auto', background: 'rgba(0,0,0,0.45)', padding: 8, borderRadius: 2, border: '1px solid rgba(255,255,255,0.06)' }}>
-                  <div style={{ fontSize: 7.5, color: '#94a3b8', letterSpacing: '0.1em', marginBottom: 4 }}>ASSOCIATED ENGRAMS:</div>
+                  <div style={{ fontSize: 7.5, color: 'var(--ss-text-secondary)', letterSpacing: '0.1em', marginBottom: 4 }}>ASSOCIATED ENGRAMS:</div>
                   {recallHits.map((hit, hi) => (
-                    <div key={hi} style={{ fontSize: 8, color: '#cbd5e1', lineHeight: 1.4, marginBottom: 4, borderLeft: `2px solid ${col}`, paddingLeft: 4 }}>
+                    <div key={hi} style={{ fontSize: 8, color: 'var(--ss-text-cool)', lineHeight: 1.4, marginBottom: 4, borderLeft: `2px solid ${col}`, paddingLeft: 4 }}>
                       {hit}
                     </div>
                   ))}
@@ -3396,14 +3396,14 @@ export default function CortexVisualizerPage() {
           {/* Top header row of DVR */}
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 10, letterSpacing: '0.28em', color: '#38bdf8', fontWeight: 700 }}>
+              <span style={{ fontSize: 10, letterSpacing: '0.28em', color: 'var(--ss-accent)', fontWeight: 700 }}>
                 ◈ 4D CHRONO-DVR · Q-MAP REPLAY
               </span>
               <span
                 style={{
                   fontSize: 8,
                   letterSpacing: '0.14em',
-                  color: '#38bdf8',
+                  color: 'var(--ss-accent)',
                   border: '1px solid rgba(56,189,248,0.4)',
                   padding: '1px 6px',
                   borderRadius: 2,
@@ -3414,7 +3414,7 @@ export default function CortexVisualizerPage() {
               </span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-              <span style={{ fontSize: 11, color: '#f0f9ff', fontWeight: 600, letterSpacing: '0.1em' }}>
+              <span style={{ fontSize: 11, color: 'var(--ss-info-mist)', fontWeight: 600, letterSpacing: '0.1em' }}>
                 {chronoTime.toFixed(2)}s <span style={{ color: 'rgba(148,233,255,0.4)' }}>/ {replayDuration.toFixed(1)}s</span>
               </span>
               <button
@@ -3440,9 +3440,9 @@ export default function CortexVisualizerPage() {
               onClick={() => setChronoPlaying((p) => !p)}
               style={{
                 background: chronoPlaying ? 'rgba(56,189,248,0.18)' : 'rgba(56,189,248,0.3)',
-                border: '1px solid #38bdf8',
+                border: '1px solid var(--ss-accent)',
                 borderRadius: 3,
-                color: '#38bdf8',
+                color: 'var(--ss-accent)',
                 fontSize: 9,
                 fontWeight: 700,
                 letterSpacing: '0.14em',
@@ -3465,7 +3465,7 @@ export default function CortexVisualizerPage() {
               }}
               style={{
                 flex: 1,
-                accentColor: '#38bdf8',
+                accentColor: 'var(--ss-accent)',
                 cursor: 'pointer',
               }}
             />
@@ -3497,9 +3497,9 @@ export default function CortexVisualizerPage() {
                   }}
                   style={{
                     background: active ? 'rgba(56,189,248,0.24)' : 'rgba(15,23,42,0.6)',
-                    border: `1px solid ${active ? '#38bdf8' : 'rgba(148,233,255,0.18)'}`,
+                    border: `1px solid ${active ? 'var(--ss-accent)' : 'rgba(148,233,255,0.18)'}`,
                     borderRadius: 2,
-                    color: active ? '#e0f2fe' : 'rgba(148,233,255,0.6)',
+                    color: active ? 'var(--ss-info-pale)' : 'rgba(148,233,255,0.6)',
                     fontSize: 8,
                     fontWeight: 600,
                     letterSpacing: '0.14em',
@@ -3540,11 +3540,11 @@ export default function CortexVisualizerPage() {
             <span style={{ fontSize: 8, letterSpacing: '0.22em', color: hoveredPacket.color, fontWeight: 700 }}>
               ◈ IN-FLIGHT TOKEN PHOTON
             </span>
-            <span style={{ fontSize: 7, color: '#34d399', letterSpacing: '0.1em' }}>
+            <span style={{ fontSize: 7, color: 'var(--ss-success)', letterSpacing: '0.1em' }}>
               VERIFIED
             </span>
           </div>
-          <div style={{ fontSize: 10, color: '#f8fafc', fontWeight: 600, marginBottom: 2 }}>
+          <div style={{ fontSize: 10, color: 'var(--ss-text-hi)', fontWeight: 600, marginBottom: 2 }}>
             {hoveredPacket.agentName.toUpperCase()} → SOVEREIGN CORE
           </div>
           <div style={{ fontSize: 8, color: 'rgba(203,213,225,0.7)', lineHeight: 1.4, marginBottom: 6 }}>
@@ -3598,17 +3598,17 @@ export default function CortexVisualizerPage() {
               border: '1px solid rgba(103,232,249,0.22)',
               boxShadow: '0 14px 40px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.08)',
               fontFamily: "'IBM Plex Mono', monospace",
-              color: '#e2e8f0',
+              color: 'var(--ss-text-primary)',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-              <span style={{ fontSize: 8.5, letterSpacing: '0.26em', color: '#67e8f9', fontWeight: 700 }}>
+              <span style={{ fontSize: 8.5, letterSpacing: '0.26em', color: 'var(--ss-accent-bright)', fontWeight: 700 }}>
                 ◈ MISSION PULSE
               </span>
               <span style={{
                 fontSize: 8, letterSpacing: '0.14em', padding: '1px 6px', borderRadius: 999,
                 background: liveAffectMeta.stance === 'guarded' ? 'rgba(251,191,36,0.16)' : 'rgba(52,211,153,0.14)',
-                color: liveAffectMeta.stance === 'guarded' ? '#fcd34d' : '#6ee7b7',
+                color: liveAffectMeta.stance === 'guarded' ? 'var(--ss-warning-light)' : 'var(--ss-success-light)',
                 border: `1px solid ${liveAffectMeta.stance === 'guarded' ? 'rgba(251,191,36,0.35)' : 'rgba(52,211,153,0.3)'}`,
               }}>
                 {liveAffectMeta.stance ? liveAffectMeta.stance.toUpperCase() : 'OPEN'}
@@ -3619,23 +3619,23 @@ export default function CortexVisualizerPage() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginBottom: 9, fontSize: 8.5, fontVariantNumeric: 'tabular-nums' }}>
               <div style={{ padding: '4px 6px', borderRadius: 6, background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(148,233,255,0.1)' }}>
                 <div style={{ color: 'rgba(148,233,255,0.5)', fontSize: 7.5 }}>VALENCE</div>
-                <div style={{ color: '#6ee7b7', fontWeight: 700 }}>{typeof liveAffectMeta.valence === 'number' ? `${liveAffectMeta.valence >= 0 ? '+' : ''}${liveAffectMeta.valence.toFixed(2)}` : '—'}</div>
+                <div style={{ color: 'var(--ss-success-light)', fontWeight: 700 }}>{typeof liveAffectMeta.valence === 'number' ? `${liveAffectMeta.valence >= 0 ? '+' : ''}${liveAffectMeta.valence.toFixed(2)}` : '—'}</div>
               </div>
               <div style={{ padding: '4px 6px', borderRadius: 6, background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(148,233,255,0.1)' }}>
                 <div style={{ color: 'rgba(148,233,255,0.5)', fontSize: 7.5 }}>URGE</div>
-                <div style={{ color: '#fbbf24', fontWeight: 700 }}>{typeof liveAffectMeta.urgePct === 'number' ? `${liveAffectMeta.urgePct}%` : '—'}</div>
+                <div style={{ color: 'var(--ss-warning)', fontWeight: 700 }}>{typeof liveAffectMeta.urgePct === 'number' ? `${liveAffectMeta.urgePct}%` : '—'}</div>
               </div>
               <div style={{ padding: '4px 6px', borderRadius: 6, background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(148,233,255,0.1)' }}>
                 <div style={{ color: 'rgba(148,233,255,0.5)', fontSize: 7.5 }}>HONESTY</div>
-                <div style={{ color: '#67e8f9', fontWeight: 700 }}>{typeof liveAffectMeta.honestyPct === 'number' ? `${liveAffectMeta.honestyPct}%` : '—'}</div>
+                <div style={{ color: 'var(--ss-accent-bright)', fontWeight: 700 }}>{typeof liveAffectMeta.honestyPct === 'number' ? `${liveAffectMeta.honestyPct}%` : '—'}</div>
               </div>
             </div>
 
             {/* Initiatives quick-action */}
             <div style={{ paddingTop: 7, borderTop: '1px solid rgba(148,233,255,0.12)', marginBottom: 8 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <span style={{ fontSize: 8, letterSpacing: '0.18em', color: '#fbbf24' }}>INITIATIVES · {initiativeCount}</span>
-                <button onClick={() => setOpsRailTab('initiatives')} style={{ background: 'none', border: 'none', color: '#67e8f9', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>OPEN →</button>
+                <span style={{ fontSize: 8, letterSpacing: '0.18em', color: 'var(--ss-warning)' }}>INITIATIVES · {initiativeCount}</span>
+                <button onClick={() => setOpsRailTab('initiatives')} style={{ background: 'none', border: 'none', color: 'var(--ss-accent-bright)', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>OPEN →</button>
               </div>
               {pendingInitiatives.length > 0 ? (
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 9.5, background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.22)', borderRadius: 6, padding: '5px 7px' }}>
@@ -3646,7 +3646,7 @@ export default function CortexVisualizerPage() {
                     <button
                       onClick={() => getCortexProactiveInitiative().acceptProposal(pendingInitiatives[0].id)}
                       title="Approve"
-                      style={{ background: 'rgba(52,211,153,0.2)', border: '1px solid rgba(52,211,153,0.45)', color: '#6ee7b7', borderRadius: 4, padding: '1px 5px', cursor: 'pointer', fontSize: 9 }}
+                      style={{ background: 'rgba(52,211,153,0.2)', border: '1px solid rgba(52,211,153,0.45)', color: 'var(--ss-success-light)', borderRadius: 4, padding: '1px 5px', cursor: 'pointer', fontSize: 9 }}
                     >✓</button>
                     <button
                       onClick={() => getCortexProactiveInitiative().dismissProposal(pendingInitiatives[0].id)}
@@ -3663,8 +3663,8 @@ export default function CortexVisualizerPage() {
             {/* Today's Ops progress */}
             <div style={{ paddingTop: 7, borderTop: '1px solid rgba(148,233,255,0.12)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <span style={{ fontSize: 8, letterSpacing: '0.18em', color: '#34d399' }}>TODAY'S OPS</span>
-                <button onClick={() => setOpsRailTab('ops')} style={{ background: 'none', border: 'none', color: '#67e8f9', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>
+                <span style={{ fontSize: 8, letterSpacing: '0.18em', color: 'var(--ss-success)' }}>TODAY'S OPS</span>
+                <button onClick={() => setOpsRailTab('ops')} style={{ background: 'none', border: 'none', color: 'var(--ss-accent-bright)', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>
                   {agentCrew.mission?.ops ? `${agentCrew.mission.ops.done}/${agentCrew.mission.ops.total} →` : 'OPEN →'}
                 </button>
               </div>
@@ -3672,7 +3672,7 @@ export default function CortexVisualizerPage() {
                 <div style={{ height: 4, borderRadius: 999, background: 'rgba(148,233,255,0.12)', overflow: 'hidden' }}>
                   <div style={{
                     width: `${Math.min(100, Math.round((agentCrew.mission.ops.done / Math.max(1, agentCrew.mission.ops.total)) * 100))}%`,
-                    height: '100%', background: 'linear-gradient(90deg, #34d399, #38bdf8)',
+                    height: '100%', background: 'linear-gradient(90deg, var(--ss-success), var(--ss-accent))',
                   }} />
                 </div>
               ) : (
@@ -3698,17 +3698,17 @@ export default function CortexVisualizerPage() {
               border: '1px solid rgba(167,139,250,0.24)',
               boxShadow: '0 14px 40px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.08)',
               fontFamily: "'IBM Plex Mono', monospace",
-              color: '#e2e8f0',
+              color: 'var(--ss-text-primary)',
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <span style={{ fontSize: 8.5, letterSpacing: '0.22em', color: '#38bdf8', fontWeight: 700 }}>✉ COMMS · INBOX</span>
-              <button onClick={() => setOpsRailTab('inbox')} style={{ background: 'none', border: 'none', color: '#67e8f9', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>OPEN →</button>
+              <span style={{ fontSize: 8.5, letterSpacing: '0.22em', color: 'var(--ss-accent)', fontWeight: 700 }}>✉ COMMS · INBOX</span>
+              <button onClick={() => setOpsRailTab('inbox')} style={{ background: 'none', border: 'none', color: 'var(--ss-accent-bright)', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>OPEN →</button>
             </div>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#f0f9ff', marginBottom: 2, fontVariantNumeric: 'tabular-nums' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ss-info-mist)', marginBottom: 2, fontVariantNumeric: 'tabular-nums' }}>
               {liveInboxSummary?.formattedUnread ? `${liveInboxSummary.formattedUnread} UNREAD` : 'LIVE INBOX READY'}
               {typeof liveInboxSummary?.primaryCount === 'number' && liveInboxSummary.primaryCount > 0 && (
-                <span style={{ marginLeft: 6, fontSize: 8.5, color: '#34d399' }}>+{liveInboxSummary.primaryCount} PRIMARY</span>
+                <span style={{ marginLeft: 6, fontSize: 8.5, color: 'var(--ss-success)' }}>+{liveInboxSummary.primaryCount} PRIMARY</span>
               )}
             </div>
             {liveInboxSummary?.headline && (
@@ -3719,7 +3719,7 @@ export default function CortexVisualizerPage() {
 
             <div style={{ paddingTop: 7, borderTop: '1px solid rgba(167,139,250,0.16)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <div style={{ fontSize: 8.5, letterSpacing: '0.2em', color: '#c4b5fd', fontWeight: 700 }}>✦ DISTRO DECK</div>
+                <div style={{ fontSize: 8.5, letterSpacing: '0.2em', color: 'var(--ss-violet-light)', fontWeight: 700 }}>✦ DISTRO DECK</div>
                 <div style={{ fontSize: 8.5, color: 'rgba(203,213,225,0.6)', marginTop: 2 }}>Revenue & launch pipeline</div>
               </div>
               <button
@@ -3765,7 +3765,7 @@ export default function CortexVisualizerPage() {
                   letterSpacing: '0.12em', fontFamily: 'inherit', transition: 'all 0.15s ease',
                   border: `1px solid ${active ? pill.color : 'rgba(148,233,255,0.14)'}`,
                   background: active ? `${pill.color}22` : 'rgba(15,23,42,0.45)',
-                  color: active ? '#f8fafc' : 'rgba(203,213,225,0.85)',
+                  color: active ? 'var(--ss-text-hi)' : 'rgba(203,213,225,0.85)',
                 }}
               >
                 <span style={{ color: pill.color }}>{pill.icon}</span>
@@ -3799,9 +3799,9 @@ export default function CortexVisualizerPage() {
               display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer',
               padding: '4px 10px', borderRadius: 999, fontSize: 9.5, fontWeight: 600,
               letterSpacing: '0.12em', fontFamily: 'inherit',
-              border: `1px solid ${holoCamActive ? '#34d399' : 'rgba(148,233,255,0.14)'}`,
+              border: `1px solid ${holoCamActive ? 'var(--ss-success)' : 'rgba(148,233,255,0.14)'}`,
               background: holoCamActive ? 'rgba(52,211,153,0.2)' : 'rgba(15,23,42,0.45)',
-              color: holoCamActive ? '#d1fae5' : 'rgba(203,213,225,0.85)',
+              color: holoCamActive ? 'var(--ss-success-mist)' : 'rgba(203,213,225,0.85)',
             }}
           >
             <span>✋</span>
@@ -3817,7 +3817,7 @@ export default function CortexVisualizerPage() {
                 letterSpacing: '0.12em', fontFamily: 'inherit',
                 border: `1px solid ${missionHudOpen ? 'rgba(103,232,249,0.4)' : 'rgba(148,233,255,0.14)'}`,
                 background: missionHudOpen ? 'rgba(56,189,248,0.14)' : 'rgba(15,23,42,0.45)',
-                color: missionHudOpen ? '#e0f2fe' : 'rgba(148,233,255,0.6)',
+                color: missionHudOpen ? 'var(--ss-info-pale)' : 'rgba(148,233,255,0.6)',
               }}
             >
               <span>{missionHudOpen ? 'HUD · ON' : 'HUD · OFF'}</span>
@@ -3870,7 +3870,7 @@ export default function CortexVisualizerPage() {
                       fontWeight: active ? 700 : 500, letterSpacing: '0.12em', fontFamily: 'inherit',
                       border: `1px solid ${active ? 'rgba(103,232,249,0.5)' : 'transparent'}`,
                       background: active ? 'rgba(56,189,248,0.16)' : 'transparent',
-                      color: active ? '#e0f2fe' : 'rgba(148,233,255,0.55)',
+                      color: active ? 'var(--ss-info-pale)' : 'rgba(148,233,255,0.55)',
                       whiteSpace: 'nowrap',
                     }}
                   >
@@ -3966,7 +3966,7 @@ export default function CortexVisualizerPage() {
             position: 'absolute', bottom: 104, right: narrow ? 16 : 64,
             zIndex: 21, cursor: 'pointer', padding: '7px 16px',
             border: '1px solid rgba(232,121,249,0.5)', borderRadius: 2,
-            background: 'rgba(232,121,249,0.10)', color: '#e879f9',
+            background: 'rgba(232,121,249,0.10)', color: 'var(--ss-fuchsia)',
             fontSize: 9, fontWeight: 700, letterSpacing: '0.3em',
             fontFamily: "'IBM Plex Mono', monospace",
           }}

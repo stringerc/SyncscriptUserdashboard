@@ -740,15 +740,15 @@ function renderStyledMarkdown(markdownText: string, onToggleTodo?: (lineIndex: n
       }
       const token = match[0];
       if (token.startsWith('**') && token.endsWith('**')) {
-        parts.push(<strong key={counter++} style={{ color: '#f8fafc', fontWeight: 700 }}>{token.slice(2, -2)}</strong>);
+        parts.push(<strong key={counter++} style={{ color: 'var(--ss-text-hi)', fontWeight: 700 }}>{token.slice(2, -2)}</strong>);
       } else if (token.startsWith('`') && token.endsWith('`')) {
         parts.push(
-          <code key={counter++} style={{ background: 'rgba(103,232,249,0.12)', color: '#38bdf8', padding: '1px 5px', borderRadius: 3, fontFamily: MONO, fontSize: 10 }}>
+          <code key={counter++} style={{ background: 'rgba(103,232,249,0.12)', color: 'var(--ss-accent)', padding: '1px 5px', borderRadius: 3, fontFamily: MONO, fontSize: 10 }}>
             {token.slice(1, -1)}
           </code>
         );
       } else if (token.startsWith('*') && token.endsWith('*')) {
-        parts.push(<em key={counter++} style={{ color: '#94a3b8', fontStyle: 'italic' }}>{token.slice(1, -1)}</em>);
+        parts.push(<em key={counter++} style={{ color: 'var(--ss-text-secondary)', fontStyle: 'italic' }}>{token.slice(1, -1)}</em>);
       }
       lastIndex = regex.lastIndex;
     }
@@ -783,7 +783,7 @@ function renderStyledMarkdown(markdownText: string, onToggleTodo?: (lineIndex: n
           display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px',
           background: 'linear-gradient(135deg, rgba(16,185,129,0.12), rgba(6,10,18,0.7))',
           border: '1px solid rgba(16,185,129,0.35)', borderRadius: 4, margin: '6px 0',
-          fontSize: 9, fontFamily: MONO, color: '#34d399',
+          fontSize: 9, fontFamily: MONO, color: 'var(--ss-success)',
         }}>
           <span style={{ fontSize: 10 }}>🛡️</span>
           <span style={{ fontWeight: 700, letterSpacing: '0.12em' }}>ACTIVE FEDERAL CREDENTIAL:</span>
@@ -798,7 +798,7 @@ function renderStyledMarkdown(markdownText: string, onToggleTodo?: (lineIndex: n
       flushList(`h1-${i}`);
       renderedElements.push(
         <div key={`h1-${i}`} style={{
-          fontSize: 14, fontWeight: 800, letterSpacing: '0.08em', color: '#f8fafc',
+          fontSize: 14, fontWeight: 800, letterSpacing: '0.08em', color: 'var(--ss-text-hi)',
           textTransform: 'uppercase', paddingBottom: 4, marginTop: 4, marginBottom: 2,
           borderBottom: '2px solid rgba(103,232,249,0.5)',
         }}>
@@ -829,7 +829,7 @@ function renderStyledMarkdown(markdownText: string, onToggleTodo?: (lineIndex: n
       flushList(`h4-${i}`);
       renderedElements.push(
         <div key={`h4-${i}`} style={{
-          fontSize: 10.5, fontWeight: 600, color: '#e2e8f0', marginTop: 6, marginBottom: 2,
+          fontSize: 10.5, fontWeight: 600, color: 'var(--ss-text-primary)', marginTop: 6, marginBottom: 2,
         }}>
           {parseInline(line.slice(5))}
         </div>
@@ -857,7 +857,7 @@ function renderStyledMarkdown(markdownText: string, onToggleTodo?: (lineIndex: n
             gap: 8,
             fontSize: 10.5,
             lineHeight: 1.5,
-            color: isChecked ? '#64748b' : '#e2e8f0',
+            color: isChecked ? 'var(--ss-text-muted)' : 'var(--ss-text-primary)',
             textDecoration: isChecked ? 'line-through' : 'none',
             cursor: onToggleTodo ? 'pointer' : 'default',
             padding: '3px 6px',
@@ -874,9 +874,9 @@ function renderStyledMarkdown(markdownText: string, onToggleTodo?: (lineIndex: n
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              border: `1.5px solid ${isChecked ? '#10b981' : 'rgba(148, 233, 255, 0.5)'}`,
+              border: `1.5px solid ${isChecked ? 'var(--ss-success-deep)' : 'rgba(148, 233, 255, 0.5)'}`,
               background: isChecked ? 'rgba(16, 185, 129, 0.2)' : 'transparent',
-              color: '#10b981',
+              color: 'var(--ss-success-deep)',
               fontSize: 10,
               fontWeight: 800,
               flexShrink: 0,
@@ -895,7 +895,7 @@ function renderStyledMarkdown(markdownText: string, onToggleTodo?: (lineIndex: n
       inList = true;
       const itemText = line.replace(/^[-*•]\s+/, '');
       listItems.push(
-        <li key={`li-${i}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10, lineHeight: 1.5, color: '#cbd5e1' }}>
+        <li key={`li-${i}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 6, fontSize: 10, lineHeight: 1.5, color: 'var(--ss-text-cool)' }}>
           <span style={{ color: C.cyan, fontSize: 8, marginTop: 3 }}>▪</span>
           <div style={{ flex: 1 }}>{parseInline(itemText)}</div>
         </li>
@@ -906,7 +906,7 @@ function renderStyledMarkdown(markdownText: string, onToggleTodo?: (lineIndex: n
     // Normal paragraph
     flushList(`p-${i}`);
     renderedElements.push(
-      <p key={`p-${i}`} style={{ margin: '3px 0 6px 0', fontSize: 10.5, lineHeight: 1.55, color: '#94a3b8' }}>
+      <p key={`p-${i}`} style={{ margin: '3px 0 6px 0', fontSize: 10.5, lineHeight: 1.55, color: 'var(--ss-text-secondary)' }}>
         {parseInline(line)}
       </p>
     );
@@ -1022,7 +1022,7 @@ function DocumentBody({ a }: { a: DocumentArtifact }) {
               maxHeight: 480,
               fontSize: 11,
               lineHeight: 1.55,
-              color: '#f8fafc',
+              color: 'var(--ss-text-hi)',
               fontFamily: MONO,
               background: 'rgba(5, 10, 20, 0.95)',
               borderRadius: 4,
@@ -1163,7 +1163,7 @@ function DocumentBody({ a }: { a: DocumentArtifact }) {
                     gap: 4,
                     fontSize: 9,
                     fontFamily: MONO,
-                    color: '#38bdf8',
+                    color: 'var(--ss-accent)',
                     textDecoration: 'none',
                     padding: '2px 6px',
                     borderRadius: 3,
@@ -1186,7 +1186,7 @@ function DocumentBody({ a }: { a: DocumentArtifact }) {
                     gap: 4,
                     fontSize: 9,
                     fontFamily: MONO,
-                    color: '#a78bfa',
+                    color: 'var(--ss-violet)',
                     textDecoration: 'none',
                     padding: '2px 6px',
                     borderRadius: 3,
@@ -1314,7 +1314,7 @@ function WxRadar({ lat, lon }: { lat: number; lon: number }) {
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           {idx === frames.length - 1 && frames.length > 0 && (
-            <span style={{ fontSize: 8, letterSpacing: '0.2em', color: '#4ade80', fontFamily: MONO }}>● LIVE</span>
+            <span style={{ fontSize: 8, letterSpacing: '0.2em', color: 'var(--ss-green)', fontFamily: MONO }}>● LIVE</span>
           )}
           <button
             onClick={() => setIdx((i) => Math.max(0, i - 1))}

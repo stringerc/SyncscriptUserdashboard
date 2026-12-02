@@ -86,7 +86,7 @@ export function WeatherCard({ a, actions }: { a: WeatherArtifact; actions?: Reac
           background: 'rgba(255,255,255,0.35)', border: '1px solid rgba(255,255,255,0.5)',
           fontSize: 11, fontWeight: 600, color: '#12335c', letterSpacing: '0.02em',
         }}>
-          <MapPin size={11} style={{ color: '#1d4ed8' }} />
+          <MapPin size={11} style={{ color: 'var(--ss-blue-deep)' }} />
           <span style={{ maxWidth: 240, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {a.city || 'Current location'}{a.period ? ` · ${a.period}` : ''}
           </span>
@@ -132,7 +132,7 @@ export function WeatherCard({ a, actions }: { a: WeatherArtifact; actions?: Reac
             boxShadow: '0 1px 0 rgba(255,255,255,0.4) inset',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 8, letterSpacing: '0.18em', color: 'rgba(30,73,118,0.75)', fontFamily: MONO, marginBottom: 3 }}>
-              <span style={{ color: '#1d4ed8' }}>{s.icon}</span>{s.label}
+              <span style={{ color: 'var(--ss-blue-deep)' }}>{s.icon}</span>{s.label}
             </div>
             <div style={{ fontSize: 12.5, fontWeight: 600, color: '#0b2545', fontVariantNumeric: 'tabular-nums', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {s.value}
@@ -195,7 +195,7 @@ export function WeatherCard({ a, actions }: { a: WeatherArtifact; actions?: Reac
                       <div style={{
                         position: 'absolute', top: 0, bottom: 0, borderRadius: 2,
                         left: `${loPct}%`, width: `${Math.max(4, hiPct - loPct)}%`,
-                        background: `linear-gradient(90deg, #60a5fa, ${accent})`,
+                        background: `linear-gradient(90deg, var(--ss-blue), ${accent})`,
                         opacity: 0.9,
                       }} />
                     )}
@@ -250,7 +250,7 @@ export function WeatherWidget({ a }: { a: WeatherArtifact }) {
     }}>
       {/* Location + live dot */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8, minWidth: 0 }}>
-        <MapPin size={10} style={{ color: '#1d4ed8', flexShrink: 0 }} />
+        <MapPin size={10} style={{ color: 'var(--ss-blue-deep)', flexShrink: 0 }} />
         <span style={{
           fontSize: 10.5, fontWeight: 600, color: '#12335c', letterSpacing: '0.02em',
           overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0,

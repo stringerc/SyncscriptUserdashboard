@@ -1424,9 +1424,9 @@ export function EnergyFocusPage() {
                             className="w-3 h-3 rounded-full ring-4 ring-gray-800/50 group-hover:ring-gray-700/50 transition-all"
                             style={{ 
                               backgroundColor: entry.source === 'tasks' ? '#3b82f6' :
-                                             entry.source === 'goals' ? '#8b5cf6' :
-                                             entry.source === 'milestones' ? '#f59e0b' :
-                                             entry.source === 'achievements' ? '#10b981' :
+                                             entry.source === 'goals' ? 'var(--ss-violet-deep)' :
+                                             entry.source === 'milestones' ? 'var(--ss-warning-deep)' :
+                                             entry.source === 'achievements' ? 'var(--ss-success-deep)' :
                                              entry.source === 'health' ? '#ec4899' :
                                              '#6b7280'
                             }}
@@ -1447,15 +1447,15 @@ export function EnergyFocusPage() {
                               className="text-xs capitalize shrink-0"
                               style={{ 
                                 borderColor: entry.source === 'tasks' ? '#3b82f6' :
-                                           entry.source === 'goals' ? '#8b5cf6' :
-                                           entry.source === 'milestones' ? '#f59e0b' :
-                                           entry.source === 'achievements' ? '#10b981' :
+                                           entry.source === 'goals' ? 'var(--ss-violet-deep)' :
+                                           entry.source === 'milestones' ? 'var(--ss-warning-deep)' :
+                                           entry.source === 'achievements' ? 'var(--ss-success-deep)' :
                                            entry.source === 'health' ? '#ec4899' :
                                            '#6b7280',
                                 color: entry.source === 'tasks' ? '#3b82f6' :
-                                      entry.source === 'goals' ? '#8b5cf6' :
-                                      entry.source === 'milestones' ? '#f59e0b' :
-                                      entry.source === 'achievements' ? '#10b981' :
+                                      entry.source === 'goals' ? 'var(--ss-violet-deep)' :
+                                      entry.source === 'milestones' ? 'var(--ss-warning-deep)' :
+                                      entry.source === 'achievements' ? 'var(--ss-success-deep)' :
                                       entry.source === 'health' ? '#ec4899' :
                                       '#6b7280'
                               }}

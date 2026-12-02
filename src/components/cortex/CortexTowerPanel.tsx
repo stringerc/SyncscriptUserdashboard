@@ -123,21 +123,21 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
             cursor: 'pointer', borderRadius: 2,
           }}>✕ CLOSE</button>
         </div>
-        {error && <div style={{ fontSize: 9, color: '#f87171', margin: '6px 0' }}>TELEMETRY ERROR: {error}</div>}
+        {error && <div style={{ fontSize: 9, color: 'var(--ss-danger)', margin: '6px 0' }}>TELEMETRY ERROR: {error}</div>}
 
         {/* The Crew */}
-        <Section title="THE CREW (YOU, CHRIS)" right={<span style={{ fontSize: 7, color: '#fbbf24', letterSpacing: '0.15em' }}>● FINAL GO / NO-GO AUTHORITY</span>}>
+        <Section title="THE CREW (YOU, CHRIS)" right={<span style={{ fontSize: 7, color: 'var(--ss-warning)', letterSpacing: '0.15em' }}>● FINAL GO / NO-GO AUTHORITY</span>}>
           <div style={{ display: 'flex', gap: 18, fontSize: 8, color: DIM, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span>AUTHORITY — <span style={{ color: '#fbbf24', fontWeight: 700 }}>HOLDS VETO</span></span>
-            <span>CLEARANCE LANE — <span style={{ color: '#a5f3fc' }}>APPROVES HARD-LANE ONLY</span></span>
-            <span>STATUS — <span style={{ color: '#34d399' }}>● COCKPIT COMMAND ACTIVE</span></span>
+            <span>AUTHORITY — <span style={{ color: 'var(--ss-warning)', fontWeight: 700 }}>HOLDS VETO</span></span>
+            <span>CLEARANCE LANE — <span style={{ color: 'var(--ss-accent-pale)' }}>APPROVES HARD-LANE ONLY</span></span>
+            <span>STATUS — <span style={{ color: 'var(--ss-success)' }}>● COCKPIT COMMAND ACTIVE</span></span>
           </div>
         </Section>
 
         {/* Flight Director */}
         <Section title="FLIGHT DIRECTOR — CORTEX CORE">
           <div style={{ display: 'flex', gap: 18, fontSize: 8, color: DIM, flexWrap: 'wrap' }}>
-            <span>CONSOLE — <span style={{ color: '#34d399' }}>● NOMINAL</span></span>
+            <span>CONSOLE — <span style={{ color: 'var(--ss-success)' }}>● NOMINAL</span></span>
             <span>MANDATE — Owns the console. Decides, never flies the mission herself.</span>
             <span>INSTANCE — {data?.worldState?.topology?.instance?.toUpperCase() || 'MAC'}</span>
             <span>ORACLE (TDRS) — {data?.worldState?.fleet?.oracleAlive ? '● LINKED' : '○ DOWN'}</span>
@@ -156,12 +156,12 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <span style={{ fontSize: 8, letterSpacing: '0.15em', color: 'rgba(165,243,252,0.9)', fontWeight: 700 }}>{c.callSign}</span>
                   <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 7, color: DIM }}>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: LAMP_COLOR[c.lamp] || LAMP_COLOR.idle, boxShadow: c.lamp === 'working' ? '0 0 6px #34d399' : 'none' }} />
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: LAMP_COLOR[c.lamp] || LAMP_COLOR.idle, boxShadow: c.lamp === 'working' ? '0 0 6px var(--ss-success)' : 'none' }} />
                     {(c.agentStatus || c.lamp).toUpperCase()}
                   </span>
                 </div>
                 <div style={{ fontSize: 7, color: 'rgba(203,213,225,0.7)', marginTop: 3 }}>{c.id.toUpperCase()} — {c.role}</div>
-                {c.counselSessions > 0 && <div style={{ fontSize: 7, color: '#fbbf24', marginTop: 2 }}>{c.counselSessions} SESSION{c.counselSessions > 1 ? 'S' : ''}</div>}
+                {c.counselSessions > 0 && <div style={{ fontSize: 7, color: 'var(--ss-warning)', marginTop: 2 }}>{c.counselSessions} SESSION{c.counselSessions > 1 ? 'S' : ''}</div>}
               </div>
             ))}
           </div>
@@ -219,7 +219,7 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
           {(data?.clearanceQueue || []).map(p => (
             <div key={p.id} style={{ fontSize: 8, color: DIM, padding: '3px 0', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
               <span style={{ color: 'rgba(203,213,225,0.85)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</span>
-              <span style={{ whiteSpace: 'nowrap', color: p.waitMinutes > 120 ? '#f87171' : DIM }}>WAITING {p.waitMinutes}m</span>
+              <span style={{ whiteSpace: 'nowrap', color: p.waitMinutes > 120 ? 'var(--ss-danger)' : DIM }}>WAITING {p.waitMinutes}m</span>
             </div>
           ))}
         </Section>
@@ -275,11 +275,11 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
         <Section title="MISSIONS — PIPELINES = PRODUCTS (SHYNED, LAWBOT, STORES)">
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 6 }}>
             <div style={{ border: '1px solid rgba(251,191,36,0.18)', borderRadius: 3, padding: '6px 9px', background: 'rgba(251,191,36,0.03)' }}>
-              <div style={{ fontSize: 8, color: '#fbbf24', fontWeight: 700 }}>SHYNED PRODUCT LINE</div>
+              <div style={{ fontSize: 8, color: 'var(--ss-warning)', fontWeight: 700 }}>SHYNED PRODUCT LINE</div>
               <div style={{ fontSize: 7, color: DIM, marginTop: 2 }}>High-velocity automated venture pipeline</div>
             </div>
             <div style={{ border: '1px solid rgba(56,189,248,0.18)', borderRadius: 3, padding: '6px 9px', background: 'rgba(56,189,248,0.03)' }}>
-              <div style={{ fontSize: 8, color: '#38bdf8', fontWeight: 700 }}>LAWBOT COMPLIANCE</div>
+              <div style={{ fontSize: 8, color: 'var(--ss-accent)', fontWeight: 700 }}>LAWBOT COMPLIANCE</div>
               <div style={{ fontSize: 7, color: DIM, marginTop: 2 }}>Audit & legal verification pipeline</div>
             </div>
             <div
@@ -297,8 +297,8 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
               title="Click to launch Omni-Store Mission Control Deck"
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 8, color: '#34d399', fontWeight: 700 }}>OMNI STORE SYNDICATION</span>
-                <span style={{ fontSize: 7, color: '#34d399', padding: '1px 5px', borderRadius: 2, background: 'rgba(52,211,153,0.15)', border: '1px solid rgba(52,211,153,0.3)' }}>OPEN DECK ↗</span>
+                <span style={{ fontSize: 8, color: 'var(--ss-success)', fontWeight: 700 }}>OMNI STORE SYNDICATION</span>
+                <span style={{ fontSize: 7, color: 'var(--ss-success)', padding: '1px 5px', borderRadius: 2, background: 'rgba(52,211,153,0.15)', border: '1px solid rgba(52,211,153,0.3)' }}>OPEN DECK ↗</span>
               </div>
               <div style={{ fontSize: 7, color: DIM, marginTop: 2 }}>Gumroad · Etsy · Amazon KDP · Redbubble</div>
             </div>
@@ -313,19 +313,19 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
         </Section>
 
         {/* Ground Segment (Mac + Oracle = TDRS Satellite + Local Tower) */}
-        <Section title="GROUND SEGMENT (MAC + ORACLE = TDRS SATELLITE + LOCAL TOWER)" right={<span style={{ fontSize: 7, color: data?.worldState?.fleet?.oracleAlive ? '#34d399' : '#fbbf24' }}>● DUAL-TOPOLOGY</span>}>
+        <Section title="GROUND SEGMENT (MAC + ORACLE = TDRS SATELLITE + LOCAL TOWER)" right={<span style={{ fontSize: 7, color: data?.worldState?.fleet?.oracleAlive ? 'var(--ss-success)' : 'var(--ss-warning)' }}>● DUAL-TOPOLOGY</span>}>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <div style={{ border: '1px solid rgba(103,232,249,0.14)', borderRadius: 3, padding: '7px 10px', background: 'rgba(103,232,249,0.03)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 8, fontWeight: 700, color: '#a5f3fc' }}>LOCAL TOWER — MAC HOST</span>
-                <span style={{ fontSize: 7, color: '#34d399' }}>● LOCAL PRIMARY</span>
+                <span style={{ fontSize: 8, fontWeight: 700, color: 'var(--ss-accent-pale)' }}>LOCAL TOWER — MAC HOST</span>
+                <span style={{ fontSize: 7, color: 'var(--ss-success)' }}>● LOCAL PRIMARY</span>
               </div>
               <div style={{ fontSize: 7, color: DIM, marginTop: 3 }}>Desktop runtime · Local files & workspace · Voice loop</div>
             </div>
             <div style={{ border: '1px solid rgba(103,232,249,0.14)', borderRadius: 3, padding: '7px 10px', background: 'rgba(103,232,249,0.03)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 8, fontWeight: 700, color: '#a5f3fc' }}>TDRS SATELLITE — ORACLE CLOUD</span>
-                <span style={{ fontSize: 7, color: data?.worldState?.fleet?.oracleAlive ? '#34d399' : '#f87171' }}>
+                <span style={{ fontSize: 8, fontWeight: 700, color: 'var(--ss-accent-pale)' }}>TDRS SATELLITE — ORACLE CLOUD</span>
+                <span style={{ fontSize: 7, color: data?.worldState?.fleet?.oracleAlive ? 'var(--ss-success)' : 'var(--ss-danger)' }}>
                   {data?.worldState?.fleet?.oracleAlive ? '● ORBIT LINKED' : '○ DEGRADED'}
                 </span>
               </div>

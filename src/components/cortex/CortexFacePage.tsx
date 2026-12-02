@@ -745,7 +745,7 @@ export default function CortexFacePage() {
           width: 38, height: 38, borderRadius: '50%', cursor: 'pointer',
           background: 'linear-gradient(160deg, rgba(10,26,18,0.72), rgba(4,12,9,0.66))',
           border: '1px solid rgba(120,255,190,0.28)',
-          color: '#3ddc84', fontSize: 16,
+          color: 'var(--ss-success-bright)', fontSize: 16,
           fontFamily: '"SF Mono", Menlo, Consolas, monospace',
           backdropFilter: 'blur(18px) saturate(1.5)', WebkitBackdropFilter: 'blur(18px) saturate(1.5)',
           boxShadow: '0 10px 28px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08), 0 0 16px rgba(61,220,132,0.15)',
@@ -769,7 +769,7 @@ export default function CortexFacePage() {
             color: '#b8d4c8', lineHeight: 1.7,
           }}
         >
-          <div style={{ color: '#3ddc84', fontWeight: 700, letterSpacing: '0.15em', marginBottom: 10 }}>
+          <div style={{ color: 'var(--ss-success-bright)', fontWeight: 700, letterSpacing: '0.15em', marginBottom: 10 }}>
             VOICE POLICY
           </div>
 
@@ -847,7 +847,7 @@ export default function CortexFacePage() {
           padding: '9px 20px', borderRadius: 24,
           background: 'linear-gradient(160deg, rgba(10,26,18,0.72), rgba(4,12,9,0.66))',
           border: '1px solid rgba(120,255,190,0.3)',
-          color: '#3ddc84', fontSize: 12, fontWeight: 700,
+          color: 'var(--ss-success-bright)', fontSize: 12, fontWeight: 700,
           fontFamily: '"SF Mono", Menlo, Consolas, monospace', letterSpacing: '0.15em',
           backdropFilter: 'blur(20px) saturate(1.5)', WebkitBackdropFilter: 'blur(20px) saturate(1.5)',
           boxShadow: '0 12px 32px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08), 0 0 22px rgba(61,220,132,0.22)',
@@ -866,7 +866,7 @@ export default function CortexFacePage() {
             ? 'linear-gradient(160deg, rgba(20,40,28,0.8), rgba(8,20,14,0.74))'
             : 'linear-gradient(160deg, rgba(10,26,18,0.72), rgba(4,12,9,0.66))',
           border: `1px solid ${showInnerVoice ? 'rgba(120,255,190,0.65)' : 'rgba(120,255,190,0.3)'}`,
-          color: '#3ddc84', fontSize: 12, fontWeight: 700,
+          color: 'var(--ss-success-bright)', fontSize: 12, fontWeight: 700,
           fontFamily: '"SF Mono", Menlo, Consolas, monospace', letterSpacing: '0.12em',
           backdropFilter: 'blur(20px) saturate(1.5)', WebkitBackdropFilter: 'blur(20px) saturate(1.5)',
           boxShadow: '0 12px 32px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.08), 0 0 22px rgba(61,220,132,0.22)',
@@ -890,8 +890,8 @@ export default function CortexFacePage() {
           }}
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <div style={{ color: '#3ddc84', fontWeight: 700, letterSpacing: '0.15em' }}>INNER VOICE</div>
-            <button onClick={refreshInnerVoice} style={{ background: 'none', border: '1px solid rgba(120,255,190,0.3)', color: '#3ddc84', borderRadius: 8, padding: '2px 10px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>↻</button>
+            <div style={{ color: 'var(--ss-success-bright)', fontWeight: 700, letterSpacing: '0.15em' }}>INNER VOICE</div>
+            <button onClick={refreshInnerVoice} style={{ background: 'none', border: '1px solid rgba(120,255,190,0.3)', color: 'var(--ss-success-bright)', borderRadius: 8, padding: '2px 10px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit' }}>↻</button>
           </div>
 
           {/* Presence orb — her live state made visible. Hue tracks her
@@ -946,7 +946,7 @@ export default function CortexFacePage() {
             style={{
               width: '100%', padding: '9px 0', marginBottom: 8, cursor: innerBusy ? 'wait' : 'pointer',
               borderRadius: 12, border: '1px solid rgba(120,255,190,0.45)',
-              background: 'rgba(61,220,132,0.12)', color: '#3ddc84',
+              background: 'rgba(61,220,132,0.12)', color: 'var(--ss-success-bright)',
               fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', fontFamily: 'inherit',
             }}
           >
@@ -995,7 +995,7 @@ export default function CortexFacePage() {
               style={{
                 padding: '8px 14px', borderRadius: 10, cursor: 'pointer',
                 border: '1px solid rgba(120,255,190,0.4)', background: 'rgba(61,220,132,0.12)',
-                color: '#3ddc84', fontSize: 11, fontWeight: 700, fontFamily: 'inherit',
+                color: 'var(--ss-success-bright)', fontSize: 11, fontWeight: 700, fontFamily: 'inherit',
               }}
             >
               SEND
@@ -1024,7 +1024,7 @@ export default function CortexFacePage() {
             textAlign: 'center',
           }}>
             {lastHeard && <div style={{ color: '#e8f0f2' }}>◈ {lastHeard}</div>}
-            {lastReply && <div style={{ color: '#3ddc84', marginTop: 4 }}>CORTEX · {lastReply}</div>}
+            {lastReply && <div style={{ color: 'var(--ss-success-bright)', marginTop: 4 }}>CORTEX · {lastReply}</div>}
           </div>
         )}
 
@@ -1033,11 +1033,11 @@ export default function CortexFacePage() {
             onClick={toggleConvo}
             style={{
               padding: '8px 16px', borderRadius: 20, cursor: 'pointer',
-              border: `1px solid ${isConvoActive ? '#3ddc84' : 'rgba(61,220,132,0.35)'}`,
+              border: `1px solid ${isConvoActive ? 'var(--ss-success-bright)' : 'rgba(61,220,132,0.35)'}`,
               background: isConvoActive
                 ? 'linear-gradient(160deg, rgba(61,220,132,0.3), rgba(10,26,18,0.7))'
                 : 'linear-gradient(160deg, rgba(10,26,18,0.74), rgba(4,12,9,0.68))',
-              color: isConvoActive ? '#e8f0f2' : '#3ddc84',
+              color: isConvoActive ? '#e8f0f2' : 'var(--ss-success-bright)',
               fontSize: 11, fontWeight: 700, letterSpacing: '0.15em',
               fontFamily: '"SF Mono", Menlo, Consolas, monospace',
               backdropFilter: 'blur(18px) saturate(1.5)', WebkitBackdropFilter: 'blur(18px) saturate(1.5)',
@@ -1056,7 +1056,7 @@ export default function CortexFacePage() {
             onPointerLeave={stopPtt}
             style={{
               width: 76, height: 76, borderRadius: '50%', cursor: 'pointer',
-              border: `2px solid ${isPttActive ? '#3ddc84' : 'rgba(61,220,132,0.4)'}`,
+              border: `2px solid ${isPttActive ? 'var(--ss-success-bright)' : 'rgba(61,220,132,0.4)'}`,
               background: isPttActive
                 ? 'radial-gradient(circle, rgba(61,220,132,0.5), rgba(10,26,18,0.55))'
                 : 'radial-gradient(circle, rgba(61,220,132,0.2), rgba(10,26,18,0.6))',
@@ -1080,7 +1080,7 @@ export default function CortexFacePage() {
         </div>
 
         {voiceError && (
-          <div style={{ fontSize: 10, color: '#e7c368', maxWidth: 480, textAlign: 'center' }}>{voiceError}</div>
+          <div style={{ fontSize: 10, color: 'var(--ss-gold)', maxWidth: 480, textAlign: 'center' }}>{voiceError}</div>
         )}
       </div>
     </div>

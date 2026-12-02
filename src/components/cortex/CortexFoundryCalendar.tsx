@@ -310,7 +310,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                 style={{
                   background: active ? 'rgba(56,189,248,0.22)' : 'rgba(8,14,24,0.6)',
                   border: `1px solid ${active ? CYAN : 'rgba(103,232,249,0.18)'}`,
-                  color: active ? '#7dd3fc' : DIM,
+                  color: active ? 'var(--ss-accent-light)' : DIM,
                   fontFamily: MONO,
                   fontSize: 9.5,
                   fontWeight: active ? 700 : 500,
@@ -353,7 +353,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                 style={{
                   background: 'rgba(56,189,248,0.12)',
                   border: '1px solid rgba(56,189,248,0.35)',
-                  color: '#7dd3fc',
+                  color: 'var(--ss-accent-light)',
                   fontFamily: MONO,
                   fontSize: 8.5,
                   fontWeight: 700,
@@ -389,8 +389,8 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
             title="Schedule new event on calendar"
             style={{
               background: showAddModal ? 'rgba(56,189,248,0.3)' : 'rgba(56,189,248,0.14)',
-              border: '1px solid #38bdf8',
-              color: '#7dd3fc',
+              border: '1px solid var(--ss-accent)',
+              color: 'var(--ss-accent-light)',
               fontFamily: MONO,
               fontSize: 8.5,
               fontWeight: 800,
@@ -415,7 +415,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
         <div style={{
           background: 'rgba(15,23,42,0.95)',
           border: '1px solid rgba(56,189,248,0.4)',
-          borderLeft: '3px solid #38bdf8',
+          borderLeft: '3px solid var(--ss-accent)',
           borderRadius: 3,
           padding: '10px 12px',
           display: 'flex',
@@ -424,7 +424,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
           boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
         }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 9, fontWeight: 800, color: '#38bdf8', letterSpacing: '0.14em' }}>
+            <span style={{ fontSize: 9, fontWeight: 800, color: 'var(--ss-accent)', letterSpacing: '0.14em' }}>
               + SCHEDULE MISSION EVENT
             </span>
             <button
@@ -538,8 +538,8 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
               disabled={!eventTitle.trim()}
               style={{
                 background: 'rgba(56,189,248,0.25)',
-                border: '1px solid #38bdf8',
-                color: '#7dd3fc',
+                border: '1px solid var(--ss-accent)',
+                color: 'var(--ss-accent-light)',
                 fontFamily: MONO,
                 fontSize: 8.5,
                 fontWeight: 700,
@@ -641,7 +641,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                   {e.title}
                 </span>
                 {e.attendees && e.attendees > 0 ? (
-                  <span style={{ fontSize: 8, color: '#38bdf8' }}>{e.attendees} attendees</span>
+                  <span style={{ fontSize: 8, color: 'var(--ss-accent)' }}>{e.attendees} attendees</span>
                 ) : null}
               </div>
             ))
@@ -703,11 +703,11 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                   borderBottom: `1px solid ${isCurToday ? 'rgba(56,189,248,0.3)' : 'rgba(103,232,249,0.12)'}`,
                 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: 18, fontWeight: 800, color: isCurToday ? '#38bdf8' : INK }}>
+                    <span style={{ fontSize: 18, fontWeight: 800, color: isCurToday ? 'var(--ss-accent)' : INK }}>
                       {d.getDate()}
                     </span>
                     <div>
-                      <div style={{ fontSize: 9.5, fontWeight: 700, color: isCurToday ? '#7dd3fc' : INK }}>
+                      <div style={{ fontSize: 9.5, fontWeight: 700, color: isCurToday ? 'var(--ss-accent-light)' : INK }}>
                         {d.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase()}
                       </div>
                       <div style={{ fontSize: 8.5, color: DIM }}>
@@ -720,7 +720,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                     <span style={{
                       fontSize: 8,
                       fontWeight: 700,
-                      color: isCurToday ? '#38bdf8' : DIM,
+                      color: isCurToday ? 'var(--ss-accent)' : DIM,
                       border: `1px solid ${isCurToday ? 'rgba(56,189,248,0.4)' : 'rgba(148,163,184,0.2)'}`,
                       padding: '1px 6px',
                       borderRadius: 2,
@@ -747,9 +747,9 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                   {/* Green line if today has NO events */}
                   {isCurToday && dEvents.length === 0 && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 0' }}>
-                      <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 10px #10b981', flexShrink: 0 }} />
-                      <div style={{ flex: 1, height: 2, background: 'linear-gradient(90deg, #10b981, #34d399, #10b981)', boxShadow: '0 0 8px rgba(16,185,129,0.8)' }} />
-                      <span style={{ fontSize: 8, fontWeight: 800, color: '#10b981', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', padding: '1px 5px', borderRadius: 2, fontFamily: MONO, flexShrink: 0 }}>
+                      <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ss-success-deep)', boxShadow: '0 0 10px var(--ss-success-deep)', flexShrink: 0 }} />
+                      <div style={{ flex: 1, height: 2, background: 'linear-gradient(90deg, var(--ss-success-deep), var(--ss-success), var(--ss-success-deep))', boxShadow: '0 0 8px rgba(16,185,129,0.8)' }} />
+                      <span style={{ fontSize: 8, fontWeight: 800, color: 'var(--ss-success-deep)', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', padding: '1px 5px', borderRadius: 2, fontFamily: MONO, flexShrink: 0 }}>
                         NOW · {new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                       </span>
                     </div>
@@ -765,9 +765,9 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                         <React.Fragment key={e.id || eIdx}>
                           {shouldInsertGreenLine && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 0' }}>
-                              <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 10px #10b981', flexShrink: 0 }} />
-                              <div style={{ flex: 1, height: 2, background: 'linear-gradient(90deg, #10b981, #34d399, #10b981)', boxShadow: '0 0 8px rgba(16,185,129,0.8)' }} />
-                              <span style={{ fontSize: 8, fontWeight: 800, color: '#10b981', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', padding: '1px 5px', borderRadius: 2, fontFamily: MONO, flexShrink: 0 }}>
+                              <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ss-success-deep)', boxShadow: '0 0 10px var(--ss-success-deep)', flexShrink: 0 }} />
+                              <div style={{ flex: 1, height: 2, background: 'linear-gradient(90deg, var(--ss-success-deep), var(--ss-success), var(--ss-success-deep))', boxShadow: '0 0 8px rgba(16,185,129,0.8)' }} />
+                              <span style={{ fontSize: 8, fontWeight: 800, color: 'var(--ss-success-deep)', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', padding: '1px 5px', borderRadius: 2, fontFamily: MONO, flexShrink: 0 }}>
                                 NOW · {new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                               </span>
                             </div>
@@ -820,9 +820,9 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                   {/* Green line if all events today were in the past */}
                   {isCurToday && dEvents.length > 0 && !greenLineRendered && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '4px 0' }}>
-                      <div style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 10px #10b981', flexShrink: 0 }} />
-                      <div style={{ flex: 1, height: 2, background: 'linear-gradient(90deg, #10b981, #34d399, #10b981)', boxShadow: '0 0 8px rgba(16,185,129,0.8)' }} />
-                      <span style={{ fontSize: 8, fontWeight: 800, color: '#10b981', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', padding: '1px 5px', borderRadius: 2, fontFamily: MONO, flexShrink: 0 }}>
+                      <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--ss-success-deep)', boxShadow: '0 0 10px var(--ss-success-deep)', flexShrink: 0 }} />
+                      <div style={{ flex: 1, height: 2, background: 'linear-gradient(90deg, var(--ss-success-deep), var(--ss-success), var(--ss-success-deep))', boxShadow: '0 0 8px rgba(16,185,129,0.8)' }} />
+                      <span style={{ fontSize: 8, fontWeight: 800, color: 'var(--ss-success-deep)', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.4)', padding: '1px 5px', borderRadius: 2, fontFamily: MONO, flexShrink: 0 }}>
                         NOW · {new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
                       </span>
                     </div>
@@ -866,8 +866,8 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                 transform: 'translateX(-50%)',
                 zIndex: 30,
                 background: '#059669',
-                color: '#ffffff',
-                border: '1px solid #34d399',
+                color: 'var(--ss-white)',
+                border: '1px solid var(--ss-success)',
                 boxShadow: '0 4px 16px rgba(16,185,129,0.5)',
                 padding: '6px 14px',
                 borderRadius: 20,
@@ -929,17 +929,17 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                     <span style={{
                       fontSize: 9.5,
                       fontWeight: 800,
-                      color: isToday ? '#38bdf8' : INK,
+                      color: isToday ? 'var(--ss-accent)' : INK,
                     }}>
                       {date.toLocaleDateString(undefined, { weekday: 'short' }).toUpperCase()}
                     </span>
-                    <span style={{ fontSize: 9, color: isToday ? '#38bdf8' : DIM }}>
+                    <span style={{ fontSize: 9, color: isToday ? 'var(--ss-accent)' : DIM }}>
                       {date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
                     </span>
                     {isToday && (
                       <span style={{
                         fontSize: 7.5,
-                        background: '#38bdf8',
+                        background: 'var(--ss-accent)',
                         color: '#040812',
                         fontWeight: 900,
                         padding: '0 4px',
@@ -1021,13 +1021,13 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
                               : 'rgba(4,8,16,0.25)',
                         border: `1px solid ${
                           isSelected
-                            ? '#38bdf8'
+                            ? 'var(--ss-accent)'
                             : cell.isToday
                               ? 'rgba(56,189,248,0.6)'
                               : 'rgba(103,232,249,0.1)'
                         }`,
                         borderRadius: 2,
-                        color: cell.isCurrentMonth ? (cell.isToday ? '#7dd3fc' : INK) : 'rgba(148,163,184,0.28)',
+                        color: cell.isCurrentMonth ? (cell.isToday ? 'var(--ss-accent-light)' : INK) : 'rgba(148,163,184,0.28)',
                         fontFamily: MONO,
                         position: 'relative',
                         transition: 'all 0.12s ease',
@@ -1061,7 +1061,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
             padding: '8px',
             background: 'rgba(8,14,24,0.7)',
             border: '1px solid rgba(56,189,248,0.25)',
-            borderLeft: '2px solid #38bdf8',
+            borderLeft: '2px solid var(--ss-accent)',
             borderRadius: 2,
           }}>
             <div style={{
@@ -1072,7 +1072,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
               borderBottom: '1px solid rgba(148,163,184,0.1)',
               paddingBottom: 2,
             }}>
-              <span style={{ fontSize: 9, fontWeight: 700, color: '#38bdf8' }}>
+              <span style={{ fontSize: 9, fontWeight: 700, color: 'var(--ss-accent)' }}>
                 {new Date(selectedDayTimestamp).toLocaleDateString(undefined, {
                   weekday: 'short',
                   month: 'short',

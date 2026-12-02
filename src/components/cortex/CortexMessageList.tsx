@@ -105,7 +105,7 @@ export function CortexMessageList({
                       gap: 4,
                       background: 'none',
                       border: 'none',
-                      color: copiedMessageId === msg.id ? '#34d399' : C.dim,
+                      color: copiedMessageId === msg.id ? 'var(--ss-success)' : C.dim,
                       fontSize: 10,
                       cursor: 'pointer',
                       padding: '2px 6px',
@@ -148,7 +148,7 @@ export function CortexMessageList({
                     display: 'flex',
                     alignItems: 'center',
                     gap: 5,
-                    color: msg.streaming ? (msg.content ? C.cortex : '#c084fc') : '#94a3b8',
+                    color: msg.streaming ? (msg.content ? C.cortex : 'var(--ss-violet-bright)') : 'var(--ss-text-secondary)',
                   }}>
                     {msg.streaming && !msg.content ? (
                       <>
@@ -156,8 +156,8 @@ export function CortexMessageList({
                           display: 'inline-block',
                           width: 6, height: 6,
                           borderRadius: '50%',
-                          background: '#c084fc',
-                          boxShadow: '0 0 6px #c084fc',
+                          background: 'var(--ss-violet-bright)',
+                          boxShadow: '0 0 6px var(--ss-violet-bright)',
                           animation: 'pulse 1.2s infinite',
                         }} />
                         <span>Thinking...</span>
@@ -215,13 +215,13 @@ export function CortexMessageList({
                     }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 3, height: 18 }}>
-                          <span style={{ width: 3, height: 14, background: '#c084fc', borderRadius: 2, animation: 'wavePulse 1s ease-in-out infinite' }} />
-                          <span style={{ width: 3, height: 18, background: '#38bdf8', borderRadius: 2, animation: 'wavePulse 1s ease-in-out 0.2s infinite' }} />
-                          <span style={{ width: 3, height: 10, background: '#a78bfa', borderRadius: 2, animation: 'wavePulse 1s ease-in-out 0.4s infinite' }} />
+                          <span style={{ width: 3, height: 14, background: 'var(--ss-violet-bright)', borderRadius: 2, animation: 'wavePulse 1s ease-in-out infinite' }} />
+                          <span style={{ width: 3, height: 18, background: 'var(--ss-accent)', borderRadius: 2, animation: 'wavePulse 1s ease-in-out 0.2s infinite' }} />
+                          <span style={{ width: 3, height: 10, background: 'var(--ss-violet)', borderRadius: 2, animation: 'wavePulse 1s ease-in-out 0.4s infinite' }} />
                         </div>
                         <span style={{
                           fontSize: 12,
-                          color: '#c084fc',
+                          color: 'var(--ss-violet-bright)',
                           fontFamily: '"IBM Plex Mono", "SF Mono", monospace',
                           letterSpacing: '0.02em',
                         }}>
@@ -247,7 +247,7 @@ export function CortexMessageList({
                       borderRadius: 6,
                       background: 'rgba(239, 68, 68, 0.08)',
                       border: '1px solid rgba(239, 68, 68, 0.2)',
-                      color: '#f87171',
+                      color: 'var(--ss-danger)',
                       fontSize: 12,
                       display: 'flex',
                       alignItems: 'center',
@@ -259,7 +259,7 @@ export function CortexMessageList({
                         style={{
                           background: 'rgba(239, 68, 68, 0.15)',
                           border: '1px solid rgba(239, 68, 68, 0.3)',
-                          color: '#f87171',
+                          color: 'var(--ss-danger)',
                           borderRadius: 4,
                           padding: '2px 8px',
                           cursor: 'pointer',
@@ -328,7 +328,7 @@ export function CortexMessageList({
                                   fontFamily: '"IBM Plex Mono", "SF Mono", monospace',
                                   background: 'rgba(255, 255, 255, 0.04)',
                                   border: `1px solid ${chip.color ? `${chip.color}40` : 'rgba(255, 255, 255, 0.12)'}`,
-                                  color: chip.color || '#e2e8f0',
+                                  color: chip.color || 'var(--ss-text-primary)',
                                   cursor: 'pointer',
                                   transition: 'all 0.15s ease',
                                   boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
@@ -375,7 +375,7 @@ export function CortexMessageList({
                               borderRadius: 6,
                               background: speakingMessageId === msg.id ? 'rgba(103, 232, 249, 0.16)' : 'transparent',
                               border: `1px solid ${speakingMessageId === msg.id ? 'rgba(103, 232, 249, 0.45)' : 'transparent'}`,
-                              color: speakingMessageId === msg.id ? '#38bdf8' : '#64748b',
+                              color: speakingMessageId === msg.id ? 'var(--ss-accent)' : 'var(--ss-text-muted)',
                               cursor: 'pointer',
                               transition: 'all 0.15s ease',
                             }}
@@ -398,7 +398,7 @@ export function CortexMessageList({
                               borderRadius: 6,
                               background: copiedMessageId === msg.id ? 'rgba(16, 185, 129, 0.14)' : 'transparent',
                               border: `1px solid ${copiedMessageId === msg.id ? 'rgba(16, 185, 129, 0.4)' : 'transparent'}`,
-                              color: copiedMessageId === msg.id ? '#34d399' : '#64748b',
+                              color: copiedMessageId === msg.id ? 'var(--ss-success)' : 'var(--ss-text-muted)',
                               cursor: 'pointer',
                               transition: 'all 0.15s ease',
                             }}
@@ -451,7 +451,7 @@ export function CortexMessageList({
                       <span style={{
                         fontSize: 12,
                         fontWeight: 500,
-                        color: isSuccess ? '#e4e4e7' : isFail ? '#f87171' : C.cortex,
+                        color: isSuccess ? '#e4e4e7' : isFail ? 'var(--ss-danger)' : C.cortex,
                       }}>
                         {meta.title}
                       </span>
@@ -540,16 +540,16 @@ export function CortexMessageList({
                           </div>
                           <div style={{
                             background: 'rgba(239, 68, 68, 0.1)',
-                            borderLeft: '3px solid #ef4444',
+                            borderLeft: '3px solid var(--ss-danger-deep)',
                             padding: '6px 8px',
                             margin: '4px 0',
-                            color: '#fca5a5',
+                            color: 'var(--ss-danger-light)',
                             whiteSpace: 'pre-wrap',
                             wordBreak: 'break-all',
                             maxHeight: 120,
                             overflowY: 'auto',
                           }}>
-                            <div style={{ fontSize: 9, color: '#f87171', fontWeight: 600, textTransform: 'uppercase', marginBottom: 2 }}>- Target Removed:</div>
+                            <div style={{ fontSize: 9, color: 'var(--ss-danger)', fontWeight: 600, textTransform: 'uppercase', marginBottom: 2 }}>- Target Removed:</div>
                             {msg.meta.toolExecution.result.diff.targetContent}
                           </div>
                           <div style={{
@@ -563,7 +563,7 @@ export function CortexMessageList({
                             maxHeight: 120,
                             overflowY: 'auto',
                           }}>
-                            <div style={{ fontSize: 9, color: '#4ade80', fontWeight: 600, textTransform: 'uppercase', marginBottom: 2 }}>+ Replacement Inserted:</div>
+                            <div style={{ fontSize: 9, color: 'var(--ss-green)', fontWeight: 600, textTransform: 'uppercase', marginBottom: 2 }}>+ Replacement Inserted:</div>
                             {msg.meta.toolExecution.result.diff.replacementContent}
                           </div>
                         </div>
@@ -575,7 +575,7 @@ export function CortexMessageList({
                             background: '#040405',
                             borderRadius: 5,
                             border: '1px solid #1c1c20',
-                            color: isSuccess ? '#e4e4e7' : '#f87171',
+                            color: isSuccess ? '#e4e4e7' : 'var(--ss-danger)',
                             fontSize: 11,
                             lineHeight: 1.5,
                             maxHeight: 220,

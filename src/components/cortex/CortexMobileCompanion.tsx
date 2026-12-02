@@ -598,7 +598,7 @@ export default function CortexMobileCompanion() {
               width: 32,
               height: 32,
               borderRadius: 10,
-              background: 'linear-gradient(135deg, #00ccff 0%, #8b5cf6 100%)',
+              background: 'linear-gradient(135deg, #00ccff 0%, var(--ss-violet-deep) 100%)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -610,11 +610,11 @@ export default function CortexMobileCompanion() {
           <div>
             <div style={{ fontSize: 14, fontWeight: 700, letterSpacing: '-0.02em', display: 'flex', alignItems: 'center', gap: 6 }}>
               <span>Cortex Mobile</span>
-              <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 4, background: 'rgba(0, 204, 255, 0.15)', color: '#38bdf8', fontFamily: 'monospace' }}>
+              <span style={{ fontSize: 9, padding: '1px 5px', borderRadius: 4, background: 'rgba(0, 204, 255, 0.15)', color: 'var(--ss-accent)', fontFamily: 'monospace' }}>
                 v1.2
               </span>
             </div>
-            <div style={{ fontSize: 10, color: '#94a3b8' }}>
+            <div style={{ fontSize: 10, color: 'var(--ss-text-secondary)' }}>
               {snapshot ? `${snapshot.charCount.toLocaleString()} bytes · ${snapshot.sectionsCount} sections` : 'Connecting…'}
             </div>
           </div>
@@ -636,7 +636,7 @@ export default function CortexMobileCompanion() {
               fontWeight: 600,
               background: 'linear-gradient(135deg, rgba(0, 204, 255, 0.2), rgba(139, 92, 246, 0.2))',
               border: '1px solid rgba(0, 204, 255, 0.4)',
-              color: '#38bdf8',
+              color: 'var(--ss-accent)',
               cursor: 'pointer',
             }}
             title="Download app to your iPhone"
@@ -653,7 +653,7 @@ export default function CortexMobileCompanion() {
               background: 'rgba(255, 255, 255, 0.05)',
               border: '1px solid rgba(255, 255, 255, 0.1)',
               borderRadius: 8,
-              color: speakingTargetId ? '#38bdf8' : '#94a3b8',
+              color: speakingTargetId ? 'var(--ss-accent)' : 'var(--ss-text-secondary)',
               cursor: 'pointer',
               padding: 5,
               display: 'flex',
@@ -692,10 +692,10 @@ export default function CortexMobileCompanion() {
               }`,
               color:
                 activeTier === 'mac_direct'
-                  ? '#34d399'
+                  ? 'var(--ss-success)'
                   : activeTier === 'github_cloud'
-                  ? '#c084fc'
-                  : '#fbbf24',
+                  ? 'var(--ss-violet-bright)'
+                  : 'var(--ss-warning)',
             }}
           >
             {activeTier === 'mac_direct' && <Wifi size={10} />}
@@ -713,7 +713,7 @@ export default function CortexMobileCompanion() {
             style={{
               background: 'none',
               border: 'none',
-              color: isSyncing ? '#38bdf8' : '#94a3b8',
+              color: isSyncing ? 'var(--ss-accent)' : 'var(--ss-text-secondary)',
               cursor: 'pointer',
               padding: 3,
             }}
@@ -728,7 +728,7 @@ export default function CortexMobileCompanion() {
             style={{
               background: 'none',
               border: 'none',
-              color: '#64748b',
+              color: 'var(--ss-text-muted)',
               cursor: 'pointer',
               padding: 3,
             }}
@@ -751,15 +751,15 @@ export default function CortexMobileCompanion() {
             alignItems: 'center',
             justifyContent: 'space-between',
             fontSize: 11,
-            color: '#38bdf8',
+            color: 'var(--ss-accent)',
             zIndex: 25,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ display: 'inline-flex', gap: 2, alignItems: 'center' }}>
-              <span style={{ width: 3, height: 12, background: '#38bdf8', borderRadius: 2 }} className="animate-pulse" />
-              <span style={{ width: 3, height: 16, background: '#38bdf8', borderRadius: 2 }} className="animate-pulse" />
-              <span style={{ width: 3, height: 8, background: '#38bdf8', borderRadius: 2 }} className="animate-pulse" />
+              <span style={{ width: 3, height: 12, background: 'var(--ss-accent)', borderRadius: 2 }} className="animate-pulse" />
+              <span style={{ width: 3, height: 16, background: 'var(--ss-accent)', borderRadius: 2 }} className="animate-pulse" />
+              <span style={{ width: 3, height: 8, background: 'var(--ss-accent)', borderRadius: 2 }} className="animate-pulse" />
             </span>
             <span style={{ fontWeight: 600 }}>Cortex Speaking (Cortana Voice)</span>
           </div>
@@ -770,7 +770,7 @@ export default function CortexMobileCompanion() {
               background: 'rgba(239, 68, 68, 0.2)',
               border: '1px solid rgba(239, 68, 68, 0.4)',
               borderRadius: 6,
-              color: '#fca5a5',
+              color: 'var(--ss-danger-light)',
               padding: '2px 8px',
               fontSize: 10,
               fontWeight: 600,
@@ -794,7 +794,7 @@ export default function CortexMobileCompanion() {
             {/* Search Input & Knowledge Filters */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div style={{ position: 'relative' }}>
-                <Search size={14} style={{ position: 'absolute', left: 12, top: 11, color: '#64748b' }} />
+                <Search size={14} style={{ position: 'absolute', left: 12, top: 11, color: 'var(--ss-text-muted)' }} />
                 <input
                   id="mobile-memory-search-input"
                   type="text"
@@ -807,7 +807,7 @@ export default function CortexMobileCompanion() {
                     borderRadius: 10,
                     border: '1px solid rgba(255, 255, 255, 0.1)',
                     background: 'rgba(30, 41, 59, 0.5)',
-                    color: '#f8fafc',
+                    color: 'var(--ss-text-hi)',
                     fontSize: 13,
                     outline: 'none',
                     boxSizing: 'border-box',
@@ -822,7 +822,7 @@ export default function CortexMobileCompanion() {
                       top: 9,
                       background: 'transparent',
                       border: 'none',
-                      color: '#64748b',
+                      color: 'var(--ss-text-muted)',
                       cursor: 'pointer',
                     }}
                   >
@@ -850,9 +850,9 @@ export default function CortexMobileCompanion() {
                         fontSize: 11,
                         fontWeight: 600,
                         border: '1px solid',
-                        borderColor: isActive ? '#38bdf8' : 'rgba(255, 255, 255, 0.1)',
+                        borderColor: isActive ? 'var(--ss-accent)' : 'rgba(255, 255, 255, 0.1)',
                         background: isActive ? 'rgba(56, 189, 248, 0.15)' : 'rgba(255, 255, 255, 0.04)',
-                        color: isActive ? '#38bdf8' : '#94a3b8',
+                        color: isActive ? 'var(--ss-accent)' : 'var(--ss-text-secondary)',
                         cursor: 'pointer',
                         transition: 'all 0.15s ease',
                       }}
@@ -862,7 +862,7 @@ export default function CortexMobileCompanion() {
                   );
                 })}
                 {searchDurationMs !== null && (
-                  <span style={{ marginLeft: 'auto', fontSize: 10, color: '#10b981', fontWeight: 600 }}>
+                  <span style={{ marginLeft: 'auto', fontSize: 10, color: 'var(--ss-success-deep)', fontWeight: 600 }}>
                     ⚡ {searchDurationMs}ms
                   </span>
                 )}
@@ -886,7 +886,7 @@ export default function CortexMobileCompanion() {
                   fontWeight: 600,
                   background: 'rgba(0, 204, 255, 0.15)',
                   border: '1px solid rgba(0, 204, 255, 0.4)',
-                  color: '#38bdf8',
+                  color: 'var(--ss-accent)',
                   cursor: 'pointer',
                 }}
               >
@@ -907,7 +907,7 @@ export default function CortexMobileCompanion() {
                   fontWeight: 500,
                   background: 'rgba(255, 255, 255, 0.05)',
                   border: '1px solid rgba(255, 255, 255, 0.1)',
-                  color: copiedId === 'all-mem' ? '#34d399' : '#94a3b8',
+                  color: copiedId === 'all-mem' ? 'var(--ss-success)' : 'var(--ss-text-secondary)',
                   cursor: 'pointer',
                 }}
               >
@@ -928,7 +928,7 @@ export default function CortexMobileCompanion() {
                   alignItems: 'center',
                   gap: 8,
                   fontSize: 11,
-                  color: '#d8b4fe',
+                  color: 'var(--ss-fuchsia-light)',
                 }}
               >
                 <Cloud size={16} className="text-purple-400 shrink-0" />
@@ -942,18 +942,18 @@ export default function CortexMobileCompanion() {
             {searchQuery.trim() ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 2px' }}>
-                  <span style={{ fontSize: 11, color: '#94a3b8' }}>
+                  <span style={{ fontSize: 11, color: 'var(--ss-text-secondary)' }}>
                     {isSearching ? 'Searching...' : `Found ${unifiedResults.length} matches`}
                   </span>
                   {searchDurationMs !== null && (
-                    <span style={{ fontSize: 10, color: '#38bdf8', fontWeight: 600 }}>
+                    <span style={{ fontSize: 10, color: 'var(--ss-accent)', fontWeight: 600 }}>
                       ⚡ {searchDurationMs}ms latency
                     </span>
                   )}
                 </div>
 
                 {unifiedResults.length === 0 && !isSearching && (
-                  <div style={{ padding: '24px 12px', textAlign: 'center', color: '#64748b', fontSize: 12 }}>
+                  <div style={{ padding: '24px 12px', textAlign: 'center', color: 'var(--ss-text-muted)', fontSize: 12 }}>
                     No matching records found in System Memory or Knowledge Vault.
                   </div>
                 )}
@@ -977,7 +977,7 @@ export default function CortexMobileCompanion() {
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 8 }}>
-                        <span style={{ fontSize: 12, fontWeight: 600, color: '#f8fafc', flex: 1 }}>
+                        <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--ss-text-hi)', flex: 1 }}>
                           {res.title}
                         </span>
                         <span
@@ -987,7 +987,7 @@ export default function CortexMobileCompanion() {
                             padding: '2px 6px',
                             borderRadius: 4,
                             background: isVault ? 'rgba(16, 185, 129, 0.15)' : 'rgba(56, 189, 248, 0.15)',
-                            color: isVault ? '#34d399' : '#38bdf8',
+                            color: isVault ? 'var(--ss-success)' : 'var(--ss-accent)',
                             border: `1px solid ${isVault ? 'rgba(16, 185, 129, 0.3)' : 'rgba(56, 189, 248, 0.3)'}`,
                             whiteSpace: 'nowrap',
                           }}
@@ -997,12 +997,12 @@ export default function CortexMobileCompanion() {
                       </div>
 
                       {res.sourcePath && (
-                        <div style={{ fontSize: 10, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <div style={{ fontSize: 10, color: 'var(--ss-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           📁 {res.sourcePath}
                         </div>
                       )}
 
-                      <div style={{ fontSize: 11, color: '#cbd5e1', lineHeight: 1.5, background: 'rgba(0,0,0,0.2)', padding: '6px 8px', borderRadius: 6 }}>
+                      <div style={{ fontSize: 11, color: 'var(--ss-text-cool)', lineHeight: 1.5, background: 'rgba(0,0,0,0.2)', padding: '6px 8px', borderRadius: 6 }}>
                         {res.snippet}
                       </div>
 
@@ -1018,8 +1018,8 @@ export default function CortexMobileCompanion() {
                             fontSize: 10,
                             fontWeight: 600,
                             background: isSpeaking ? 'rgba(0, 204, 255, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-                            border: `1px solid ${isSpeaking ? '#38bdf8' : 'rgba(255, 255, 255, 0.1)'}`,
-                            color: isSpeaking ? '#38bdf8' : '#94a3b8',
+                            border: `1px solid ${isSpeaking ? 'var(--ss-accent)' : 'rgba(255, 255, 255, 0.1)'}`,
+                            color: isSpeaking ? 'var(--ss-accent)' : 'var(--ss-text-secondary)',
                             cursor: 'pointer',
                           }}
                         >
@@ -1038,7 +1038,7 @@ export default function CortexMobileCompanion() {
                             fontSize: 10,
                             background: 'rgba(255, 255, 255, 0.05)',
                             border: '1px solid rgba(255, 255, 255, 0.1)',
-                            color: copiedId === resId ? '#34d399' : '#94a3b8',
+                            color: copiedId === resId ? 'var(--ss-success)' : 'var(--ss-text-secondary)',
                             cursor: 'pointer',
                           }}
                         >
@@ -1080,7 +1080,7 @@ export default function CortexMobileCompanion() {
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span style={{ fontSize: 12, color: isSelected ? '#38bdf8' : '#e2e8f0', fontWeight: 600 }}>
+                          <span style={{ fontSize: 12, color: isSelected ? 'var(--ss-accent)' : 'var(--ss-text-primary)', fontWeight: 600 }}>
                             {sec.title}
                           </span>
                         </div>
@@ -1099,7 +1099,7 @@ export default function CortexMobileCompanion() {
                           style={{
                             padding: '0 14px 14px 14px',
                             fontSize: 12,
-                            color: '#cbd5e1',
+                            color: 'var(--ss-text-cool)',
                             lineHeight: 1.6,
                             borderTop: '1px solid rgba(255, 255, 255, 0.05)',
                             paddingTop: 10,
@@ -1122,8 +1122,8 @@ export default function CortexMobileCompanion() {
                                 fontSize: 10,
                                 fontWeight: 600,
                                 background: isSecSpeaking ? 'rgba(0, 204, 255, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-                                border: `1px solid ${isSecSpeaking ? '#38bdf8' : 'rgba(255, 255, 255, 0.1)'}`,
-                                color: isSecSpeaking ? '#38bdf8' : '#94a3b8',
+                                border: `1px solid ${isSecSpeaking ? 'var(--ss-accent)' : 'rgba(255, 255, 255, 0.1)'}`,
+                                color: isSecSpeaking ? 'var(--ss-accent)' : 'var(--ss-text-secondary)',
                                 cursor: 'pointer',
                               }}
                             >
@@ -1142,7 +1142,7 @@ export default function CortexMobileCompanion() {
                                 fontSize: 10,
                                 background: 'rgba(255, 255, 255, 0.05)',
                                 border: '1px solid rgba(255, 255, 255, 0.1)',
-                                color: copiedId === secId ? '#34d399' : '#94a3b8',
+                                color: copiedId === secId ? 'var(--ss-success)' : 'var(--ss-text-secondary)',
                                 cursor: 'pointer',
                               }}
                             >
@@ -1175,9 +1175,9 @@ export default function CortexMobileCompanion() {
                       maxWidth: '85%',
                       padding: '10px 14px',
                       borderRadius: 12,
-                      background: msg.role === 'user' ? '#0284c7' : 'rgba(30, 41, 59, 0.7)',
+                      background: msg.role === 'user' ? 'var(--ss-accent-dark)' : 'rgba(30, 41, 59, 0.7)',
                       border: msg.role === 'user' ? 'none' : isMsgSpeaking ? '1px solid rgba(0, 204, 255, 0.5)' : '1px solid rgba(255, 255, 255, 0.08)',
-                      color: '#f8fafc',
+                      color: 'var(--ss-text-hi)',
                       fontSize: 13,
                       lineHeight: 1.5,
                       boxShadow: isMsgSpeaking ? '0 0 16px rgba(0, 204, 255, 0.2)' : 'none',
@@ -1191,10 +1191,10 @@ export default function CortexMobileCompanion() {
                           onClick={() => playNeuralSpeech(msg.id, msg.content)}
                           style={{
                             background: isMsgSpeaking ? 'rgba(0, 204, 255, 0.2)' : 'none',
-                            border: isMsgSpeaking ? '1px solid #38bdf8' : 'none',
+                            border: isMsgSpeaking ? '1px solid var(--ss-accent)' : 'none',
                             borderRadius: 4,
                             padding: '2px 6px',
-                            color: isMsgSpeaking ? '#38bdf8' : '#94a3b8',
+                            color: isMsgSpeaking ? 'var(--ss-accent)' : 'var(--ss-text-secondary)',
                             fontSize: 11,
                             fontWeight: 600,
                             display: 'inline-flex',
@@ -1212,7 +1212,7 @@ export default function CortexMobileCompanion() {
                           style={{
                             background: 'none',
                             border: 'none',
-                            color: copiedId === msg.id ? '#34d399' : '#94a3b8',
+                            color: copiedId === msg.id ? 'var(--ss-success)' : 'var(--ss-text-secondary)',
                             fontSize: 11,
                             display: 'inline-flex',
                             alignItems: 'center',
@@ -1230,7 +1230,7 @@ export default function CortexMobileCompanion() {
               })}
 
               {isAiDeliberating && (
-                <div style={{ alignSelf: 'flex-start', padding: '8px 12px', borderRadius: 8, background: 'rgba(139, 92, 246, 0.1)', color: '#c084fc', fontSize: 11, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ alignSelf: 'flex-start', padding: '8px 12px', borderRadius: 8, background: 'rgba(139, 92, 246, 0.1)', color: 'var(--ss-violet-bright)', fontSize: 11, display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Sparkles size={12} className="animate-spin" />
                   <span>Cortex deliberating with ground-truth memory…</span>
                 </div>
@@ -1238,7 +1238,7 @@ export default function CortexMobileCompanion() {
 
               {/* Real-time Voice Listening Indicator */}
               {isListening && (
-                <div style={{ alignSelf: 'center', padding: '10px 16px', borderRadius: 20, background: 'rgba(0, 204, 255, 0.2)', border: '1px solid #38bdf8', color: '#38bdf8', fontSize: 12, display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 0 20px rgba(0, 204, 255, 0.4)' }}>
+                <div style={{ alignSelf: 'center', padding: '10px 16px', borderRadius: 20, background: 'rgba(0, 204, 255, 0.2)', border: '1px solid var(--ss-accent)', color: 'var(--ss-accent)', fontSize: 12, display: 'flex', alignItems: 'center', gap: 8, boxShadow: '0 0 20px rgba(0, 204, 255, 0.4)' }}>
                   <Radio size={14} className="animate-pulse text-cyan-400" />
                   <span>Listening… {interimTranscript || 'Speak your request'}</span>
                 </div>
@@ -1270,10 +1270,10 @@ export default function CortexMobileCompanion() {
                   height: 38,
                   borderRadius: 10,
                   background: isVoiceMode
-                    ? 'linear-gradient(135deg, #ef4444 0%, #dc2626 100%)'
+                    ? 'linear-gradient(135deg, var(--ss-danger-deep) 0%, #dc2626 100%)'
                     : 'linear-gradient(135deg, rgba(0, 204, 255, 0.25) 0%, rgba(139, 92, 246, 0.25) 100%)',
-                  border: isVoiceMode ? '1px solid #f87171' : '1px solid rgba(0, 204, 255, 0.4)',
-                  color: '#ffffff',
+                  border: isVoiceMode ? '1px solid var(--ss-danger)' : '1px solid rgba(0, 204, 255, 0.4)',
+                  color: 'var(--ss-white)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -1299,7 +1299,7 @@ export default function CortexMobileCompanion() {
                   borderRadius: 10,
                   border: '1px solid rgba(255, 255, 255, 0.12)',
                   background: 'rgba(255, 255, 255, 0.04)',
-                  color: '#ffffff',
+                  color: 'var(--ss-white)',
                   fontSize: 13,
                   outline: 'none',
                 }}
@@ -1313,9 +1313,9 @@ export default function CortexMobileCompanion() {
                   width: 38,
                   height: 38,
                   borderRadius: 10,
-                  background: '#0284c7',
+                  background: 'var(--ss-accent-dark)',
                   border: 'none',
-                  color: '#ffffff',
+                  color: 'var(--ss-white)',
                   cursor: 'pointer',
                   display: 'flex',
                   alignItems: 'center',
@@ -1332,31 +1332,31 @@ export default function CortexMobileCompanion() {
         {/* Tab 3: Settings & Diagnostics */}
         {activeTab === 'settings' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
+            <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-text-hi)' }}>
               Sovereign Connection & Privacy Diagnostics
             </div>
 
             <div style={{ padding: 14, borderRadius: 10, background: 'rgba(30, 41, 59, 0.5)', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', marginBottom: 8 }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ss-text-secondary)', marginBottom: 8 }}>
                 TIER 1: MAC DIRECT (LAN / WIREGUARD)
               </div>
-              <div style={{ fontSize: 12, color: '#e2e8f0', display: 'flex', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: 12, color: 'var(--ss-text-primary)', display: 'flex', justifyContent: 'space-between' }}>
                 <span>Host Origin:</span>
-                <span style={{ fontFamily: 'monospace', color: '#38bdf8' }}>{window.location.origin}</span>
+                <span style={{ fontFamily: 'monospace', color: 'var(--ss-accent)' }}>{window.location.origin}</span>
               </div>
             </div>
 
             <div style={{ padding: 14, borderRadius: 10, background: 'rgba(30, 41, 59, 0.5)', border: '1px solid rgba(255, 255, 255, 0.08)' }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: '#94a3b8', marginBottom: 8 }}>
+              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ss-text-secondary)', marginBottom: 8 }}>
                 TIER 2: GITHUB PRIVATE CLOUD BRIDGE (LAPTOP DEAD/OFFLINE)
               </div>
-              <div style={{ fontSize: 12, color: '#e2e8f0', display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+              <div style={{ fontSize: 12, color: 'var(--ss-text-primary)', display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
                 <span>Target Repo:</span>
-                <span style={{ fontFamily: 'monospace', color: '#c084fc' }}>stringerc/SyncscriptUserdashboard</span>
+                <span style={{ fontFamily: 'monospace', color: 'var(--ss-violet-bright)' }}>stringerc/SyncscriptUserdashboard</span>
               </div>
-              <div style={{ fontSize: 12, color: '#e2e8f0', display: 'flex', justifyContent: 'space-between' }}>
+              <div style={{ fontSize: 12, color: 'var(--ss-text-primary)', display: 'flex', justifyContent: 'space-between' }}>
                 <span>Token Status:</span>
-                <span style={{ color: '#34d399', fontWeight: 600 }}>Active (Secure Enclave Encrypted)</span>
+                <span style={{ color: 'var(--ss-success)', fontWeight: 600 }}>Active (Secure Enclave Encrypted)</span>
               </div>
             </div>
 
@@ -1364,8 +1364,8 @@ export default function CortexMobileCompanion() {
             <div style={{ padding: 14, borderRadius: 10, background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.25)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <div>
-                  <div style={{ fontSize: 12, fontWeight: 600, color: '#f87171' }}>Simulate Laptop Off / Battery Dead</div>
-                  <div style={{ fontSize: 10, color: '#fca5a5' }}>Forces mobile client to disconnect from Mac and use GitHub Private Cloud</div>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--ss-danger)' }}>Simulate Laptop Off / Battery Dead</div>
+                  <div style={{ fontSize: 10, color: 'var(--ss-danger-light)' }}>Forces mobile client to disconnect from Mac and use GitHub Private Cloud</div>
                 </div>
                 <input
                   id="simulate-laptop-dead-toggle"
@@ -1411,13 +1411,13 @@ export default function CortexMobileCompanion() {
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div style={{ fontSize: 14, fontWeight: 700, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ss-text-hi)', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Volume2 size={16} className="text-cyan-400" />
                 <span>Cortana Voice & Audio Settings</span>
               </div>
               <button
                 onClick={() => setIsAudioSettingsOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+                style={{ background: 'none', border: 'none', color: 'var(--ss-text-secondary)', cursor: 'pointer' }}
               >
                 <X size={16} />
               </button>
@@ -1426,15 +1426,15 @@ export default function CortexMobileCompanion() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               {/* Canonical voice — single cortana identity across all surfaces */}
               <div style={{ padding: '8px 10px', borderRadius: 8, background: 'rgba(0, 204, 255, 0.07)', border: '1px solid rgba(0, 204, 255, 0.18)' }}>
-                <div style={{ fontSize: 11, fontWeight: 600, color: '#7dd3fc' }}>ACTIVE NEURAL VOICE</div>
-                <div style={{ fontSize: 12, color: '#e2e8f0', marginTop: 3 }}>Cortana — Halo CE signature (Pocket clone)</div>
+                <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ss-accent-light)' }}>ACTIVE NEURAL VOICE</div>
+                <div style={{ fontSize: 12, color: 'var(--ss-text-primary)', marginTop: 3 }}>Cortana — Halo CE signature (Pocket clone)</div>
               </div>
 
               {/* Speed Slider */}
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: '#94a3b8', marginBottom: 6 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: 'var(--ss-text-secondary)', marginBottom: 6 }}>
                   <span style={{ fontWeight: 600 }}>PLAYBACK SPEED</span>
-                  <span style={{ color: '#38bdf8', fontFamily: 'monospace' }}>{playbackSpeed.toFixed(1)}x</span>
+                  <span style={{ color: 'var(--ss-accent)', fontFamily: 'monospace' }}>{playbackSpeed.toFixed(1)}x</span>
                 </div>
                 <input
                   type="range"
@@ -1450,8 +1450,8 @@ export default function CortexMobileCompanion() {
               {/* Auto Speak Toggle */}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6, borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
                 <div>
-                  <div style={{ fontSize: 12, color: '#e2e8f0', fontWeight: 600 }}>Auto-Read Replies Aloud</div>
-                  <div style={{ fontSize: 10, color: '#94a3b8' }}>Automatically speaks Cortex replies in Cortana voice</div>
+                  <div style={{ fontSize: 12, color: 'var(--ss-text-primary)', fontWeight: 600 }}>Auto-Read Replies Aloud</div>
+                  <div style={{ fontSize: 10, color: 'var(--ss-text-secondary)' }}>Automatically speaks Cortex replies in Cortana voice</div>
                 </div>
                 <input
                   type="checkbox"
@@ -1470,9 +1470,9 @@ export default function CortexMobileCompanion() {
                   marginTop: 6,
                   padding: '8px 14px',
                   borderRadius: 8,
-                  background: '#0284c7',
+                  background: 'var(--ss-accent-dark)',
                   border: 'none',
-                  color: '#ffffff',
+                  color: 'var(--ss-white)',
                   fontSize: 12,
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -1518,13 +1518,13 @@ export default function CortexMobileCompanion() {
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-              <div style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ss-text-hi)', display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Download size={18} className="text-cyan-400" />
                 <span>Download Cortex to Your iPhone</span>
               </div>
               <button
                 onClick={() => setIsInstallModalOpen(false)}
-                style={{ background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer' }}
+                style={{ background: 'none', border: 'none', color: 'var(--ss-text-secondary)', cursor: 'pointer' }}
               >
                 <X size={16} />
               </button>
@@ -1541,8 +1541,8 @@ export default function CortexMobileCompanion() {
                   fontSize: 11,
                   fontWeight: 600,
                   background: installTab === 'safari' ? 'rgba(0, 204, 255, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-                  border: `1px solid ${installTab === 'safari' ? '#38bdf8' : 'rgba(255, 255, 255, 0.1)'}`,
-                  color: installTab === 'safari' ? '#38bdf8' : '#94a3b8',
+                  border: `1px solid ${installTab === 'safari' ? 'var(--ss-accent)' : 'rgba(255, 255, 255, 0.1)'}`,
+                  color: installTab === 'safari' ? 'var(--ss-accent)' : 'var(--ss-text-secondary)',
                   cursor: 'pointer',
                 }}
               >
@@ -1557,8 +1557,8 @@ export default function CortexMobileCompanion() {
                   fontSize: 11,
                   fontWeight: 600,
                   background: installTab === 'xcode' ? 'rgba(139, 92, 246, 0.2)' : 'rgba(255, 255, 255, 0.05)',
-                  border: `1px solid ${installTab === 'xcode' ? '#c084fc' : 'rgba(255, 255, 255, 0.1)'}`,
-                  color: installTab === 'xcode' ? '#c084fc' : '#94a3b8',
+                  border: `1px solid ${installTab === 'xcode' ? 'var(--ss-violet-bright)' : 'rgba(255, 255, 255, 0.1)'}`,
+                  color: installTab === 'xcode' ? 'var(--ss-violet-bright)' : 'var(--ss-text-secondary)',
                   cursor: 'pointer',
                 }}
               >
@@ -1567,53 +1567,53 @@ export default function CortexMobileCompanion() {
             </div>
 
             {installTab === 'safari' ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12, color: '#cbd5e1' }}>
-                <p style={{ margin: 0, color: '#e2e8f0', lineHeight: 1.4 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12, color: 'var(--ss-text-cool)' }}>
+                <p style={{ margin: 0, color: 'var(--ss-text-primary)', lineHeight: 1.4 }}>
                   Install Cortex directly to your iPhone Home Screen in 3 seconds with zero cables or App Store approval:
                 </p>
 
                 <div style={{ background: 'rgba(30, 41, 59, 0.6)', padding: 10, borderRadius: 10, display: 'flex', gap: 10, alignItems: 'center' }}>
-                  <div style={{ width: 24, height: 24, borderRadius: 12, background: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#fff' }}>
+                  <div style={{ width: 24, height: 24, borderRadius: 12, background: 'var(--ss-accent-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#fff' }}>
                     1
                   </div>
                   <div>Tap the <strong>Share</strong> button at the bottom of Safari (square with up arrow).</div>
                 </div>
 
                 <div style={{ background: 'rgba(30, 41, 59, 0.6)', padding: 10, borderRadius: 10, display: 'flex', gap: 10, alignItems: 'center' }}>
-                  <div style={{ width: 24, height: 24, borderRadius: 12, background: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#fff' }}>
+                  <div style={{ width: 24, height: 24, borderRadius: 12, background: 'var(--ss-accent-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#fff' }}>
                     2
                   </div>
                   <div>Scroll down and tap <strong>Add to Home Screen</strong> (➕).</div>
                 </div>
 
                 <div style={{ background: 'rgba(30, 41, 59, 0.6)', padding: 10, borderRadius: 10, display: 'flex', gap: 10, alignItems: 'center' }}>
-                  <div style={{ width: 24, height: 24, borderRadius: 12, background: '#0284c7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#fff' }}>
+                  <div style={{ width: 24, height: 24, borderRadius: 12, background: 'var(--ss-accent-dark)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 11, color: '#fff' }}>
                     3
                   </div>
                   <div>Tap <strong>Add</strong> in the top right. Cortex will appear on your Home Screen!</div>
                 </div>
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12, color: '#cbd5e1' }}>
-                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: '#34d399' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12, color: 'var(--ss-text-cool)' }}>
+                <div style={{ padding: 10, borderRadius: 8, background: 'rgba(16, 185, 129, 0.1)', border: '1px solid rgba(16, 185, 129, 0.3)', color: 'var(--ss-success)' }}>
                   ✔ Native iOS Xcode Project Compiled Cleanly (arm64)
                 </div>
 
-                <div style={{ fontSize: 11, color: '#94a3b8' }}>
+                <div style={{ fontSize: 11, color: 'var(--ss-text-secondary)' }}>
                   Target: <strong style={{ color: '#fff' }}>Cortex (app.syncscript.cortex)</strong><br />
                   Paired Device: <strong style={{ color: '#fff' }}>Christopher’s iPhone (iPhone 16 Pro Max - iOS 26.3)</strong>
                 </div>
 
                 <div style={{ background: '#020617', padding: 10, borderRadius: 8, border: '1px solid rgba(255, 255, 255, 0.1)' }}>
-                  <div style={{ fontSize: 10, color: '#94a3b8', marginBottom: 4 }}>Open in Xcode & Click Run ▷:</div>
-                  <code style={{ fontSize: 11, color: '#38bdf8', fontFamily: 'monospace' }}>
+                  <div style={{ fontSize: 10, color: 'var(--ss-text-secondary)', marginBottom: 4 }}>Open in Xcode & Click Run ▷:</div>
+                  <code style={{ fontSize: 11, color: 'var(--ss-accent)', fontFamily: 'monospace' }}>
                     npx cap open ios
                   </code>
                 </div>
 
-                <p style={{ margin: 0, fontSize: 11, color: '#94a3b8' }}>
+                <p style={{ margin: 0, fontSize: 11, color: 'var(--ss-text-secondary)' }}>
                   Or run our direct deployer script in terminal:
-                  <code style={{ display: 'block', marginTop: 4, color: '#c084fc', fontFamily: 'monospace' }}>
+                  <code style={{ display: 'block', marginTop: 4, color: 'var(--ss-violet-bright)', fontFamily: 'monospace' }}>
                     bash scripts/install-ios-to-iphone.sh
                   </code>
                 </p>
@@ -1649,10 +1649,10 @@ export default function CortexMobileCompanion() {
               boxShadow: '0 20px 40px rgba(0,0,0,0.6)',
             }}
           >
-            <div style={{ fontSize: 14, fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
+            <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ss-text-hi)', marginBottom: 6 }}>
               Add Memo to MEMORY.md
             </div>
-            <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 12 }}>
+            <div style={{ fontSize: 11, color: 'var(--ss-text-secondary)', marginBottom: 12 }}>
               Writes directly to your computer's disk (or commits to GitHub if laptop is off).
             </div>
 
@@ -1668,7 +1668,7 @@ export default function CortexMobileCompanion() {
                 borderRadius: 8,
                 border: '1px solid rgba(255, 255, 255, 0.12)',
                 background: 'rgba(255, 255, 255, 0.04)',
-                color: '#ffffff',
+                color: 'var(--ss-white)',
                 fontSize: 13,
                 outline: 'none',
                 boxSizing: 'border-box',
@@ -1684,7 +1684,7 @@ export default function CortexMobileCompanion() {
                   borderRadius: 8,
                   background: 'none',
                   border: '1px solid rgba(255, 255, 255, 0.1)',
-                  color: '#94a3b8',
+                  color: 'var(--ss-text-secondary)',
                   fontSize: 12,
                   cursor: 'pointer',
                 }}
@@ -1698,9 +1698,9 @@ export default function CortexMobileCompanion() {
                 style={{
                   padding: '8px 16px',
                   borderRadius: 8,
-                  background: '#0284c7',
+                  background: 'var(--ss-accent-dark)',
                   border: 'none',
-                  color: '#ffffff',
+                  color: 'var(--ss-white)',
                   fontSize: 12,
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -1733,7 +1733,7 @@ export default function CortexMobileCompanion() {
           style={{
             background: 'none',
             border: 'none',
-            color: activeTab === 'chat' ? '#38bdf8' : '#64748b',
+            color: activeTab === 'chat' ? 'var(--ss-accent)' : 'var(--ss-text-muted)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -1753,7 +1753,7 @@ export default function CortexMobileCompanion() {
           style={{
             background: 'none',
             border: 'none',
-            color: activeTab === 'memory' ? '#38bdf8' : '#64748b',
+            color: activeTab === 'memory' ? 'var(--ss-accent)' : 'var(--ss-text-muted)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -1773,7 +1773,7 @@ export default function CortexMobileCompanion() {
           style={{
             background: 'none',
             border: 'none',
-            color: activeTab === 'settings' ? '#38bdf8' : '#64748b',
+            color: activeTab === 'settings' ? 'var(--ss-accent)' : 'var(--ss-text-muted)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',

@@ -372,7 +372,7 @@ function PanelChrome({
         >
           <span aria-hidden="true" style={{ color: panel.clusterColor || C.magenta, fontSize: 11, pointerEvents: 'none' }}>{KIND_ICON[panel.kind] || '◈'}</span>
           <span style={{
-            fontSize: 9, fontWeight: 700, letterSpacing: '0.18em', color: isWeatherCard ? chromeInk : isFocused ? '#38bdf8' : panel.clusterColor || C.cyan,
+            fontSize: 9, fontWeight: 700, letterSpacing: '0.18em', color: isWeatherCard ? chromeInk : isFocused ? 'var(--ss-accent)' : panel.clusterColor || C.cyan,
             fontFamily: MONO, textTransform: 'uppercase', flex: 1,
             overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
           }}>
@@ -473,7 +473,7 @@ function PanelChrome({
             }}
             aria-label={panel.widget ? `Expand ${panel.title} to full card` : `Widget mode for ${panel.title}`}
             title={panel.widget ? 'Full card' : 'Widget mode'}
-            style={{ ...wxCtrlBtn, color: panel.widget ? '#1d4ed8' : '#12335c' }}
+            style={{ ...wxCtrlBtn, color: panel.widget ? 'var(--ss-blue-deep)' : '#12335c' }}
           ><LayoutGrid size={11} /></button>
           {onToggleFocus && (
             <button
@@ -740,15 +740,15 @@ function SheetPanelBody({ panel }: { panel: SurfacePanel }) {
       }}>
         <div>
           <div style={{ fontSize: 7, color: C.dim, fontFamily: MONO, letterSpacing: '0.14em' }}>TOTAL MRR</div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: '#38bdf8', fontFamily: MONO }}>$81.6K</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-accent)', fontFamily: MONO }}>$81.6K</div>
         </div>
         <div>
           <div style={{ fontSize: 7, color: C.dim, fontFamily: MONO, letterSpacing: '0.14em' }}>AVG GROWTH</div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: '#10b981', fontFamily: MONO }}>▲ 92%</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-success-deep)', fontFamily: MONO }}>▲ 92%</div>
         </div>
         <div>
           <div style={{ fontSize: 7, color: C.dim, fontFamily: MONO, letterSpacing: '0.14em' }}>RUN-RATE</div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: '#c084fc', fontFamily: MONO }}>$979K</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-violet-bright)', fontFamily: MONO }}>$979K</div>
         </div>
       </div>
 
@@ -792,7 +792,7 @@ function SheetPanelBody({ panel }: { panel: SurfacePanel }) {
                       style={{
                         padding: '6px 8px',
                         whiteSpace: 'nowrap',
-                        color: cIdx === 0 ? '#f8fafc' : '#cbd5e1',
+                        color: cIdx === 0 ? 'var(--ss-text-hi)' : 'var(--ss-text-cool)',
                         fontVariantNumeric: 'tabular-nums',
                         minWidth: cIdx === 0 ? 120 : cIdx === 4 ? 100 : 75,
                       }}
@@ -802,7 +802,7 @@ function SheetPanelBody({ panel }: { panel: SurfacePanel }) {
                           display: 'inline-flex', alignItems: 'center', gap: 3,
                           padding: '1px 5px', borderRadius: 3,
                           background: 'rgba(16,185,129,0.12)',
-                          color: '#10b981',
+                          color: 'var(--ss-success-deep)',
                           fontWeight: 700,
                           fontSize: 9,
                           border: '1px solid rgba(16,185,129,0.3)',
@@ -818,7 +818,7 @@ function SheetPanelBody({ panel }: { panel: SurfacePanel }) {
                           letterSpacing: '0.1em',
                           textTransform: 'uppercase',
                           background: /exceed/i.test(val) ? 'rgba(192,132,252,0.15)' : /optimi/i.test(val) ? 'rgba(245,158,11,0.15)' : 'rgba(16,185,129,0.15)',
-                          color: /exceed/i.test(val) ? '#c084fc' : /optimi/i.test(val) ? '#f59e0b' : '#34d399',
+                          color: /exceed/i.test(val) ? 'var(--ss-violet-bright)' : /optimi/i.test(val) ? 'var(--ss-warning-deep)' : 'var(--ss-success)',
                           border: `1px solid ${/exceed/i.test(val) ? 'rgba(192,132,252,0.35)' : /optimi/i.test(val) ? 'rgba(245,158,11,0.35)' : 'rgba(16,185,129,0.35)'}`,
                         }}>
                           <span style={{ width: 4, height: 4, borderRadius: '50%', background: 'currentColor' }} />
@@ -843,7 +843,7 @@ function SheetPanelBody({ panel }: { panel: SurfacePanel }) {
           style={{
             display: 'inline-flex', alignItems: 'center', gap: 4,
             background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)',
-            color: '#10b981', padding: '3px 8px', borderRadius: 3, cursor: 'pointer',
+            color: 'var(--ss-success-deep)', padding: '3px 8px', borderRadius: 3, cursor: 'pointer',
             fontSize: 8, fontFamily: MONO, letterSpacing: '0.12em',
           }}
         >
@@ -1107,13 +1107,13 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
         border: '1px solid rgba(239,68,68,0.35)',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <span style={{ color: '#ef4444', fontSize: 13 }}>✉</span>
+          <span style={{ color: 'var(--ss-danger-deep)', fontSize: 13 }}>✉</span>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#f8fafc', fontFamily: MONO, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ss-text-hi)', fontFamily: MONO, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {inboxState.account || 'stringer.c.a@gmail.com'}
             </div>
-            <div style={{ fontSize: 8, color: '#10b981', fontFamily: MONO, letterSpacing: '0.12em', display: 'flex', alignItems: 'center', gap: 4 }}>
-              <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+            <div style={{ fontSize: 8, color: 'var(--ss-success-deep)', fontFamily: MONO, letterSpacing: '0.12em', display: 'flex', alignItems: 'center', gap: 4 }}>
+              <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--ss-success-deep)', display: 'inline-block' }} />
               {loading ? 'SYNCING CHROME SESSION...' : 'AUTHENTICATED CHROME SESSION · LIVE'}
             </div>
           </div>
@@ -1121,7 +1121,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span style={{
             padding: '2px 7px', borderRadius: 10,
-            background: 'rgba(239,68,68,0.22)', color: '#f87171',
+            background: 'rgba(239,68,68,0.22)', color: 'var(--ss-danger)',
             fontSize: 9, fontWeight: 700, fontFamily: MONO, letterSpacing: '0.08em',
             border: '1px solid rgba(239,68,68,0.45)',
           }}>
@@ -1131,7 +1131,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
             onClick={() => handleOpenGmail()}
             style={{
               background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.45)',
-              color: '#fca5a5', padding: '3px 8px', borderRadius: 3, cursor: 'pointer',
+              color: 'var(--ss-danger-light)', padding: '3px 8px', borderRadius: 3, cursor: 'pointer',
               fontSize: 8, fontFamily: MONO, letterSpacing: '0.12em', fontWeight: 600,
             }}
             title="Open authenticated inbox in Google Chrome"
@@ -1146,7 +1146,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
         <div style={{
           padding: '4px 8px', borderRadius: 3,
           background: 'rgba(168,85,247,0.18)', border: '1px solid rgba(168,85,247,0.4)',
-          fontSize: 8, fontFamily: MONO, color: '#e9d5ff', display: 'flex', alignItems: 'center', gap: 6,
+          fontSize: 8, fontFamily: MONO, color: 'var(--ss-violet-pale)', display: 'flex', alignItems: 'center', gap: 6,
         }}>
           <span style={{ animation: 'spin 1s linear infinite' }}>⚡</span>
           <span>{triageStatus}</span>
@@ -1160,7 +1160,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
         background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(255,255,255,0.08)',
         gap: 4, flexWrap: 'wrap',
       }}>
-        <div style={{ fontSize: 8, color: '#94a3b8', fontFamily: MONO, fontWeight: 600, letterSpacing: '0.1em' }}>
+        <div style={{ fontSize: 8, color: 'var(--ss-text-secondary)', fontFamily: MONO, fontWeight: 600, letterSpacing: '0.1em' }}>
           ⚡ REDUCTION ENGINE:
         </div>
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
@@ -1168,7 +1168,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
             onClick={() => executeReduction('purge_promotions')}
             style={{
               background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.35)',
-              color: '#fca5a5', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
+              color: 'var(--ss-danger-light)', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
               fontSize: 8, fontFamily: MONO, letterSpacing: '0.08em', fontWeight: 600,
             }}
             title="Filter and purge ~14,200 promotional emails"
@@ -1179,7 +1179,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
             onClick={() => executeReduction('archive_receipts')}
             style={{
               background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.35)',
-              color: '#7dd3fc', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
+              color: 'var(--ss-accent-light)', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
               fontSize: 8, fontFamily: MONO, letterSpacing: '0.08em',
             }}
             title="Archive ~3,800 stale receipts (Uber, Lyft, DoorDash, Amazon)"
@@ -1190,7 +1190,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
             onClick={() => setFilter('legal')}
             style={{
               background: 'rgba(245,158,11,0.15)', border: '1px solid rgba(245,158,11,0.4)',
-              color: '#fcd34d', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
+              color: 'var(--ss-warning-light)', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
               fontSize: 8, fontFamily: MONO, letterSpacing: '0.08em', fontWeight: 600,
             }}
             title="Isolate priority legal and court deadlines (Demetria Johnson, Lauren Trant)"
@@ -1201,7 +1201,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
             onClick={() => executeReduction('filter_attachments')}
             style={{
               background: 'rgba(168,85,247,0.12)', border: '1px solid rgba(168,85,247,0.35)',
-              color: '#d8b4fe', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
+              color: 'var(--ss-fuchsia-light)', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
               fontSize: 8, fontFamily: MONO, letterSpacing: '0.08em',
             }}
             title="Filter attachments larger than 10MB"
@@ -1241,7 +1241,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
             onClick={handleTriageVoice}
             style={{
               background: 'rgba(168,85,247,0.14)', border: '1px solid rgba(168,85,247,0.4)',
-              color: '#c084fc', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
+              color: 'var(--ss-violet-bright)', padding: '2px 6px', borderRadius: 3, cursor: 'pointer',
               fontSize: 8, fontFamily: MONO, letterSpacing: '0.1em', fontWeight: 600,
             }}
             title="Ask Cortex conversational voice to triage"
@@ -1295,9 +1295,9 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 9, fontFamily: MONO }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                   {thread.unread && (
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#ef4444', flexShrink: 0 }} />
+                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-danger-deep)', flexShrink: 0 }} />
                   )}
-                  <span style={{ fontWeight: 700, color: thread.unread ? '#f8fafc' : '#cbd5e1', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span style={{ fontWeight: 700, color: thread.unread ? 'var(--ss-text-hi)' : 'var(--ss-text-cool)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {thread.from}
                   </span>
                   {thread.tag && (
@@ -1314,7 +1314,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
                   <span style={{ fontSize: 8, color: C.dim }}>{thread.date}</span>
                   <span style={{
                     fontSize: 7, padding: '1px 5px', borderRadius: 2,
-                    background: 'rgba(56,189,248,0.15)', color: '#38bdf8',
+                    background: 'rgba(56,189,248,0.15)', color: 'var(--ss-accent)',
                     border: '1px solid rgba(56,189,248,0.35)', letterSpacing: '0.08em', fontWeight: 600,
                   }}>
                     PIN ↗
@@ -1323,7 +1323,7 @@ export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
               </div>
               <div style={{
                 fontSize: 10, fontWeight: thread.unread ? 600 : 400,
-                color: thread.unread ? '#e0f2fe' : '#94a3b8',
+                color: thread.unread ? 'var(--ss-info-pale)' : 'var(--ss-text-secondary)',
                 fontFamily: MONO, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
               }}>
                 {thread.subject}
@@ -1407,7 +1407,7 @@ function EmailPanelBody({ panel }: { panel: SurfacePanel }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
           <span style={{ color: C.cyan, fontSize: 13 }}>✉</span>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ss-text-hi)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {email.from}
             </div>
             <div style={{ fontSize: 8, color: C.dim, display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -1431,7 +1431,7 @@ function EmailPanelBody({ panel }: { panel: SurfacePanel }) {
             onClick={() => handleOpenGmail(email.subject)}
             style={{
               background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.35)',
-              color: '#7dd3fc', padding: '3px 8px', borderRadius: 3, cursor: 'pointer',
+              color: 'var(--ss-accent-light)', padding: '3px 8px', borderRadius: 3, cursor: 'pointer',
               fontSize: 8, letterSpacing: '0.12em', fontWeight: 600,
             }}
             title="Open thread in Google Chrome"
@@ -1445,7 +1445,7 @@ function EmailPanelBody({ panel }: { panel: SurfacePanel }) {
       <div style={{
         padding: '8px 10px', borderRadius: 4,
         background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(255,255,255,0.08)',
-        fontSize: 11, fontWeight: 700, color: '#e0f2fe', letterSpacing: '0.02em',
+        fontSize: 11, fontWeight: 700, color: 'var(--ss-info-pale)', letterSpacing: '0.02em',
       }}>
         {email.subject}
       </div>
@@ -1455,7 +1455,7 @@ function EmailPanelBody({ panel }: { panel: SurfacePanel }) {
         flex: 1, minHeight: 90, maxHeight: 170, overflowY: 'auto',
         padding: '8px 10px', borderRadius: 4,
         background: 'rgba(6,10,18,0.5)', border: '1px solid rgba(255,255,255,0.06)',
-        fontSize: 10, lineHeight: 1.6, color: '#cbd5e1', whiteSpace: 'pre-wrap',
+        fontSize: 10, lineHeight: 1.6, color: 'var(--ss-text-cool)', whiteSpace: 'pre-wrap',
         scrollbarWidth: 'thin', scrollbarColor: 'rgba(56,189,248,0.3) transparent',
       }}>
         {email.body}
@@ -1464,7 +1464,7 @@ function EmailPanelBody({ panel }: { panel: SurfacePanel }) {
       {/* Attachments Section */}
       {email.attachments && email.attachments.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <div style={{ fontSize: 8, color: '#94a3b8', letterSpacing: '0.1em', fontWeight: 600 }}>
+          <div style={{ fontSize: 8, color: 'var(--ss-text-secondary)', letterSpacing: '0.1em', fontWeight: 600 }}>
             📎 ATTACHED DOCUMENTS ({email.attachments.length}) — CLICK TO PIN ON SPACE:
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -1484,7 +1484,7 @@ function EmailPanelBody({ panel }: { panel: SurfacePanel }) {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                   <span style={{ fontSize: 13, color: C.cyan }}>📄</span>
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontSize: 10, fontWeight: 600, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <div style={{ fontSize: 10, fontWeight: 600, color: 'var(--ss-text-hi)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {att.name}
                     </div>
                     <div style={{ fontSize: 8, color: C.dim }}>
@@ -1537,14 +1537,14 @@ function renderDocText(text: string) {
   return parts.map((part, idx) => {
     if (part.startsWith('**') && part.endsWith('**')) {
       return (
-        <strong key={idx} style={{ color: '#f8fafc', fontWeight: 700 }}>
+        <strong key={idx} style={{ color: 'var(--ss-text-hi)', fontWeight: 700 }}>
           {part.slice(2, -2)}
         </strong>
       );
     }
     if (part.startsWith('*') && part.endsWith('*')) {
       return (
-        <em key={idx} style={{ color: '#cbd5e1', fontStyle: 'italic' }}>
+        <em key={idx} style={{ color: 'var(--ss-text-cool)', fontStyle: 'italic' }}>
           {part.slice(1, -1)}
         </em>
       );
@@ -1580,12 +1580,12 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
         border: '1px solid rgba(245,158,11,0.35)',
       }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <span style={{ color: '#f59e0b', fontSize: 14 }}>📑</span>
+          <span style={{ color: 'var(--ss-warning-deep)', fontSize: 14 }}>📑</span>
           <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ss-text-hi)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {doc.fileName}
             </div>
-            <div style={{ fontSize: 8, color: '#fcd34d', letterSpacing: '0.08em' }}>
+            <div style={{ fontSize: 8, color: 'var(--ss-warning-light)', letterSpacing: '0.08em' }}>
               {doc.issuer} • {doc.fileSize} • {doc.date}
             </div>
           </div>
@@ -1593,7 +1593,7 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span style={{
             padding: '2px 6px', borderRadius: 2,
-            background: 'rgba(245,158,11,0.18)', color: '#f59e0b',
+            background: 'rgba(245,158,11,0.18)', color: 'var(--ss-warning-deep)',
             border: '1px solid rgba(245,158,11,0.4)',
             fontSize: 8, fontWeight: 700, letterSpacing: '0.08em',
           }}>
@@ -1603,7 +1603,7 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
             onClick={handleDownload}
             style={{
               background: 'rgba(245,158,11,0.12)', border: '1px solid rgba(245,158,11,0.35)',
-              color: '#fcd34d', padding: '3px 8px', borderRadius: 3, cursor: 'pointer',
+              color: 'var(--ss-warning-light)', padding: '3px 8px', borderRadius: 3, cursor: 'pointer',
               fontSize: 8, letterSpacing: '0.12em', fontWeight: 600,
             }}
           >
@@ -1618,7 +1618,7 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
         padding: '12px 14px', borderRadius: 4,
         background: 'linear-gradient(180deg, rgba(15,23,42,0.85), rgba(6,10,18,0.92))',
         border: '1px solid rgba(245,158,11,0.2)',
-        fontSize: 10, lineHeight: 1.6, color: '#e2e8f0',
+        fontSize: 10, lineHeight: 1.6, color: 'var(--ss-text-primary)',
         scrollbarWidth: 'thin', scrollbarColor: 'rgba(245,158,11,0.3) transparent',
       }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1626,14 +1626,14 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
             const trimmed = para.trim();
             if (trimmed.startsWith('### ')) {
               return (
-                <div key={i} style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc', borderBottom: '1px solid rgba(245,158,11,0.3)', paddingBottom: 4, marginTop: 4 }}>
+                <div key={i} style={{ fontSize: 13, fontWeight: 700, color: 'var(--ss-text-hi)', borderBottom: '1px solid rgba(245,158,11,0.3)', paddingBottom: 4, marginTop: 4 }}>
                   {renderDocText(trimmed.replace('### ', ''))}
                 </div>
               );
             }
             if (trimmed.startsWith('#### ')) {
               return (
-                <div key={i} style={{ fontSize: 11, fontWeight: 700, color: '#fcd34d', marginTop: 2 }}>
+                <div key={i} style={{ fontSize: 11, fontWeight: 700, color: 'var(--ss-warning-light)', marginTop: 2 }}>
                   {renderDocText(trimmed.replace('#### ', ''))}
                 </div>
               );
@@ -1646,7 +1646,7 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
                 <div key={i} style={{
                   padding: '6px 10px', borderRadius: 4,
                   background: 'rgba(239,68,68,0.12)', border: '1px solid rgba(239,68,68,0.35)',
-                  color: '#fca5a5', fontSize: 9, lineHeight: 1.5,
+                  color: 'var(--ss-danger-light)', fontSize: 9, lineHeight: 1.5,
                 }}>
                   {renderDocText(trimmed.replace(/> \[!(IMPORTANT|WARNING)\]\n>/, '⚠️ $1:').replace(/^>/gm, ''))}
                 </div>
@@ -1668,7 +1668,7 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
                     <thead>
                       <tr style={{ background: 'rgba(245,158,11,0.15)', borderBottom: '1px solid rgba(245,158,11,0.35)' }}>
                         {headerCells.map((c, hIdx) => (
-                          <th key={hIdx} style={{ padding: '4px 6px', textAlign: 'left', color: '#fcd34d', fontWeight: 700, letterSpacing: '0.04em' }}>
+                          <th key={hIdx} style={{ padding: '4px 6px', textAlign: 'left', color: 'var(--ss-warning-light)', fontWeight: 700, letterSpacing: '0.04em' }}>
                             {renderDocText(c)}
                           </th>
                         ))}
@@ -1681,7 +1681,7 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
                           background: rIdx % 2 === 0 ? 'rgba(255,255,255,0.02)' : 'transparent',
                         }}>
                           {row.map((cell, cIdx) => (
-                            <td key={cIdx} style={{ padding: '4px 6px', color: '#e2e8f0' }}>
+                            <td key={cIdx} style={{ padding: '4px 6px', color: 'var(--ss-text-primary)' }}>
                               {renderDocText(cell)}
                             </td>
                           ))}
@@ -1698,7 +1698,7 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
               return (
                 <ul key={i} style={{ margin: '3px 0', paddingLeft: 18 }}>
                   {lines.map((l, lIdx) => (
-                    <li key={lIdx} style={{ color: '#e2e8f0', marginBottom: 2 }}>
+                    <li key={lIdx} style={{ color: 'var(--ss-text-primary)', marginBottom: 2 }}>
                       {renderDocText(l.trim().replace(/^[-*]\s+/, ''))}
                     </li>
                   ))}
@@ -1725,8 +1725,8 @@ function DocumentPanelBody({ panel }: { panel: SurfacePanel }) {
         <span style={{ fontSize: 8, color: C.dim }}>
           ODYSSEY eFileGA & STATE SECURE ARCHIVE • CERTIFIED DIGITALLY
         </span>
-        <span style={{ fontSize: 8, color: '#10b981', display: 'flex', alignItems: 'center', gap: 4 }}>
-          <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#10b981', display: 'inline-block' }} />
+        <span style={{ fontSize: 8, color: 'var(--ss-success-deep)', display: 'flex', alignItems: 'center', gap: 4 }}>
+          <span style={{ width: 5, height: 5, borderRadius: '50%', background: 'var(--ss-success-deep)', display: 'inline-block' }} />
           VERIFIED DOCUMENT HASH
         </span>
       </div>
@@ -2318,7 +2318,7 @@ export function CortexSurfaceLayer({ drawerOpen = false }: { drawerOpen?: boolea
               border: '1px solid rgba(103,232,249,0.4)',
               backdropFilter: 'blur(12px)',
               WebkitBackdropFilter: 'blur(12px)',
-              color: '#38bdf8',
+              color: 'var(--ss-accent)',
               fontFamily: MONO,
               fontSize: 9,
               fontWeight: 700,
@@ -2336,7 +2336,7 @@ export function CortexSurfaceLayer({ drawerOpen = false }: { drawerOpen?: boolea
               e.currentTarget.style.boxShadow = '0 4px 16px rgba(0,0,0,0.6), 0 0 10px rgba(56,189,248,0.2)';
             }}
           >
-            <span style={{ fontSize: 10, color: '#38bdf8' }}>◈</span>
+            <span style={{ fontSize: 10, color: 'var(--ss-accent)' }}>◈</span>
             CLUSTER PINS
           </button>
         </motion.div>
@@ -2351,7 +2351,7 @@ export function CortexSurfaceLayer({ drawerOpen = false }: { drawerOpen?: boolea
               zIndex: 47, padding: '8px 18px', pointerEvents: 'none',
               border: '1px solid rgba(232,121,249,0.5)', borderRadius: 4,
               background: 'rgba(10,6,16,0.9)', backdropFilter: 'blur(10px)',
-              color: '#e879f9', fontSize: 10, fontWeight: 700, letterSpacing: '0.22em', fontFamily: MONO,
+              color: 'var(--ss-fuchsia)', fontSize: 10, fontWeight: 700, letterSpacing: '0.22em', fontFamily: MONO,
             }}
           >
             {notice}

@@ -17948,3 +17948,22 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   --ss-text-hi: #f8fafc;
   --ss-text-cool: #cbd5e1;
 }
+
+/* Token tier-3: extended accent primitives (cortex surfaces) */
+:root {
+  --ss-white: #ffffff;
+  --ss-info-mist: #f0f9ff;
+  --ss-rose: #fb7185;
+  --ss-fuchsia: #e879f9;
+  --ss-fuchsia-light: #d8b4fe;
+  --ss-fuchsia-pale: #f5d0fe;
+  --ss-success-bright: #3ddc84;
+  --ss-green: #4ade80;
+  --ss-success-pale: #bbf7d0;
+  --ss-success-mist: #d1fae5;
+  --ss-accent-dark: #0284c7;
+  --ss-blue: #60a5fa;
+  --ss-blue-deep: #1d4ed8;
+  --ss-violet-deep: #8b5cf6;
+  --ss-gold: #e7c368;
+}

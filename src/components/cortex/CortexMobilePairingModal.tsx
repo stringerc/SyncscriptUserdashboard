@@ -88,7 +88,7 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
           padding: 24,
           boxShadow: '0 25px 60px rgba(0, 0, 0, 0.8), 0 0 30px rgba(0, 204, 255, 0.15)',
           position: 'relative',
-          color: '#f8fafc',
+          color: 'var(--ss-text-hi)',
           fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", sans-serif',
         }}
       >
@@ -101,7 +101,7 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
             right: 16,
             background: 'none',
             border: 'none',
-            color: '#64748b',
+            color: 'var(--ss-text-muted)',
             cursor: 'pointer',
             padding: 4,
           }}
@@ -116,7 +116,7 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
               width: 38,
               height: 38,
               borderRadius: 12,
-              background: 'linear-gradient(135deg, #00ccff 0%, #8b5cf6 100%)',
+              background: 'linear-gradient(135deg, #00ccff 0%, var(--ss-violet-deep) 100%)',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
@@ -129,7 +129,7 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
             <div style={{ fontSize: 16, fontWeight: 700, letterSpacing: '-0.02em' }}>
               Pair iPhone with Cortex
             </div>
-            <div style={{ fontSize: 11, color: '#94a3b8' }}>
+            <div style={{ fontSize: 11, color: 'var(--ss-text-secondary)' }}>
               Access MEMORY.md on your phone even when laptop is powered off
             </div>
           </div>
@@ -150,14 +150,14 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
           }}
         >
           {isLoading ? (
-            <div style={{ padding: '40px 0', fontSize: 12, color: '#94a3b8' }}>
+            <div style={{ padding: '40px 0', fontSize: 12, color: 'var(--ss-text-secondary)' }}>
               Generating secure pairing configuration…
             </div>
           ) : qrDataUrl ? (
             <>
               <div
                 style={{
-                  background: '#ffffff',
+                  background: 'var(--ss-white)',
                   padding: 10,
                   borderRadius: 10,
                   boxShadow: '0 4px 20px rgba(0,0,0,0.5)',
@@ -171,12 +171,12 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
                   style={{ width: 190, height: 190, display: 'block' }}
                 />
               </div>
-              <div style={{ fontSize: 11, color: '#38bdf8', fontWeight: 600 }}>
+              <div style={{ fontSize: 11, color: 'var(--ss-accent)', fontWeight: 600 }}>
                 Point your iPhone Camera at this code to open
               </div>
             </>
           ) : (
-            <div style={{ color: '#f87171', fontSize: 12 }}>Unable to generate QR code</div>
+            <div style={{ color: 'var(--ss-danger)', fontSize: 12 }}>Unable to generate QR code</div>
           )}
         </div>
 
@@ -193,7 +193,7 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
             marginBottom: 16,
           }}
         >
-          <span style={{ fontSize: 11, color: '#94a3b8', flex: 1, fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          <span style={{ fontSize: 11, color: 'var(--ss-text-secondary)', flex: 1, fontFamily: 'monospace', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {targetUrl || 'Loading…'}
           </span>
           <button
@@ -206,8 +206,8 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
               padding: '4px 10px',
               borderRadius: 6,
               background: copied ? 'rgba(16, 185, 129, 0.2)' : 'rgba(255, 255, 255, 0.08)',
-              border: `1px solid ${copied ? '#34d399' : 'rgba(255, 255, 255, 0.15)'}`,
-              color: copied ? '#34d399' : '#e2e8f0',
+              border: `1px solid ${copied ? 'var(--ss-success)' : 'rgba(255, 255, 255, 0.15)'}`,
+              color: copied ? 'var(--ss-success)' : 'var(--ss-text-primary)',
               fontSize: 11,
               cursor: 'pointer',
             }}
@@ -219,15 +219,15 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
 
         {/* 3-Tier Architecture Assurance Badges */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--ss-text-cool)' }}>
             <Wifi size={14} className="text-emerald-400 shrink-0" />
             <span><strong>Tier 1:</strong> Direct LAN/WireGuard connection to Mac when on.</span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--ss-text-cool)' }}>
             <Cloud size={14} className="text-purple-400 shrink-0" />
             <span><strong>Tier 2:</strong> Private GitHub sync when laptop battery dies.</span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: 'var(--ss-text-cool)' }}>
             <ShieldCheck size={14} className="text-amber-400 shrink-0" />
             <span><strong>Tier 3:</strong> Encrypted on-device cache for offline airplane mode.</span>
           </div>
@@ -246,7 +246,7 @@ export function CortexMobilePairingModal({ isOpen, onClose }: Props) {
               gap: 6,
               fontSize: 12,
               fontWeight: 600,
-              color: '#38bdf8',
+              color: 'var(--ss-accent)',
               textDecoration: 'none',
             }}
           >

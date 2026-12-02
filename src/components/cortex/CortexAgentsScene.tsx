@@ -524,7 +524,7 @@ const TaskRow: React.FC<{ t: AgentTaskClient; now: number }> = ({ t, now }) => {
       </button>
       {open && (
         <div style={{ padding: '4px 0 8px 12px', fontSize: 8, fontFamily: MONO, color: 'rgba(148,163,184,0.7)', lineHeight: 1.6 }}>
-          {t.error && <div style={{ color: '#f87171' }}>error: {t.error}</div>}
+          {t.error && <div style={{ color: 'var(--ss-danger)' }}>error: {t.error}</div>}
           {telem && (
             <div>
               telemetry: {telem.llmCalls ?? 0} llm · {telem.tokensIn ?? 0}in/{telem.tokensOut ?? 0}tok · {telem.toolCalls ?? 0} tools({telem.toolFailures ?? 0} fail)
@@ -675,7 +675,7 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
           {onTogglePin && (
             <button onClick={onTogglePin} title={pinned ? 'Unpin — dossier closes on deselect' : 'Pin — keep dossier on the board'} style={{
               background: pinned ? 'rgba(251,191,36,0.15)' : 'none', border: `1px solid ${pinned ? 'rgba(251,191,36,0.6)' : 'rgba(148,163,184,0.3)'}`,
-              color: pinned ? '#fbbf24' : DIM, cursor: 'pointer', fontSize: 8, fontFamily: MONO, fontWeight: 700, padding: '2px 7px', borderRadius: 2, letterSpacing: '0.12em',
+              color: pinned ? 'var(--ss-warning)' : DIM, cursor: 'pointer', fontSize: 8, fontFamily: MONO, fontWeight: 700, padding: '2px 7px', borderRadius: 2, letterSpacing: '0.12em',
             }}>{pinned ? 'PINNED' : 'PIN'}</button>
           )}
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: DIM, cursor: 'pointer', fontSize: 11, fontFamily: MONO, padding: 0 }}>✕</button>
@@ -717,7 +717,7 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
       )}
 
       {a.status === 'error' && (
-        <div style={{ fontSize: 8, color: '#f87171', fontFamily: MONO, marginTop: 6, padding: '4px 6px', border: '1px solid rgba(248,113,113,0.3)', borderRadius: 3, background: 'rgba(248,113,113,0.06)', flexShrink: 0 }}>
+        <div style={{ fontSize: 8, color: 'var(--ss-danger)', fontFamily: MONO, marginTop: 6, padding: '4px 6px', border: '1px solid rgba(248,113,113,0.3)', borderRadius: 3, background: 'rgba(248,113,113,0.06)', flexShrink: 0 }}>
           last failure{current?.telemetry?.failureClass ? ` [${current.telemetry.failureClass}]` : ''}: {(current?.error || agentTasks.find((t) => t.status === 'failed')?.error || 'unknown').slice(0, 160)}
         </div>
       )}
@@ -773,12 +773,12 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
               </div>
               {snap.hermesReputation.tools!.slice(0, 8).map((t) => (
                 <div key={t.tool} style={{ display: 'flex', gap: 8, paddingLeft: 6 }}>
-                  <span style={{ color: t.failureRate > 0.2 ? '#f87171' : t.failureRate > 0 ? '#fbbf24' : '#34d399', minWidth: 76 }}>{t.tool}</span>
+                  <span style={{ color: t.failureRate > 0.2 ? 'var(--ss-danger)' : t.failureRate > 0 ? 'var(--ss-warning)' : 'var(--ss-success)', minWidth: 76 }}>{t.tool}</span>
                   <span style={{ color: DIM }}>{t.invokes}× · {Math.round(t.failureRate * 100)}% fail · {t.avgMs}ms avg</span>
                 </div>
               ))}
               {(snap.hermesReputation.worst?.length ?? 0) > 0 && (
-                <div style={{ color: '#f87171', paddingLeft: 6, marginTop: 2 }}>
+                <div style={{ color: 'var(--ss-danger)', paddingLeft: 6, marginTop: 2 }}>
                   attention: {snap.hermesReputation.worst!.map((w) => `${w.tool} (${Math.round(w.failureRate * 100)}%)`).join(', ')}
                 </div>
               )}
@@ -802,7 +802,7 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
               <div style={{ color: 'rgba(203,213,225,0.85)', marginBottom: 2 }}>COUNSEL RECORD</div>
               {deep.counsel.length ? deep.counsel.map((c, i) => (
                 <div key={i} style={{ paddingLeft: 6 }}>
-                  <span style={{ color: c.stance === 'go' ? '#34d399' : c.stance === 'no-go' ? '#f87171' : '#fbbf24' }}>{String(c.stance).toUpperCase()}</span>
+                  <span style={{ color: c.stance === 'go' ? 'var(--ss-success)' : c.stance === 'no-go' ? 'var(--ss-danger)' : 'var(--ss-warning)' }}>{String(c.stance).toUpperCase()}</span>
                   <span style={{ color: DIM }}> {Math.round((c.confidence || 0) * 100)}% · r{c.round} · {c.session}</span>
                   <div style={{ color: DIM, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{String(c.question || '').slice(0, 80)}</div>
                 </div>
@@ -811,7 +811,7 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
               <div style={{ color: 'rgba(203,213,225,0.85)', margin: '6px 0 2px' }}>PROPOSALS FILED</div>
               {deep.proposals.length ? deep.proposals.slice(0, 6).map((p) => (
                 <div key={p.id} style={{ paddingLeft: 6 }}>
-                  <span style={{ color: p.status === 'executed' || p.status === 'approved' ? '#34d399' : p.status === 'failed' || p.status === 'dismissed' ? '#f87171' : '#fbbf24' }}>{p.status.toUpperCase()}</span>
+                  <span style={{ color: p.status === 'executed' || p.status === 'approved' ? 'var(--ss-success)' : p.status === 'failed' || p.status === 'dismissed' ? 'var(--ss-danger)' : 'var(--ss-warning)' }}>{p.status.toUpperCase()}</span>
                   <span style={{ color: DIM }}> · {String(p.title || p.kind || '').slice(0, 70)}</span>
                 </div>
               )) : <div style={{ color: DIM, paddingLeft: 6 }}>NONE ON RECORD</div>}
@@ -819,15 +819,15 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
               <div style={{ color: 'rgba(203,213,225,0.85)', margin: '6px 0 2px' }}>OPEN INCIDENTS</div>
               {deep.incidents.length ? deep.incidents.map((i) => (
                 <div key={i.id || i.key} style={{ paddingLeft: 6 }}>
-                  <span style={{ color: '#f87171' }}>{i.count || 1}×</span>
+                  <span style={{ color: 'var(--ss-danger)' }}>{i.count || 1}×</span>
                   <span style={{ color: DIM }}> {i.ageHours != null ? `${Math.round(i.ageHours)}h` : ''} · {String(i.title || i.kind || '').slice(0, 70)}</span>
                 </div>
-              )) : <div style={{ color: '#34d399', paddingLeft: 6 }}>CLEAN — NO OPEN INCIDENTS</div>}
+              )) : <div style={{ color: 'var(--ss-success)', paddingLeft: 6 }}>CLEAN — NO OPEN INCIDENTS</div>}
 
               <div style={{ color: 'rgba(203,213,225,0.85)', margin: '6px 0 2px' }}>STANDING ORDERS</div>
               {deep.routines.length ? deep.routines.map((r) => (
                 <div key={r.id} style={{ paddingLeft: 6 }}>
-                  <span style={{ color: r.enabled === false ? DIM : '#38bdf8' }}>{r.enabled === false ? 'PAUSED' : 'EVERY ' + Math.round((r.everyMinutes || 0)) + 'm'}</span>
+                  <span style={{ color: r.enabled === false ? DIM : 'var(--ss-accent)' }}>{r.enabled === false ? 'PAUSED' : 'EVERY ' + Math.round((r.everyMinutes || 0)) + 'm'}</span>
                   <span style={{ color: DIM }}> · {String(r.title || r.kind || '').slice(0, 64)}</span>
                 </div>
               )) : <div style={{ color: DIM, paddingLeft: 6 }}>NO ROUTINES — RESPONDS ONLY WHEN TASKED</div>}
@@ -835,7 +835,7 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
               <div style={{ color: 'rgba(203,213,225,0.85)', margin: '6px 0 2px' }}>DURABLE MEMORY (ARCHIVE)</div>
               {deep.archive.length ? deep.archive.slice(0, 10).map((r, i) => (
                 <div key={r.id || i} style={{ paddingLeft: 6 }}>
-                  <span style={{ color: r.status === 'completed' ? '#34d399' : r.status === 'failed' ? '#f87171' : DIM }}>{String(r.status || '?').toUpperCase()}</span>
+                  <span style={{ color: r.status === 'completed' ? 'var(--ss-success)' : r.status === 'failed' ? 'var(--ss-danger)' : DIM }}>{String(r.status || '?').toUpperCase()}</span>
                   <span style={{ color: DIM }}> · {String(r.title || r.kind || r.id || '').slice(0, 70)}</span>
                   {r.outcome ? <span style={{ color: DIM }}> [{String(r.outcome).slice(0, 30)}]</span> : null}
                 </div>
@@ -850,12 +850,12 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
                   placeholder="search this agent's record…"
                   style={{ flex: 1, background: 'rgba(148,163,184,0.08)', border: '1px solid rgba(148,163,184,0.25)', borderRadius: 2, color: INK, fontFamily: MONO, fontSize: 8, padding: '3px 6px', outline: 'none' }}
                 />
-                <button onClick={searchMemory} style={{ background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.4)', color: '#38bdf8', fontFamily: MONO, fontSize: 8, fontWeight: 700, padding: '2px 8px', borderRadius: 2, cursor: 'pointer' }}>{memLoading ? '…' : 'SEARCH'}</button>
+                <button onClick={searchMemory} style={{ background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.4)', color: 'var(--ss-accent)', fontFamily: MONO, fontSize: 8, fontWeight: 700, padding: '2px 8px', borderRadius: 2, cursor: 'pointer' }}>{memLoading ? '…' : 'SEARCH'}</button>
               </div>
               {memHits !== null && (
                 memHits.length ? memHits.map((h) => (
                   <div key={h.id} style={{ paddingLeft: 6 }}>
-                    <span style={{ color: h.status === 'completed' ? '#34d399' : h.status === 'failed' ? '#f87171' : DIM }}>{String(h.status || '?').toUpperCase()}</span>
+                    <span style={{ color: h.status === 'completed' ? 'var(--ss-success)' : h.status === 'failed' ? 'var(--ss-danger)' : DIM }}>{String(h.status || '?').toUpperCase()}</span>
                     <span style={{ color: DIM }}> · {String(h.title || '').slice(0, 60)}</span>
                     <div style={{ color: 'rgba(148,163,184,0.55)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h.snippet}</div>
                   </div>
@@ -969,7 +969,7 @@ const OmniSyndicationPanel: React.FC<{
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexShrink: 0 }}>
         <span style={{ fontSize: 11, letterSpacing: '0.25em', color: col, fontFamily: MONO, fontWeight: 700 }}>
           OMNI // SYNDICATION
-          <span style={{ fontSize: 7, letterSpacing: 0.1, color: '#38bdf8', marginLeft: 8, verticalAlign: 'middle' }}>
+          <span style={{ fontSize: 7, letterSpacing: 0.1, color: 'var(--ss-accent)', marginLeft: 8, verticalAlign: 'middle' }}>
             ENTERPRISE DECK
           </span>
         </span>
@@ -986,37 +986,37 @@ const OmniSyndicationPanel: React.FC<{
         <div style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 4, padding: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, fontFamily: MONO }}>
             <span style={{ color: '#fb923c', fontWeight: 700 }}>GUMROAD</span>
-            <span style={{ color: '#34d399' }}>$47</span>
+            <span style={{ color: 'var(--ss-success)' }}>$47</span>
           </div>
           <div style={{ fontSize: 8, color: DIM, fontFamily: MONO, marginTop: 2 }}>Master ZIP · 16,235 bytes</div>
-          <div style={{ fontSize: 7, color: '#a5f3fc', fontFamily: MONO, marginTop: 4 }}>STATUS: STAGED VERIFIED</div>
+          <div style={{ fontSize: 7, color: 'var(--ss-accent-pale)', fontFamily: MONO, marginTop: 4 }}>STATUS: STAGED VERIFIED</div>
         </div>
 
         <div style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 4, padding: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, fontFamily: MONO }}>
-            <span style={{ color: '#f59e0b', fontWeight: 700 }}>ETSY</span>
-            <span style={{ color: '#34d399' }}>$24.99</span>
+            <span style={{ color: 'var(--ss-warning-deep)', fontWeight: 700 }}>ETSY</span>
+            <span style={{ color: 'var(--ss-success)' }}>$24.99</span>
           </div>
           <div style={{ fontSize: 8, color: DIM, fontFamily: MONO, marginTop: 2 }}>Canva Access PDF + 13 Tags</div>
-          <div style={{ fontSize: 7, color: '#a5f3fc', fontFamily: MONO, marginTop: 4 }}>STATUS: DRAFT STAGED</div>
+          <div style={{ fontSize: 7, color: 'var(--ss-accent-pale)', fontFamily: MONO, marginTop: 4 }}>STATUS: DRAFT STAGED</div>
         </div>
 
         <div style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 4, padding: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, fontFamily: MONO }}>
-            <span style={{ color: '#60a5fa', fontWeight: 700 }}>AMAZON KDP</span>
-            <span style={{ color: '#34d399' }}>$14.99</span>
+            <span style={{ color: 'var(--ss-blue)', fontWeight: 700 }}>AMAZON KDP</span>
+            <span style={{ color: 'var(--ss-success)' }}>$14.99</span>
           </div>
           <div style={{ fontSize: 8, color: DIM, fontFamily: MONO, marginTop: 2 }}>124-Pg Interior + Wrap PDF</div>
-          <div style={{ fontSize: 7, color: '#a5f3fc', fontFamily: MONO, marginTop: 4 }}>STATUS: DRAFT STAGED</div>
+          <div style={{ fontSize: 7, color: 'var(--ss-accent-pale)', fontFamily: MONO, marginTop: 4 }}>STATUS: DRAFT STAGED</div>
         </div>
 
         <div style={{ background: 'rgba(15,23,42,0.6)', border: '1px solid rgba(251,191,36,0.25)', borderRadius: 4, padding: 8 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 9, fontFamily: MONO }}>
             <span style={{ color: '#f472b6', fontWeight: 700 }}>REDBUBBLE</span>
-            <span style={{ color: '#34d399' }}>POD</span>
+            <span style={{ color: 'var(--ss-success)' }}>POD</span>
           </div>
           <div style={{ fontSize: 8, color: DIM, fontFamily: MONO, marginTop: 2 }}>4500x5400 300DPI Blueprint</div>
-          <div style={{ fontSize: 7, color: '#a5f3fc', fontFamily: MONO, marginTop: 4 }}>STATUS: PRIVATE STAGED</div>
+          <div style={{ fontSize: 7, color: 'var(--ss-accent-pale)', fontFamily: MONO, marginTop: 4 }}>STATUS: PRIVATE STAGED</div>
         </div>
       </div>
 
@@ -1027,8 +1027,8 @@ const OmniSyndicationPanel: React.FC<{
           disabled={loading}
           style={{
             background: 'rgba(251,191,36,0.15)',
-            border: '1px solid #fbbf24',
-            color: '#fbbf24',
+            border: '1px solid var(--ss-warning)',
+            color: 'var(--ss-warning)',
             fontSize: 8,
             fontFamily: MONO,
             fontWeight: 700,
@@ -1044,8 +1044,8 @@ const OmniSyndicationPanel: React.FC<{
           disabled={loading}
           style={{
             background: 'rgba(56,189,248,0.15)',
-            border: '1px solid #38bdf8',
-            color: '#38bdf8',
+            border: '1px solid var(--ss-accent)',
+            color: 'var(--ss-accent)',
             fontSize: 8,
             fontFamily: MONO,
             fontWeight: 700,
@@ -1056,7 +1056,7 @@ const OmniSyndicationPanel: React.FC<{
         >
           ACTIVE CDP SYNC
         </button>
-        {msg && <span style={{ fontSize: 8, color: '#34d399', fontFamily: MONO, marginLeft: 'auto' }}>{msg}</span>}
+        {msg && <span style={{ fontSize: 8, color: 'var(--ss-success)', fontFamily: MONO, marginLeft: 'auto' }}>{msg}</span>}
       </div>
 
       {rep?.timestamp && (
@@ -2468,11 +2468,11 @@ export const CortexAgentsScene: React.FC = () => {
           borderRadius: 20, padding: '4px 14px', backdropFilter: 'blur(10px)',
           boxShadow: '0 0 24px rgba(103,232,249,0.12)',
         }}>
-          <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#67e8f9', boxShadow: '0 0 8px #67e8f9' }} />
-          <span style={{ fontSize: 12, letterSpacing: '0.38em', fontWeight: 800, color: '#f0f9ff', fontFamily: MONO, textShadow: '0 0 14px rgba(103,232,249,0.6)' }}>
+          <span style={{ width: 7, height: 7, borderRadius: '50%', background: 'var(--ss-accent-bright)', boxShadow: '0 0 8px var(--ss-accent-bright)' }} />
+          <span style={{ fontSize: 12, letterSpacing: '0.38em', fontWeight: 800, color: 'var(--ss-info-mist)', fontFamily: MONO, textShadow: '0 0 14px rgba(103,232,249,0.6)' }}>
             CORTEX FOUNDRY // STRATEGIC COMMAND HOLODECK
           </span>
-          <span style={{ fontSize: 9, letterSpacing: '0.15em', padding: '1px 6px', borderRadius: 10, background: 'rgba(52,211,153,0.15)', color: '#34d399', border: '1px solid rgba(52,211,153,0.3)', fontFamily: MONO }}>
+          <span style={{ fontSize: 9, letterSpacing: '0.15em', padding: '1px 6px', borderRadius: 10, background: 'rgba(52,211,153,0.15)', color: 'var(--ss-success)', border: '1px solid rgba(52,211,153,0.3)', fontFamily: MONO }}>
             60 FPS DETACHED
           </span>
         </div>
@@ -2481,22 +2481,22 @@ export const CortexAgentsScene: React.FC = () => {
           color: 'rgba(165,243,252,0.75)', fontFamily: MONO,
         }}>
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ color: '#38bdf8' }}>◈</span> {hindsightNodesCount} MEMORY ENGRAMS
+            <span style={{ color: 'var(--ss-accent)' }}>◈</span> {hindsightNodesCount} MEMORY ENGRAMS
           </span>
           <span>·</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ color: '#c084fc' }}>★</span> 4 SPECIALISTS ARMED
+            <span style={{ color: 'var(--ss-violet-bright)' }}>★</span> 4 SPECIALISTS ARMED
           </span>
           <span>·</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ color: divergenceClashes.length > 0 ? '#f43f5e' : '#34d399' }}>
+            <span style={{ color: divergenceClashes.length > 0 ? '#f43f5e' : 'var(--ss-success)' }}>
               {divergenceClashes.length > 0 ? '⚠' : '✓'}
             </span>
             {divergenceClashes.length > 0 ? `${divergenceClashes.length} CLASHES` : 'ZERO BELIEF DRIFT'}
           </span>
           <span>·</span>
           <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ color: '#fbbf24' }}>⚡</span> {workingCount} ACTIVE SPRINT
+            <span style={{ color: 'var(--ss-warning)' }}>⚡</span> {workingCount} ACTIVE SPRINT
           </span>
         </div>
       </header>
@@ -2517,7 +2517,7 @@ export const CortexAgentsScene: React.FC = () => {
             style={{
               width: 32, height: 32, borderRadius: 6,
               background: 'rgba(6,10,24,0.85)', border: '1px solid rgba(103,232,249,0.3)',
-              color: '#67e8f9', cursor: 'pointer', fontFamily: MONO, fontSize: 12,
+              color: 'var(--ss-accent-bright)', cursor: 'pointer', fontFamily: MONO, fontSize: 12,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
           >
@@ -2540,8 +2540,8 @@ export const CortexAgentsScene: React.FC = () => {
               background: 'rgba(103,232,249,0.04)',
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <span style={{ color: '#67e8f9', fontSize: 10 }}>☵</span>
-                <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 800, letterSpacing: '0.22em', color: '#e0f2fe' }}>
+                <span style={{ color: 'var(--ss-accent-bright)', fontSize: 10 }}>☵</span>
+                <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 800, letterSpacing: '0.22em', color: 'var(--ss-info-pale)' }}>
                   FLEET SPECIALISTS
                 </span>
               </div>
@@ -2570,17 +2570,17 @@ export const CortexAgentsScene: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: '#c084fc', letterSpacing: '0.15em' }}>
+                  <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--ss-violet-bright)', letterSpacing: '0.15em' }}>
                     ★ GUIDANCE // ANTIGRAVITY
                   </span>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#c084fc', boxShadow: '0 0 6px #c084fc' }} />
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-violet-bright)', boxShadow: '0 0 6px var(--ss-violet-bright)' }} />
                 </div>
                 <div style={{ fontSize: 7.5, color: 'rgba(165,243,252,0.65)', fontFamily: MONO, marginTop: 3 }}>
                   Apex Orchestration · 100% Alignment
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5, fontSize: 7, fontFamily: MONO }}>
                   <span style={{ color: 'rgba(192,132,252,0.85)' }}>MODEL: GEMINI 2.5 PRO</span>
-                  <span style={{ color: '#34d399' }}>SINGULARITY</span>
+                  <span style={{ color: 'var(--ss-success)' }}>SINGULARITY</span>
                 </div>
               </div>
 
@@ -2595,17 +2595,17 @@ export const CortexAgentsScene: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: '#38bdf8', letterSpacing: '0.15em' }}>
+                  <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--ss-accent)', letterSpacing: '0.15em' }}>
                     ▲ EXECUTION // BUILDER & DEVIN
                   </span>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#38bdf8', boxShadow: '0 0 6px #38bdf8' }} />
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-accent)', boxShadow: '0 0 6px var(--ss-accent)' }} />
                 </div>
                 <div style={{ fontSize: 7.5, color: 'rgba(165,243,252,0.65)', fontFamily: MONO, marginTop: 3 }}>
                   Code Synthesis · 13/13 Vitest Clean
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5, fontSize: 7, fontFamily: MONO }}>
                   <span style={{ color: 'rgba(56,189,248,0.85)' }}>SPRINT: ACTIVE</span>
-                  <span style={{ color: '#38bdf8' }}>PASSED</span>
+                  <span style={{ color: 'var(--ss-accent)' }}>PASSED</span>
                 </div>
               </div>
 
@@ -2620,17 +2620,17 @@ export const CortexAgentsScene: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: '#67e8f9', letterSpacing: '0.15em' }}>
+                  <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--ss-accent-bright)', letterSpacing: '0.15em' }}>
                     ▼ SECURITY // SENTINEL
                   </span>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#34d399', boxShadow: '0 0 6px #34d399' }} />
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-success)', boxShadow: '0 0 6px var(--ss-success)' }} />
                 </div>
                 <div style={{ fontSize: 7.5, color: 'rgba(165,243,252,0.65)', fontFamily: MONO, marginTop: 3 }}>
                   Zero-Trust Gate · 9ms P50 Latency
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5, fontSize: 7, fontFamily: MONO }}>
                   <span style={{ color: 'rgba(103,232,249,0.85)' }}>INVARIANTS: 100%</span>
-                  <span style={{ color: '#34d399' }}>ARMED</span>
+                  <span style={{ color: 'var(--ss-success)' }}>ARMED</span>
                 </div>
               </div>
 
@@ -2645,17 +2645,17 @@ export const CortexAgentsScene: React.FC = () => {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: '#e879f9', letterSpacing: '0.15em' }}>
+                  <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 700, color: 'var(--ss-fuchsia)', letterSpacing: '0.15em' }}>
                     ► RECON // SCOUT
                   </span>
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#fbbf24', boxShadow: '0 0 6px #fbbf24' }} />
+                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-warning)', boxShadow: '0 0 6px var(--ss-warning)' }} />
                 </div>
                 <div style={{ fontSize: 7.5, color: 'rgba(165,243,252,0.65)', fontFamily: MONO, marginTop: 3 }}>
                   Competitor Radar · {reconList.length || 3} Monitored
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 5, fontSize: 7, fontFamily: MONO }}>
                   <span style={{ color: 'rgba(232,121,249,0.85)' }}>VENTURE INTEL</span>
-                  <span style={{ color: '#fbbf24' }}>STREAMING</span>
+                  <span style={{ color: 'var(--ss-warning)' }}>STREAMING</span>
                 </div>
               </div>
             </div>
@@ -2679,7 +2679,7 @@ export const CortexAgentsScene: React.FC = () => {
             style={{
               width: 32, height: 32, borderRadius: 6,
               background: 'rgba(6,10,24,0.85)', border: '1px solid rgba(192,132,252,0.3)',
-              color: '#c084fc', cursor: 'pointer', fontFamily: MONO, fontSize: 12,
+              color: 'var(--ss-violet-bright)', cursor: 'pointer', fontFamily: MONO, fontSize: 12,
               display: 'flex', alignItems: 'center', justifyContent: 'center',
             }}
           >
@@ -2707,7 +2707,7 @@ export const CortexAgentsScene: React.FC = () => {
                   style={{
                     padding: '3px 8px', borderRadius: 3, border: 'none',
                     background: rightTab === 'strategic' ? 'rgba(192,132,252,0.2)' : 'transparent',
-                    color: rightTab === 'strategic' ? '#e0f2fe' : 'rgba(165,243,252,0.55)',
+                    color: rightTab === 'strategic' ? 'var(--ss-info-pale)' : 'rgba(165,243,252,0.55)',
                     fontFamily: MONO, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.12em',
                     cursor: 'pointer',
                   }}
@@ -2719,7 +2719,7 @@ export const CortexAgentsScene: React.FC = () => {
                   style={{
                     padding: '3px 8px', borderRadius: 3, border: 'none',
                     background: rightTab === 'tasks' ? 'rgba(103,232,249,0.2)' : 'transparent',
-                    color: rightTab === 'tasks' ? '#e0f2fe' : 'rgba(165,243,252,0.55)',
+                    color: rightTab === 'tasks' ? 'var(--ss-info-pale)' : 'rgba(165,243,252,0.55)',
                     fontFamily: MONO, fontSize: 8.5, fontWeight: 700, letterSpacing: '0.12em',
                     cursor: 'pointer',
                   }}
@@ -2749,10 +2749,10 @@ export const CortexAgentsScene: React.FC = () => {
                     borderRadius: 4, padding: '8px 10px',
                   }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <span style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 800, color: '#c084fc', letterSpacing: '0.15em' }}>
+                      <span style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 800, color: 'var(--ss-violet-bright)', letterSpacing: '0.15em' }}>
                         🔮 SCENARIO SIMULATION ARENA
                       </span>
-                      <span style={{ fontSize: 7, fontFamily: MONO, color: '#34d399', background: 'rgba(52,211,153,0.12)', padding: '1px 5px', borderRadius: 8, border: '1px solid rgba(52,211,153,0.3)' }}>
+                      <span style={{ fontSize: 7, fontFamily: MONO, color: 'var(--ss-success)', background: 'rgba(52,211,153,0.12)', padding: '1px 5px', borderRadius: 8, border: '1px solid rgba(52,211,153,0.3)' }}>
                         {simResult?.status?.toUpperCase() || 'CONVERGED'}
                       </span>
                     </div>
@@ -2776,7 +2776,7 @@ export const CortexAgentsScene: React.FC = () => {
                           />
                         </svg>
                         <div style={{ position: 'absolute', textAlign: 'center', fontFamily: MONO }}>
-                          <div style={{ fontSize: 11, fontWeight: 800, color: '#f0f9ff' }}>
+                          <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--ss-info-mist)' }}>
                             {simResult?.consensusScore ?? 85}%
                           </div>
                           <div style={{ fontSize: 5.5, color: 'rgba(165,243,252,0.55)', letterSpacing: '0.05em' }}>CONSENSUS</div>
@@ -2786,22 +2786,22 @@ export const CortexAgentsScene: React.FC = () => {
                       {/* 4 Persona Scores */}
                       <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, fontFamily: MONO, fontSize: 7.5 }}>
                         <div style={{ background: 'rgba(6,10,24,0.6)', padding: '3px 6px', borderRadius: 3, border: '1px solid rgba(192,132,252,0.15)' }}>
-                          <span style={{ color: '#38bdf8' }}>[SEC]</span> {simResult?.personas?.ciso?.score ?? 92}%
+                          <span style={{ color: 'var(--ss-accent)' }}>[SEC]</span> {simResult?.personas?.ciso?.score ?? 92}%
                         </div>
                         <div style={{ background: 'rgba(6,10,24,0.6)', padding: '3px 6px', borderRadius: 3, border: '1px solid rgba(192,132,252,0.15)' }}>
-                          <span style={{ color: '#fb7185' }}>[RED]</span> {simResult?.personas?.adversary?.score ?? 78}%
+                          <span style={{ color: 'var(--ss-rose)' }}>[RED]</span> {simResult?.personas?.adversary?.score ?? 78}%
                         </div>
                         <div style={{ background: 'rgba(6,10,24,0.6)', padding: '3px 6px', borderRadius: 3, border: '1px solid rgba(192,132,252,0.15)' }}>
-                          <span style={{ color: '#34d399' }}>[USER]</span> {simResult?.personas?.pragmatist?.score ?? 85}%
+                          <span style={{ color: 'var(--ss-success)' }}>[USER]</span> {simResult?.personas?.pragmatist?.score ?? 85}%
                         </div>
                         <div style={{ background: 'rgba(6,10,24,0.6)', padding: '3px 6px', borderRadius: 3, border: '1px solid rgba(192,132,252,0.15)' }}>
-                          <span style={{ color: '#fbbf24' }}>[ROI]</span> {simResult?.personas?.buyer?.score ?? 94}%
+                          <span style={{ color: 'var(--ss-warning)' }}>[ROI]</span> {simResult?.personas?.buyer?.score ?? 94}%
                         </div>
                       </div>
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: 7, fontFamily: MONO, color: '#34d399' }}>
+                      <span style={{ fontSize: 7, fontFamily: MONO, color: 'var(--ss-success)' }}>
                         ✓ {(simResult?.preFlightMitigations || []).length || 3} PRE-FLIGHT MITIGATIONS VERIFIED
                       </span>
                       <button
@@ -2810,7 +2810,7 @@ export const CortexAgentsScene: React.FC = () => {
                         style={{
                           background: simRunning ? 'rgba(192,132,252,0.15)' : 'rgba(192,132,252,0.25)',
                           border: '1px solid rgba(192,132,252,0.5)',
-                          borderRadius: 3, color: '#e0f2fe', fontFamily: MONO, fontSize: 7.5,
+                          borderRadius: 3, color: 'var(--ss-info-pale)', fontFamily: MONO, fontSize: 7.5,
                           fontWeight: 700, padding: '3px 8px', cursor: simRunning ? 'wait' : 'pointer',
                         }}
                       >
@@ -2825,10 +2825,10 @@ export const CortexAgentsScene: React.FC = () => {
                     borderRadius: 4, padding: '8px 10px',
                   }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                      <span style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 800, color: '#fbbf24', letterSpacing: '0.15em' }}>
+                      <span style={{ fontFamily: MONO, fontSize: 8.5, fontWeight: 800, color: 'var(--ss-warning)', letterSpacing: '0.15em' }}>
                         🎯 COMPETITOR RECON RADAR
                       </span>
-                      <span style={{ fontSize: 7, fontFamily: MONO, color: '#fbbf24', background: 'rgba(251,191,36,0.12)', padding: '1px 5px', borderRadius: 8, border: '1px solid rgba(251,191,36,0.3)' }}>
+                      <span style={{ fontSize: 7, fontFamily: MONO, color: 'var(--ss-warning)', background: 'rgba(251,191,36,0.12)', padding: '1px 5px', borderRadius: 8, border: '1px solid rgba(251,191,36,0.3)' }}>
                         {reconList.length || 3} MONITORED
                       </span>
                     </div>
@@ -2853,7 +2853,7 @@ export const CortexAgentsScene: React.FC = () => {
                     </div>
 
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span style={{ fontSize: 7, fontFamily: MONO, color: '#fbbf24' }}>
+                      <span style={{ fontSize: 7, fontFamily: MONO, color: 'var(--ss-warning)' }}>
                         AUTONOMOUS SCRAPING · WAYBACK DIFFS
                       </span>
                       <button
@@ -2933,8 +2933,8 @@ export const CortexAgentsScene: React.FC = () => {
         {/* Left Info */}
         <div style={{ display: 'flex', flexDirection: 'column', minWidth: narrow ? 120 : 180 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ color: '#c084fc', fontSize: 10 }}>🎬</span>
-            <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 800, letterSpacing: '0.18em', color: '#f0f9ff' }}>
+            <span style={{ color: 'var(--ss-violet-bright)', fontSize: 10 }}>🎬</span>
+            <span style={{ fontFamily: MONO, fontSize: 9, fontWeight: 800, letterSpacing: '0.18em', color: 'var(--ss-info-mist)' }}>
               SPRINT REEL ENGINE
             </span>
           </div>
@@ -2964,7 +2964,7 @@ export const CortexAgentsScene: React.FC = () => {
                   flex: 1, padding: '4px 6px', borderRadius: 3,
                   background: activeShot === s.shot ? 'rgba(192,132,252,0.25)' : 'rgba(103,232,249,0.06)',
                   border: `1px solid ${activeShot === s.shot ? 'rgba(192,132,252,0.7)' : 'rgba(103,232,249,0.22)'}`,
-                  color: activeShot === s.shot ? '#f0f9ff' : 'rgba(165,243,252,0.75)',
+                  color: activeShot === s.shot ? 'var(--ss-info-mist)' : 'rgba(165,243,252,0.75)',
                   fontFamily: MONO, fontSize: 7.5, fontWeight: 700, letterSpacing: '0.08em',
                   cursor: 'pointer', textAlign: 'center', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
                   boxShadow: activeShot === s.shot ? '0 0 10px rgba(192,132,252,0.4)' : 'none',
@@ -2981,7 +2981,7 @@ export const CortexAgentsScene: React.FC = () => {
             <div style={{
               width: `${((activeShot + 1) / 4) * 100}%`,
               height: '100%',
-              background: 'linear-gradient(90deg, #38bdf8, #c084fc)',
+              background: 'linear-gradient(90deg, var(--ss-accent), var(--ss-violet-bright))',
               boxShadow: '0 0 8px rgba(192,132,252,0.8)',
               transition: 'width 0.3s ease',
             }} />
@@ -2992,7 +2992,7 @@ export const CortexAgentsScene: React.FC = () => {
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0 }}>
           {reelExportedNote && (
             <div style={{
-              fontFamily: MONO, fontSize: 7.5, color: '#34d399', letterSpacing: '0.08em',
+              fontFamily: MONO, fontSize: 7.5, color: 'var(--ss-success)', letterSpacing: '0.08em',
               background: 'rgba(52,211,153,0.15)', border: '1px solid rgba(52,211,153,0.4)',
               padding: '4px 8px', borderRadius: 3,
             }}>
@@ -3009,7 +3009,7 @@ export const CortexAgentsScene: React.FC = () => {
               padding: '6px 14px', borderRadius: 4,
               background: 'linear-gradient(90deg, rgba(192,132,252,0.35) 0%, rgba(56,189,248,0.35) 100%)',
               border: '1px solid rgba(192,132,252,0.7)',
-              color: '#ffffff', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, letterSpacing: '0.15em',
+              color: 'var(--ss-white)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, letterSpacing: '0.15em',
               cursor: 'pointer', boxShadow: '0 0 16px rgba(192,132,252,0.4)',
               display: 'flex', alignItems: 'center', gap: 6,
               transition: 'all 0.15s',
@@ -3063,7 +3063,7 @@ export const CortexAgentsScene: React.FC = () => {
                 transition: 'all 0.2s',
               }}
             >
-              <span style={{ width: 5, height: 5, borderRadius: '50%', background: a.status === 'working' ? col : '#f87171', boxShadow: `0 0 6px ${col}` }} />
+              <span style={{ width: 5, height: 5, borderRadius: '50%', background: a.status === 'working' ? col : 'var(--ss-danger)', boxShadow: `0 0 6px ${col}` }} />
               <span style={{ color: col, fontWeight: 700, letterSpacing: '0.1em' }}>{a.name.toUpperCase()}</span>
               <span style={{ color: 'rgba(148,233,255,0.7)' }}>{activeTask?.status === 'queued' ? 'QUEUED' : `${pct}%`}</span>
             </div>
@@ -3086,7 +3086,7 @@ export const CortexAgentsScene: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
               <span style={{ fontSize: 9, letterSpacing: '0.24em', color: col, fontFamily: MONO, fontWeight: 700 }}>{a.name}</span>
               <span style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 8, color: DIM, fontFamily: MONO }}>
-                <span style={{ width: 5, height: 5, borderRadius: '50%', background: a.status === 'working' ? col : a.status === 'error' ? '#f87171' : 'rgba(148,163,184,0.4)', boxShadow: a.status === 'working' ? `0 0 6px ${col}` : 'none' }} />
+                <span style={{ width: 5, height: 5, borderRadius: '50%', background: a.status === 'working' ? col : a.status === 'error' ? 'var(--ss-danger)' : 'rgba(148,163,184,0.4)', boxShadow: a.status === 'working' ? `0 0 6px ${col}` : 'none' }} />
                 {a.status.toUpperCase()}
               </span>
             </div>
@@ -3172,12 +3172,12 @@ export const CortexAgentsScene: React.FC = () => {
               }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span style={{ color: shot.accent, fontSize: 12 }}>🎬</span>
-                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.18em', color: '#f0f9ff' }}>
+                  <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: '0.18em', color: 'var(--ss-info-mist)' }}>
                     SHOTCRAFT INSPECTOR // {shot.title}
                   </span>
                   <span style={{
                     fontSize: 7.5, padding: '1px 6px', borderRadius: 10,
-                    background: 'rgba(56,189,248,0.15)', color: '#38bdf8', border: '1px solid rgba(56,189,248,0.3)',
+                    background: 'rgba(56,189,248,0.15)', color: 'var(--ss-accent)', border: '1px solid rgba(56,189,248,0.3)',
                   }}>
                     {shot.timeRange}
                   </span>
@@ -3230,9 +3230,9 @@ export const CortexAgentsScene: React.FC = () => {
                           display: 'flex', alignItems: 'center', justifyContent: 'center',
                           boxShadow: `0 0 20px ${shot.accent}66`,
                         }}>
-                          <span style={{ width: 14, height: 14, borderRadius: '50%', background: '#ffffff', boxShadow: '0 0 10px #ffffff' }} />
+                          <span style={{ width: 14, height: 14, borderRadius: '50%', background: 'var(--ss-white)', boxShadow: '0 0 10px var(--ss-white)' }} />
                         </div>
-                        <div style={{ fontSize: 9, fontWeight: 700, color: '#f0f9ff', letterSpacing: '0.12em' }}>
+                        <div style={{ fontSize: 9, fontWeight: 700, color: 'var(--ss-info-mist)', letterSpacing: '0.12em' }}>
                           VOLUMETRIC REVEAL // QUANTUM SINGULARITY CORE
                         </div>
                       </div>
@@ -3243,7 +3243,7 @@ export const CortexAgentsScene: React.FC = () => {
                           <div key={i} style={{
                             padding: '6px 10px', borderRadius: 3,
                             background: 'rgba(6,10,24,0.85)', border: '1px solid rgba(52,211,153,0.5)',
-                            color: '#34d399', fontSize: 8, fontWeight: 800, letterSpacing: '0.1em',
+                            color: 'var(--ss-success)', fontSize: 8, fontWeight: 800, letterSpacing: '0.1em',
                             boxShadow: '0 0 12px rgba(52,211,153,0.25)',
                           }}>
                             {metric}
@@ -3253,11 +3253,11 @@ export const CortexAgentsScene: React.FC = () => {
                     )}
                     {shot.id === 2 && (
                       <div style={{ display: 'flex', width: '80%', height: 60, borderRadius: 3, overflow: 'hidden', border: '1px solid rgba(232,121,249,0.5)' }}>
-                        <div style={{ flex: 1, background: 'rgba(20,10,30,0.8)', padding: 6, fontSize: 7, color: '#e879f9', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <div style={{ flex: 1, background: 'rgba(20,10,30,0.8)', padding: 6, fontSize: 7, color: 'var(--ss-fuchsia)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                           TERMINAL DIFF [BEFORE]
                         </div>
-                        <div style={{ width: 2, background: '#ffffff', boxShadow: '0 0 8px #ffffff' }} />
-                        <div style={{ flex: 1, background: 'rgba(10,30,25,0.8)', padding: 6, fontSize: 7, color: '#34d399', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <div style={{ width: 2, background: 'var(--ss-white)', boxShadow: '0 0 8px var(--ss-white)' }} />
+                        <div style={{ flex: 1, background: 'rgba(10,30,25,0.8)', padding: 6, fontSize: 7, color: 'var(--ss-success)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
                           FOUNDRY 3D [AFTER]
                         </div>
                       </div>
@@ -3267,7 +3267,7 @@ export const CortexAgentsScene: React.FC = () => {
                         <div style={{ fontSize: 13, fontWeight: 800, color: '#fef08a', letterSpacing: '0.3em', textShadow: '0 0 16px rgba(251,191,36,0.6)' }}>
                           CORTEX // NEXUS FOUNDRY
                         </div>
-                        <div style={{ fontSize: 8, color: '#fbbf24', letterSpacing: '0.15em' }}>
+                        <div style={{ fontSize: 8, color: 'var(--ss-warning)', letterSpacing: '0.15em' }}>
                           MISSION LOCKUP · 120 BPM BEAT DROP
                         </div>
                       </div>
@@ -3332,7 +3332,7 @@ export const CortexAgentsScene: React.FC = () => {
                     style={{
                       padding: '4px 10px', borderRadius: 3,
                       background: 'rgba(103,232,249,0.1)', border: '1px solid rgba(103,232,249,0.3)',
-                      color: '#e0f2fe', fontFamily: MONO, fontSize: 8, cursor: 'pointer',
+                      color: 'var(--ss-info-pale)', fontFamily: MONO, fontSize: 8, cursor: 'pointer',
                     }}
                   >
                     ‹ PREV SHOT
@@ -3347,7 +3347,7 @@ export const CortexAgentsScene: React.FC = () => {
                     style={{
                       padding: '4px 10px', borderRadius: 3,
                       background: 'rgba(103,232,249,0.1)', border: '1px solid rgba(103,232,249,0.3)',
-                      color: '#e0f2fe', fontFamily: MONO, fontSize: 8, cursor: 'pointer',
+                      color: 'var(--ss-info-pale)', fontFamily: MONO, fontSize: 8, cursor: 'pointer',
                     }}
                   >
                     NEXT SHOT ›
@@ -3362,7 +3362,7 @@ export const CortexAgentsScene: React.FC = () => {
                     padding: '5px 14px', borderRadius: 3,
                     background: previewPlaying ? 'rgba(52,211,153,0.3)' : `linear-gradient(90deg, ${shot.accent}44, ${shot.accent}88)`,
                     border: `1px solid ${shot.accent}`,
-                    color: '#ffffff', fontFamily: MONO, fontSize: 8.5, fontWeight: 800,
+                    color: 'var(--ss-white)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800,
                     cursor: 'pointer', boxShadow: `0 0 14px ${shot.accent}44`,
                   }}
                 >
@@ -3405,13 +3405,13 @@ export const CortexAgentsScene: React.FC = () => {
               background: 'rgba(192,132,252,0.06)',
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ color: '#c084fc', fontSize: 13 }}>🚀</span>
-                <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.2em', color: '#f0f9ff' }}>
+                <span style={{ color: 'var(--ss-violet-bright)', fontSize: 13 }}>🚀</span>
+                <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '0.2em', color: 'var(--ss-info-mist)' }}>
                   REMOTION 4K CINEMATIC SPRINT REEL ENGINE
                 </span>
                 <span style={{
                   fontSize: 7.5, padding: '1px 6px', borderRadius: 10,
-                  background: 'rgba(52,211,153,0.15)', color: '#34d399', border: '1px solid rgba(52,211,153,0.3)',
+                  background: 'rgba(52,211,153,0.15)', color: 'var(--ss-success)', border: '1px solid rgba(52,211,153,0.3)',
                 }}>
                   60 FPS DETERMINISTIC
                 </span>
@@ -3436,15 +3436,15 @@ export const CortexAgentsScene: React.FC = () => {
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 8 }}>
                   <span style={{ color: 'rgba(165,243,252,0.6)' }}>MANIFEST ID:</span>
-                  <span style={{ color: '#c084fc', fontWeight: 700 }}>{sprintReel?.id || 'reel-mwnpz2nh'}</span>
+                  <span style={{ color: 'var(--ss-violet-bright)', fontWeight: 700 }}>{sprintReel?.id || 'reel-mwnpz2nh'}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, fontSize: 8 }}>
                   <span style={{ color: 'rgba(165,243,252,0.6)' }}>TARGET COMPOSITION:</span>
-                  <span style={{ color: '#f0f9ff', fontWeight: 600 }}>CortexSprintReel (15.00s · 900 Frames @ 60fps)</span>
+                  <span style={{ color: 'var(--ss-info-mist)', fontWeight: 600 }}>CortexSprintReel (15.00s · 900 Frames @ 60fps)</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 8 }}>
                   <span style={{ color: 'rgba(165,243,252,0.6)' }}>AUDIO STEM SYNC:</span>
-                  <span style={{ color: '#38bdf8' }}>Cybernetic Horizon (120 BPM Transient Grid) · Cartesia-Sonic TTS</span>
+                  <span style={{ color: 'var(--ss-accent)' }}>Cybernetic Horizon (120 BPM Transient Grid) · Cartesia-Sonic TTS</span>
                 </div>
               </div>
 
@@ -3477,22 +3477,22 @@ export const CortexAgentsScene: React.FC = () => {
                 borderRadius: 4, padding: '12px',
               }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, fontSize: 8.5 }}>
-                  <span style={{ color: '#e0f2fe', fontWeight: 700 }}>
+                  <span style={{ color: 'var(--ss-info-pale)', fontWeight: 700 }}>
                     {isRendering ? '⚡ RENDERING 4K FRAMES...' : renderComplete ? '✓ 4K CINEMATIC MP4 READY' : 'REMOTION PIPELINE STANDBY'}
                   </span>
-                  <span style={{ color: renderComplete ? '#34d399' : '#38bdf8', fontWeight: 800 }}>
+                  <span style={{ color: renderComplete ? 'var(--ss-success)' : 'var(--ss-accent)', fontWeight: 800 }}>
                     {renderProgress}%
                   </span>
                 </div>
                 <div style={{ height: 6, background: 'rgba(103,232,249,0.1)', borderRadius: 3, overflow: 'hidden', marginBottom: 8 }}>
                   <div style={{
                     height: '100%', width: `${renderProgress}%`,
-                    background: 'linear-gradient(90deg, #38bdf8, #c084fc)',
+                    background: 'linear-gradient(90deg, var(--ss-accent), var(--ss-violet-bright))',
                     boxShadow: '0 0 12px rgba(192,132,252,0.8)',
                     transition: 'width 0.4s ease',
                   }} />
                 </div>
-                <div style={{ fontSize: 7.5, color: renderComplete ? '#34d399' : 'rgba(165,243,252,0.65)' }}>
+                <div style={{ fontSize: 7.5, color: renderComplete ? 'var(--ss-success)' : 'rgba(165,243,252,0.65)' }}>
                   {renderStage || 'Click Start Render to compile Remotion frames into broadcast-ready MP4.'}
                 </div>
               </div>
@@ -3513,7 +3513,7 @@ export const CortexAgentsScene: React.FC = () => {
                   }}
                   style={{
                     background: 'rgba(192,132,252,0.15)', border: '1px solid rgba(192,132,252,0.4)',
-                    color: '#c084fc', fontFamily: MONO, fontSize: 7.5, padding: '2px 8px', borderRadius: 3, cursor: 'pointer',
+                    color: 'var(--ss-violet-bright)', fontFamily: MONO, fontSize: 7.5, padding: '2px 8px', borderRadius: 3, cursor: 'pointer',
                   }}
                 >
                   {cliCopied ? '✓ COPIED' : '📋 COPY'}
@@ -3544,8 +3544,8 @@ export const CortexAgentsScene: React.FC = () => {
                     download="cortex-sprint-reel-briefing.png"
                     style={{
                       textDecoration: 'none', padding: '6px 14px', borderRadius: 4,
-                      background: 'rgba(52,211,153,0.2)', border: '1px solid #34d399',
-                      color: '#34d399', fontFamily: MONO, fontSize: 8.5, fontWeight: 800,
+                      background: 'rgba(52,211,153,0.2)', border: '1px solid var(--ss-success)',
+                      color: 'var(--ss-success)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800,
                       display: 'flex', alignItems: 'center', gap: 6,
                     }}
                   >
@@ -3558,9 +3558,9 @@ export const CortexAgentsScene: React.FC = () => {
                   disabled={isRendering}
                   style={{
                     padding: '7px 18px', borderRadius: 4,
-                    background: isRendering ? 'rgba(192,132,252,0.2)' : 'linear-gradient(90deg, #c084fc, #38bdf8)',
-                    border: '1px solid #c084fc',
-                    color: '#ffffff', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, letterSpacing: '0.12em',
+                    background: isRendering ? 'rgba(192,132,252,0.2)' : 'linear-gradient(90deg, var(--ss-violet-bright), var(--ss-accent))',
+                    border: '1px solid var(--ss-violet-bright)',
+                    color: 'var(--ss-white)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, letterSpacing: '0.12em',
                     cursor: isRendering ? 'wait' : 'pointer', boxShadow: '0 0 16px rgba(192,132,252,0.4)',
                   }}
                 >
