@@ -119,7 +119,7 @@ export function ProjectFilterDropdown({ className }: { className?: string }) {
                     if (p?.id) select(p.id);
                   }}
                 >
-                  <input
+                  <input aria-label="Filter name"
                     autoFocus
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}

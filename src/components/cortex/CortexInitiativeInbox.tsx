@@ -144,7 +144,7 @@ function ProposalCard({ p }: { p: ProactiveProposal }) {
             </pre>
           )}
           <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center' }}>
-            <input
+            <input aria-label="Confirmation text"
               value={confirmText}
               onChange={e => setConfirmText(e.target.value)}
               placeholder='type ACCEPT'

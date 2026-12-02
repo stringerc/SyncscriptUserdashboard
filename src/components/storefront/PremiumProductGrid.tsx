@@ -246,7 +246,7 @@ export function PremiumProductGrid({ initialTier, featured, limit, className }: 
           >
             <path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
           </svg>
-          <input
+          <input aria-label="Search products"
             type="search"
             placeholder="Search products... (name, tags, description)"
             value={searchQuery}

@@ -76,7 +76,7 @@ export function ProductGrid({ initialTier, featured, limit }: ProductGridProps) 
       
       {/* Search */}
       <div className="relative max-w-md">
-        <input
+        <input aria-label="Search products"
           type="search"
           placeholder="Search products... (name, tags, description)"
           value={searchQuery}

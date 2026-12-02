@@ -450,7 +450,7 @@ export function DailyOpsModal({ isOpen, onClose }: DailyOpsModalProps) {
 
                       {/* Input */}
                       <div className="flex gap-2">
-                        <input
+                        <input aria-label="Daily note"
                           value={noteInput}
                           onChange={(e) => setNoteInput(e.target.value)}
                           onKeyDown={(e) => e.key === 'Enter' && handleAddNote()}
@@ -519,7 +519,7 @@ export function DailyOpsModal({ isOpen, onClose }: DailyOpsModalProps) {
                           What I accomplished today
                         </p>
                         <div className={`flex gap-2 transition-all duration-300 ${debriefSaved || isSaving ? 'opacity-40 pointer-events-none' : ''}`}>
-                          <input
+                          <input aria-label="Today's win"
                             value={winInput}
                             onChange={(e) => setWinInput(e.target.value)}
                             onKeyDown={(e) => e.key === 'Enter' && handleAddWin()}

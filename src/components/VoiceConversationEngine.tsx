@@ -1484,7 +1484,7 @@ export function VoiceConversationEngine({
             className="px-3 pb-2"
           >
             <div className="flex gap-2">
-              <input
+              <input aria-label="Message"
                 type="text"
                 value={textInput}
                 onChange={(e) => setTextInput(e.target.value)}

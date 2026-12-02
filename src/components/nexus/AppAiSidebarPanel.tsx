@@ -224,7 +224,7 @@ function ProjectsTab({
           }}
           className="flex gap-1 px-2 py-2 border-b border-gray-800/80"
         >
-          <input
+          <input aria-label="Name"
             autoFocus
             value={newName}
             onChange={(e) => setNewName(e.target.value)}

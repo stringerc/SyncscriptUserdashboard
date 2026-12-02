@@ -731,7 +731,7 @@ function CortexChatDrawerInner({ open, onClose, payload, onSubmitText }: CortexC
         flexShrink: 0,
         pointerEvents: 'auto',
       }}>
-        <input
+        <input aria-label="Chat message"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter') submitDraft(); }}

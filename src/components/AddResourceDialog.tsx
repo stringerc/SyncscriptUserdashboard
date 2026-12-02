@@ -194,7 +194,7 @@ export function AddResourceDialog({
             <div className="space-y-4">
               <div>
                 <label className="text-sm text-gray-400 mb-2 block">Link Name</label>
-                <input
+                <input aria-label="Resource name"
                   type="text"
                   value={linkName}
                   onChange={(e) => setLinkName(e.target.value)}
@@ -205,7 +205,7 @@ export function AddResourceDialog({
               </div>
               <div>
                 <label className="text-sm text-gray-400 mb-2 block">URL</label>
-                <input
+                <input aria-label="Resource URL"
                   type="url"
                   value={linkUrl}
                   onChange={(e) => setLinkUrl(e.target.value)}

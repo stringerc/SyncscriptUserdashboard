@@ -2391,7 +2391,7 @@ export default function CortexVisualizerPage() {
             >
               {innerRecording ? '⏺' : '🎙'}
             </button>
-            <input
+            <input aria-label="Message to inner voice"
               value={innerInput}
               onChange={(e) => setInnerInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') sendInnerText(); }}

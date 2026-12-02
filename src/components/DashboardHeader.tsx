@@ -513,7 +513,7 @@ export function DashboardHeader({ isAIInsightsOpen, onToggleAIInsights }: Dashbo
         <div className="flex-1 relative min-w-0" ref={searchRef}>
           <form onSubmit={handleSearchSubmit}>
             <Lock className="absolute left-2 sm:left-3 top-1/2 transform -translate-y-1/2 text-gray-500 w-4 h-4 pointer-events-none" />
-            <input
+            <input aria-label="Search"
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}

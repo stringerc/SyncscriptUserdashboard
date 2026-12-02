@@ -703,7 +703,7 @@ export function EmailHubPage() {
                 <TabsTrigger value="sent" className="gap-1.5"><Send className="w-3.5 h-3.5" />Sent</TabsTrigger>
               </TabsList>
             </Tabs>
-            <input
+            <input aria-label="Search email"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void fetchMessages()}
@@ -860,13 +860,13 @@ export function EmailHubPage() {
                         )}
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        <input
+                        <input aria-label="Reply to"
                           value={replyTo}
                           onChange={(e) => setReplyTo(e.target.value)}
                           placeholder="Recipient email"
                           className="bg-[#12151b] border border-gray-700 rounded-md px-3 py-2 text-xs text-white"
                         />
-                        <input
+                        <input aria-label="Reply subject"
                           value={replySubject}
                           onChange={(e) => setReplySubject(e.target.value)}
                           placeholder="Subject"
@@ -1066,7 +1066,7 @@ export function EmailHubPage() {
           </div>
           <div className="flex items-center gap-2">
             <label className="text-xs text-gray-400">Retention days</label>
-            <input
+            <input aria-label="Retention days"
               type="number"
               min={1}
               max={365}

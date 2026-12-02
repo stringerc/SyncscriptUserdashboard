@@ -51,7 +51,7 @@ export const RevenueCalculator: React.FC<RevenueCalculatorProps> = ({ onRevenueC
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Monthly Visitors
           </label>
-          <input
+          <input aria-label="Monthly visitors"
             type="number"
             value={visitors}
             onChange={(e) => setVisitors(Number(e.target.value))}
@@ -63,7 +63,7 @@ export const RevenueCalculator: React.FC<RevenueCalculatorProps> = ({ onRevenueC
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Conversion Rate (%)
           </label>
-          <input
+          <input aria-label="Conversion rate percent"
             type="number"
             step="0.1"
             value={conversionRate}
@@ -76,7 +76,7 @@ export const RevenueCalculator: React.FC<RevenueCalculatorProps> = ({ onRevenueC
           <label className="block text-sm font-medium text-gray-700 mb-2">
             Monthly Price ($)
           </label>
-          <input
+          <input aria-label="Price"
             type="number"
             step="5"
             value={price}

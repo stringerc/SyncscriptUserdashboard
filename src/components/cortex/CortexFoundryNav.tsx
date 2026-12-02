@@ -2315,7 +2315,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               </div>
               {roomCreateOpen && (
                 <div style={{ border: '1px solid rgba(251,191,36,0.25)', borderRadius: 4, padding: '8px 10px', marginBottom: 8, background: 'rgba(251,191,36,0.04)' }}>
-                  <input
+                  <input aria-label="Room name"
                     value={newRoomName} onChange={(e) => setNewRoomName(e.target.value)}
                     placeholder="room name"
                     style={{ width: '100%', background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, color: INK, fontFamily: MONO, fontSize: 10, padding: '4px 8px', marginBottom: 6, outline: 'none' }}
@@ -2365,7 +2365,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               {/* Composer */}
               {activeRoomId && (
                 <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-                  <input
+                  <input aria-label="Room message"
                     value={roomDraft}
                     onChange={(e) => setRoomDraft(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); postRoomMessage(); } }}
@@ -2616,14 +2616,14 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             {/* New campaign — registry entry only; publishing stays Hard-lane */}
             <div style={{ borderTop: '1px solid rgba(148,163,184,0.12)', marginTop: 8, paddingTop: 8 }}>
               <div style={{ fontSize: 8.5, fontWeight: 800, letterSpacing: '0.18em', color: 'var(--ss-text-secondary)', marginBottom: 5 }}>NEW CAMPAIGN</div>
-              <input value={campForm.name} onChange={(e) => setCampForm({ ...campForm, name: e.target.value })} placeholder="Campaign name"
+              <input aria-label="Campaign name" value={campForm.name} onChange={(e) => setCampForm({ ...campForm, name: e.target.value })} placeholder="Campaign name"
                 style={{ width: '100%', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: INK, fontFamily: MONO, fontSize: 9.5, padding: '4px 7px', borderRadius: 2, marginBottom: 4, boxSizing: 'border-box' }} />
-              <input value={campForm.productUrl} onChange={(e) => setCampForm({ ...campForm, productUrl: e.target.value })} placeholder="Product URL (gumroad etc.)"
+              <input aria-label="Product URL" value={campForm.productUrl} onChange={(e) => setCampForm({ ...campForm, productUrl: e.target.value })} placeholder="Product URL (gumroad etc.)"
                 style={{ width: '100%', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: INK, fontFamily: MONO, fontSize: 9.5, padding: '4px 7px', borderRadius: 2, marginBottom: 4, boxSizing: 'border-box' }} />
               <div style={{ display: 'flex', gap: 4 }}>
-                <input value={campForm.price} onChange={(e) => setCampForm({ ...campForm, price: e.target.value })} placeholder="Price"
+                <input aria-label="Price" value={campForm.price} onChange={(e) => setCampForm({ ...campForm, price: e.target.value })} placeholder="Price"
                   style={{ flex: 1, background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: INK, fontFamily: MONO, fontSize: 9.5, padding: '4px 7px', borderRadius: 2, boxSizing: 'border-box' }} />
-                <input value={campForm.niche} onChange={(e) => setCampForm({ ...campForm, niche: e.target.value })} placeholder="Niche"
+                <input aria-label="Campaign niche" value={campForm.niche} onChange={(e) => setCampForm({ ...campForm, niche: e.target.value })} placeholder="Niche"
                   style={{ flex: 2, background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: INK, fontFamily: MONO, fontSize: 9.5, padding: '4px 7px', borderRadius: 2, boxSizing: 'border-box' }} />
               </div>
               <button
@@ -3017,18 +3017,18 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
               </div>
               {/* Schedule + budget controls */}
               <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
-                <input value={ventureSchedInput} onChange={(e) => setVentureSchedInput(e.target.value)} placeholder="cycle min (60+)"
+                <input aria-label="Cycle minutes" value={ventureSchedInput} onChange={(e) => setVentureSchedInput(e.target.value)} placeholder="cycle min (60+)"
                   style={{ width: 90, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(56,189,248,0.35)', color: INK, fontFamily: MONO, fontSize: 9, padding: '2px 6px', borderRadius: 2, outline: 'none' }} />
                 <button onClick={() => { const m = parseInt(ventureSchedInput, 10); if (m >= 60) { updateVentureField(vc.id, { scheduleMinutes: m }); setVentureSchedInput(''); } }}
                   style={{ background: 'rgba(56,189,248,0.12)', border: '1px solid var(--ss-accent)', color: 'var(--ss-accent-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET SCHEDULE</button>
                 {vc.scheduleMinutes ? <button onClick={() => updateVentureField(vc.id, { scheduleMinutes: 0 })}
                   style={{ background: 'none', border: '1px solid rgba(148,163,184,0.3)', color: DIM, fontFamily: MONO, fontSize: 8.5, padding: '2px 8px', borderRadius: 2, cursor: 'pointer' }}>CLEAR</button> : null}
                 <span style={{ width: 8 }} />
-                <input value={ventureBudgetInput} onChange={(e) => setVentureBudgetInput(e.target.value)} placeholder="cycles/day cap"
+                <input aria-label="Cycles per day cap" value={ventureBudgetInput} onChange={(e) => setVentureBudgetInput(e.target.value)} placeholder="cycles/day cap"
                   style={{ width: 90, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(167,139,250,0.35)', color: INK, fontFamily: MONO, fontSize: 9, padding: '2px 6px', borderRadius: 2, outline: 'none' }} />
                 <button onClick={() => { const b = parseInt(ventureBudgetInput, 10); if (b > 0) { updateVentureField(vc.id, { budgetPerDay: b }); setVentureBudgetInput(''); } }}
                   style={{ background: 'rgba(167,139,250,0.12)', border: '1px solid var(--ss-violet)', color: 'var(--ss-violet-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET CYCLE CAP</button>
-                <input value={ventureTaskBudgetInput} onChange={(e) => setVentureTaskBudgetInput(e.target.value)} placeholder="tasks/day cap"
+                <input aria-label="Tasks per day cap" value={ventureTaskBudgetInput} onChange={(e) => setVentureTaskBudgetInput(e.target.value)} placeholder="tasks/day cap"
                   style={{ width: 90, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(52,211,153,0.35)', color: INK, fontFamily: MONO, fontSize: 9, padding: '2px 6px', borderRadius: 2, outline: 'none' }} />
                 <button onClick={() => { const b = parseInt(ventureTaskBudgetInput, 10); if (b > 0) { updateVentureField(vc.id, { taskBudgetPerDay: b }); setVentureTaskBudgetInput(''); } }}
                   style={{ background: 'rgba(52,211,153,0.12)', border: '1px solid var(--ss-success)', color: 'var(--ss-success-light)', fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '2px 8px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.08em' }}>SET TASK CAP</button>
@@ -3331,16 +3331,16 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                             {/* NEW CAMPAIGN — registry write, draft status */}
                             <div style={{ border: '1px solid rgba(52,211,153,0.3)', borderRadius: 3, padding: '6px 8px', marginBottom: 6, background: 'rgba(52,211,153,0.03)' }}>
                               <div style={{ fontSize: 8, fontWeight: 800, letterSpacing: '0.18em', color: 'var(--ss-success)', marginBottom: 4 }}>+ NEW CAMPAIGN</div>
-                              <input value={campForm.name} onChange={(e) => setCampForm(f => ({ ...f, name: e.target.value }))} placeholder="campaign name…"
+                              <input aria-label="Campaign name" value={campForm.name} onChange={(e) => setCampForm(f => ({ ...f, name: e.target.value }))} placeholder="campaign name…"
                                 style={{ width: '100%', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(52,211,153,0.3)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none', marginBottom: 4, boxSizing: 'border-box' }} />
-                              <input value={campForm.productUrl} onChange={(e) => setCampForm(f => ({ ...f, productUrl: e.target.value }))} placeholder="product URL (gumroad /l/…)"
+                              <input aria-label="Product URL" value={campForm.productUrl} onChange={(e) => setCampForm(f => ({ ...f, productUrl: e.target.value }))} placeholder="product URL (gumroad /l/…)"
                                 style={{ width: '100%', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(52,211,153,0.3)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none', marginBottom: 4, boxSizing: 'border-box' }} />
                               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                                <input value={campForm.product} onChange={(e) => setCampForm(f => ({ ...f, product: e.target.value }))} placeholder="product name"
+                                <input aria-label="Product name" value={campForm.product} onChange={(e) => setCampForm(f => ({ ...f, product: e.target.value }))} placeholder="product name"
                                   style={{ flex: '1 1 120px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none' }} />
-                                <input value={campForm.price} onChange={(e) => setCampForm(f => ({ ...f, price: e.target.value }))} placeholder="price"
+                                <input aria-label="Price" value={campForm.price} onChange={(e) => setCampForm(f => ({ ...f, price: e.target.value }))} placeholder="price"
                                   style={{ width: 56, background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none' }} />
-                                <input value={campForm.niche} onChange={(e) => setCampForm(f => ({ ...f, niche: e.target.value }))} placeholder="niche"
+                                <input aria-label="Campaign niche" value={campForm.niche} onChange={(e) => setCampForm(f => ({ ...f, niche: e.target.value }))} placeholder="niche"
                                   style={{ flex: '1 1 100px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: INK, fontFamily: MONO, fontSize: 9, padding: '3px 7px', borderRadius: 2, outline: 'none' }} />
                                 <button disabled={campBusy || !campForm.name.trim() || !campForm.productUrl.trim()}
                                   onClick={async () => {
@@ -3397,7 +3397,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                         {[['clicks', 'CLICKS'], ['sales', 'SALES'], ['upsells', 'UPSELLS']].map(([k, lbl]) => (
                                           <span key={k} style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
                                             <span style={{ fontSize: 8, color: DIM }}>{lbl}</span>
-                                            <input value={(me as any)[k]} onChange={(e) => setMe({ [k]: e.target.value })} placeholder={m[k] ?? '—'}
+                                            <input aria-label={`Campaign metric ${lbl}`} value={(me as any)[k]} onChange={(e) => setMe({ [k]: e.target.value })} placeholder={m[k] ?? '—'}
                                               style={{ width: 44, background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(56,189,248,0.3)', color: INK, fontFamily: MONO, fontSize: 8.5, padding: '1px 4px', borderRadius: 2, outline: 'none' }} />
                                           </span>
                                         ))}
@@ -3424,16 +3424,16 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                                             <option value="dreamina_generate">DREAMINA GEN</option>
                                           </select>
                                           {enq.type === 'pinterest_pin' && (<>
-                                            <input value={enq.f1} onChange={(e) => setEnq({ f1: e.target.value })} placeholder="image path (storefront/…)" style={{ flex: '1 1 110px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
-                                            <input value={enq.f2} onChange={(e) => setEnq({ f2: e.target.value })} placeholder="pin title" style={{ flex: '1 1 90px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
-                                            <input value={enq.f3} onChange={(e) => setEnq({ f3: e.target.value })} placeholder={c.productUrl || 'link'} style={{ flex: '1 1 110px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
+                                            <input aria-label="Pinterest image path" value={enq.f1} onChange={(e) => setEnq({ f1: e.target.value })} placeholder="image path (storefront/…)" style={{ flex: '1 1 110px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
+                                            <input aria-label="Pinterest pin title" value={enq.f2} onChange={(e) => setEnq({ f2: e.target.value })} placeholder="pin title" style={{ flex: '1 1 90px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
+                                            <input aria-label="Pinterest link" value={enq.f3} onChange={(e) => setEnq({ f3: e.target.value })} placeholder={c.productUrl || 'link'} style={{ flex: '1 1 110px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
                                           </>)}
                                           {enq.type === 'reddit_comment' && (<>
-                                            <input value={enq.f1} onChange={(e) => setEnq({ f1: e.target.value })} placeholder="thread permalink" style={{ flex: '1 1 130px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
-                                            <input value={enq.f2} onChange={(e) => setEnq({ f2: e.target.value })} placeholder="comment text" style={{ flex: '2 1 160px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
+                                            <input aria-label="Reddit thread permalink" value={enq.f1} onChange={(e) => setEnq({ f1: e.target.value })} placeholder="thread permalink" style={{ flex: '1 1 130px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
+                                            <input aria-label="Reddit comment text" value={enq.f2} onChange={(e) => setEnq({ f2: e.target.value })} placeholder="comment text" style={{ flex: '2 1 160px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
                                           </>)}
                                           {enq.type === 'dreamina_generate' && (
-                                            <input value={enq.f1} onChange={(e) => setEnq({ f1: e.target.value })} placeholder="image prompt…" style={{ flex: '1 1 200px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
+                                            <input aria-label="Image generation prompt" value={enq.f1} onChange={(e) => setEnq({ f1: e.target.value })} placeholder="image prompt…" style={{ flex: '1 1 200px', background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.2)', color: INK, fontFamily: MONO, fontSize: 8, padding: '2px 5px', borderRadius: 2, outline: 'none' }} />
                                           )}
                                           <button disabled={campBusy || !enq.f1.trim() || (enq.type === 'pinterest_pin' && (!enq.f2.trim() || !enq.f3.trim())) || (enq.type === 'reddit_comment' && !enq.f2.trim())}
                                             onClick={() => enqueueForCampaign(c.id)}
@@ -3526,7 +3526,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                             <option value="task">TASK</option>
                             <option value="initiative">INITIATIVE</option>
                           </select>
-                          <input type="date" value={planItemDue} onChange={(e) => setPlanItemDue(e.target.value)} title="due date (optional — lands on calendar)"
+                          <input aria-label="Plan item due date" type="date" value={planItemDue} onChange={(e) => setPlanItemDue(e.target.value)} title="due date (optional — lands on calendar)"
                             style={{ background: 'rgba(8,14,24,0.8)', border: '1px solid rgba(148,163,184,0.25)', color: DIM, fontFamily: MONO, fontSize: 8, padding: '2px 4px', borderRadius: 2, outline: 'none', width: 108 }} />
                           <button onClick={addPlanItem} disabled={!planItemTitle.trim()}
                             style={{ background: 'rgba(52,211,153,0.15)', border: '1px solid var(--ss-success)', color: 'var(--ss-success-light)', fontFamily: MONO, fontSize: 8, fontWeight: 800, padding: '0 8px', borderRadius: 2, cursor: planItemTitle.trim() ? 'pointer' : 'not-allowed' }}>+ ADD</button>

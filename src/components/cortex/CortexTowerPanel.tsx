@@ -227,7 +227,7 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
         {/* Convene form */}
         <Section title="CONVENE COUNSEL">
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
+            <input aria-label="Question"
               value={question}
               onChange={e => setQuestion(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && convene()}
@@ -451,11 +451,11 @@ const SessionCard: React.FC<{
                   <option value="no-go">NO-GO</option>
                   <option value="conditional">CONDITIONAL</option>
                 </select>
-                <input value={confidence} onChange={e => setConfidence(e.target.value)} placeholder="conf" style={{ ...inputStyle, width: 52 }} />
+                <input aria-label="Confidence" value={confidence} onChange={e => setConfidence(e.target.value)} placeholder="conf" style={{ ...inputStyle, width: 52 }} />
               </div>
               <textarea value={evidence} onChange={e => setEvidence(e.target.value)} placeholder="key evidence (one per line — required)" rows={2}
                 style={{ ...inputStyle, width: '100%', resize: 'vertical', marginBottom: 5 }} />
-              <input value={reasoning} onChange={e => setReasoning(e.target.value)} placeholder="reasoning (≤400 chars)" style={{ ...inputStyle, width: '100%', marginBottom: 5 }} />
+              <input aria-label="Reasoning" value={reasoning} onChange={e => setReasoning(e.target.value)} placeholder="reasoning (≤400 chars)" style={{ ...inputStyle, width: '100%', marginBottom: 5 }} />
               <button disabled={busy || !evidence.trim() || !reasoning.trim()} onClick={filePos} style={btnStyle('#34d399', busy || !evidence.trim() || !reasoning.trim())}>
                 FILE POSITION
               </button>

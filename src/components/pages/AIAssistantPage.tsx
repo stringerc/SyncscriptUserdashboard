@@ -836,7 +836,7 @@ function ConversationalInterface({ message, setMessage, aiSettings, onOpenVoiceE
         {/* Input Area */}
         <div className="bg-[#1e2128] border border-gray-800 rounded-xl p-3 md:p-4 mt-4">
           <div className="flex gap-2 md:gap-3">
-            <input
+            <input aria-label="Message"
               type="text"
               value={message}
               onChange={(e) => setMessage(e.target.value)}
@@ -1344,7 +1344,7 @@ function MemoryTab({
       <div className="bg-gray-800/50 border border-gray-700 rounded-xl p-4 space-y-4">
         {/* Search Bar */}
         <div className="flex gap-2">
-          <input
+          <input aria-label="Search"
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}

@@ -783,11 +783,11 @@ export default function CortexFacePage() {
             <input type="checkbox" checked={policySettings.quietHoursEnabled}
               onChange={(e) => patchPolicy({ quietHoursEnabled: e.target.checked })} />
             Quiet hours
-            <input type="number" min={0} max={23} value={policySettings.quietStartHour}
+            <input aria-label="Quiet hours start" type="number" min={0} max={23} value={policySettings.quietStartHour}
               onChange={(e) => patchPolicy({ quietStartHour: parseInt(e.target.value) || 0 })}
               style={{ width: 44, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(61,220,132,0.3)', borderRadius: 4, color: '#e8f0f2', padding: '1px 4px' }} />
             –
-            <input type="number" min={0} max={23} value={policySettings.quietEndHour}
+            <input aria-label="Quiet hours end" type="number" min={0} max={23} value={policySettings.quietEndHour}
               onChange={(e) => patchPolicy({ quietEndHour: parseInt(e.target.value) || 0 })}
               style={{ width: 44, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(61,220,132,0.3)', borderRadius: 4, color: '#e8f0f2', padding: '1px 4px' }} />
           </label>
@@ -801,7 +801,7 @@ export default function CortexFacePage() {
           {policySettings.wakeWordRequired && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4, paddingLeft: 24 }}>
               <span>wake:</span>
-              <input type="text" value={policySettings.wakeWord}
+              <input aria-label="Wake word" type="text" value={policySettings.wakeWord}
                 onChange={(e) => patchPolicy({ wakeWord: e.target.value.toLowerCase().trim() || 'cortex' })}
                 style={{ flex: 1, background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(61,220,132,0.3)', borderRadius: 4, color: '#e8f0f2', padding: '2px 6px' }} />
             </div>
@@ -979,7 +979,7 @@ export default function CortexFacePage() {
           )}
 
           <div style={{ display: 'flex', gap: 6 }}>
-            <input
+            <input aria-label="Message to inner voice"
               value={innerInput}
               onChange={(e) => setInnerInput(e.target.value)}
               onKeyDown={(e) => { if (e.key === 'Enter') sendInnerText(); }}

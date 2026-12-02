@@ -1169,7 +1169,7 @@ export function LandingPage() {
               }}
               className="flex items-center gap-2 border-t border-white/[0.06] pt-2"
             >
-              <input
+              <input aria-label="Message"
                 type="text"
                 placeholder="Or type a message..."
                 className="flex-1 bg-white/[0.04] border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white/90 placeholder-white/30 outline-none focus:border-indigo-500/40 transition-colors"

@@ -302,7 +302,7 @@ export function IntegrationsPage() {
           <div className="flex flex-col md:flex-row gap-4">
             {/* Search */}
             <div className="flex-1">
-              <input
+              <input aria-label="Search integrations"
                 type="text"
                 placeholder="Search integrations..."
                 value={searchQuery}

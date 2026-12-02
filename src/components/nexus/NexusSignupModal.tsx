@@ -147,7 +147,7 @@ export function NexusSignupModal({ isOpen, onClose }: NexusSignupModalProps) {
                       <label className="block text-[10px] text-white/40 uppercase tracking-wider mb-1">Name</label>
                       <div className="relative">
                         <User className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/30" />
-                        <input
+                        <input aria-label="Name"
                           type="text"
                           value={name}
                           onChange={(e) => setName(e.target.value)}
@@ -161,7 +161,7 @@ export function NexusSignupModal({ isOpen, onClose }: NexusSignupModalProps) {
                       <label className="block text-[10px] text-white/40 uppercase tracking-wider mb-1">Email</label>
                       <div className="relative">
                         <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/30" />
-                        <input
+                        <input aria-label="Email"
                           type="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
@@ -175,7 +175,7 @@ export function NexusSignupModal({ isOpen, onClose }: NexusSignupModalProps) {
                       <label className="block text-[10px] text-white/40 uppercase tracking-wider mb-1">Password</label>
                       <div className="relative">
                         <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/30" />
-                        <input
+                        <input aria-label="Password"
                           type="password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}

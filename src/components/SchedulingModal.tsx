@@ -495,7 +495,7 @@ function CustomTimelinePicker({
               {/* Start time */}
               <div>
                 <label className="text-xs text-gray-400 mb-1 block">Start Time</label>
-                <input
+                <input aria-label="Event start time"
                   type="datetime-local"
                   value={formatInputDateTime(child.startTime)}
                   onChange={(e) => handleTimeChange(index, 'startTime', e.target.value)}
@@ -506,7 +506,7 @@ function CustomTimelinePicker({
               {/* End time */}
               <div>
                 <label className="text-xs text-gray-400 mb-1 block">End Time</label>
-                <input
+                <input aria-label="Event end time"
                   type="datetime-local"
                   value={formatInputDateTime(child.endTime)}
                   onChange={(e) => handleTimeChange(index, 'endTime', e.target.value)}

@@ -1306,7 +1306,7 @@ export const CortexMissionRailDrawer: React.FC<CortexMissionRailDrawerProps> = (
 
               {/* Mid-Flight Steer Input */}
               <form onSubmit={handleSteerSubmit} className="pt-2 border-t border-slate-800/80 flex items-center gap-1.5">
-                <input
+                <input aria-label="Steer mission"
                   type="text"
                   value={steerInput}
                   onChange={(e) => setSteerInput(e.target.value)}
@@ -1482,7 +1482,7 @@ export const CortexMissionRailDrawer: React.FC<CortexMissionRailDrawerProps> = (
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <label className="text-[9px] font-mono text-slate-400 block mb-0.5">Contact Name</label>
-                  <input
+                  <input aria-label="Contact name"
                     type="text"
                     value={callingContactName}
                     onChange={e => setCallingContactName(e.target.value)}
@@ -1491,7 +1491,7 @@ export const CortexMissionRailDrawer: React.FC<CortexMissionRailDrawerProps> = (
                 </div>
                 <div>
                   <label className="text-[9px] font-mono text-slate-400 block mb-0.5">Phone Number</label>
-                  <input
+                  <input aria-label="Call target"
                     type="text"
                     value={callingTarget}
                     onChange={e => setCallingTarget(e.target.value)}

@@ -317,7 +317,7 @@ function CreateForm({
       <div className="grid grid-cols-1 md:grid-cols-[2fr_1fr] gap-3">
         <div>
           <label className="text-[11px] uppercase tracking-wide text-gray-400">Destination URL</label>
-          <input
+          <input aria-label="Webhook URL"
             type="url"
             required
             value={url}
@@ -328,7 +328,7 @@ function CreateForm({
         </div>
         <div>
           <label className="text-[11px] uppercase tracking-wide text-gray-400">Label (optional)</label>
-          <input
+          <input aria-label="Webhook label"
             type="text"
             value={label}
             onChange={(e) => setLabel(e.target.value)}

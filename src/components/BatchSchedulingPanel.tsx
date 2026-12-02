@@ -237,7 +237,7 @@ export function BatchSchedulingPanel({
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs text-gray-400 mb-1 block">Work Hours Start</label>
-                    <input
+                    <input aria-label="Work hours start"
                       type="number"
                       min="0"
                       max="23"
@@ -248,7 +248,7 @@ export function BatchSchedulingPanel({
                   </div>
                   <div>
                     <label className="text-xs text-gray-400 mb-1 block">Work Hours End</label>
-                    <input
+                    <input aria-label="Work hours end"
                       type="number"
                       min="0"
                       max="23"
@@ -261,7 +261,7 @@ export function BatchSchedulingPanel({
                 
                 <div>
                   <label className="text-xs text-gray-400 mb-1 block">Default Duration (minutes)</label>
-                  <input
+                  <input aria-label="Default duration minutes"
                     type="number"
                     min="15"
                     max="480"

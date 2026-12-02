@@ -414,7 +414,7 @@ export function MissionDrawer(s: any) {
 
           {/* Goal Input & Launch Button */}
           <div style={{ display: 'flex', gap: 10, marginBottom: autonomousResult ? 14 : 0 }}>
-            <input
+            <input aria-label="Autonomous goal"
               type="text"
               value={autonomousGoal}
               onChange={(e) => setAutonomousGoal(e.target.value)}
@@ -1483,7 +1483,7 @@ export function WorkspaceBody(s: any) {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                 }}>
-                  <input
+                  <input aria-label="Document title"
                     type="text"
                     value={activeDocument.title}
                     onChange={(e) => setActiveDocument(prev => ({ ...prev, title: e.target.value }))}

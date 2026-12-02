@@ -843,7 +843,7 @@ const AgentDossierPanel: React.FC<{ agent: AgentClient; snap: AgentsSnapshotClie
 
               <div style={{ color: 'rgba(203,213,225,0.85)', margin: '6px 0 2px' }}>MEMORY SEARCH</div>
               <div style={{ display: 'flex', gap: 4, paddingLeft: 6, marginBottom: 3 }}>
-                <input
+                <input aria-label="Search memory"
                   value={memQuery}
                   onChange={(e) => setMemQuery(e.target.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') searchMemory(); }}

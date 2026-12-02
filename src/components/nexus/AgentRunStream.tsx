@@ -171,7 +171,7 @@ export function AgentRunStream({ runId, onClose }: Props) {
                   }}
                   className="flex gap-1.5"
                 >
-                  <input
+                  <input aria-label="Interjection"
                     autoFocus
                     value={interjectText}
                     onChange={(e) => setInterjectText(e.target.value)}

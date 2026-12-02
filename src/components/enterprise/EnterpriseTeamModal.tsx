@@ -162,19 +162,19 @@ export function EnterpriseTeamModal({
               ) : (
                 <div className="rounded-md border border-indigo-500/30 bg-indigo-500/10 p-3 space-y-2">
                   <p className="text-xs text-indigo-200">Confirm profile before creation</p>
-                  <input
+                  <input aria-label="Name"
                     value={draftName}
                     onChange={(event) => setDraftName(event.target.value)}
                     className="w-full rounded-md border border-gray-700 bg-[#12151b] px-2 py-1.5 text-sm text-white"
                     placeholder="Agent name"
                   />
-                  <input
+                  <input aria-label="Role"
                     value={draftRole}
                     onChange={(event) => setDraftRole(event.target.value)}
                     className="w-full rounded-md border border-gray-700 bg-[#12151b] px-2 py-1.5 text-sm text-white"
                     placeholder="Agent role"
                   />
-                  <input
+                  <input aria-label="Capabilities"
                     value={draftCapabilities}
                     onChange={(event) => setDraftCapabilities(event.target.value)}
                     className="w-full rounded-md border border-gray-700 bg-[#12151b] px-2 py-1.5 text-sm text-white"

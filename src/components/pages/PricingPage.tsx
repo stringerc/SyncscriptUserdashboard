@@ -605,7 +605,7 @@ export function PricingPage() {
 
               <form onSubmit={handleCheckout} className="space-y-4">
                 <div>
-                  <input
+                  <input aria-label="Email address"
                     ref={emailInputRef}
                     type="email"
                     required

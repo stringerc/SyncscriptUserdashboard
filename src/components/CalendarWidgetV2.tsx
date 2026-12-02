@@ -1308,7 +1308,7 @@ export function CalendarWidgetV2({ className = '' }: CalendarWidgetV2Props) {
                         <label className="text-white text-sm font-medium mb-2 block">
                           Event Title
                         </label>
-                        <input
+                        <input aria-label="Event title"
                           type="text"
                           value={eventTitle}
                           onChange={(e) => setEventTitle(e.target.value)}

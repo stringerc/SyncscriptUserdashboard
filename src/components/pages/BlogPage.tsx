@@ -643,7 +643,7 @@ export function BlogPage() {
                 </motion.div>
               ) : (
                 <motion.div key="form" initial={{ opacity: 1 }} exit={{ opacity: 0 }} className="mt-8 flex flex-col items-center gap-4">
-                  <input
+                  <input aria-label="Email address"
                     type="email"
                     value={email}
                     onChange={(e) => { setEmail(e.target.value); if (subState === 'error') setSubState('idle'); }}

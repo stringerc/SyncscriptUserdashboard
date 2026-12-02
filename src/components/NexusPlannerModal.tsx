@@ -269,7 +269,7 @@ export function NexusPlannerModal({ open, onClose }: NexusPlannerModalProps) {
                   </div>
 
                   <div className="mt-3 flex gap-2">
-                    <input
+                    <input aria-label="Planner message"
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
                       onKeyDown={(e) => {

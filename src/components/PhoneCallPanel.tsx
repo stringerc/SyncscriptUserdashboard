@@ -427,7 +427,7 @@ export function PhoneCallPanel({ voiceContext, userEmail, userId: propUserId, on
         {/* Phone Number Input */}
         <div>
           <label className="text-xs text-slate-400 mb-1.5 block">Your Phone Number</label>
-          <input
+          <input aria-label="Phone number"
             type="tel"
             value={phoneNumber}
             onChange={(e) => setPhoneNumber(e.target.value)}
@@ -483,7 +483,7 @@ export function PhoneCallPanel({ voiceContext, userEmail, userId: propUserId, on
           <p className="text-[10px] text-slate-500">
             Within the next few hours: rings while this panel stays open. Farther out: stored in the cloud — use a 1‑minute ping to /api/cron/phone-dispatch (Bearer CRON_SECRET) or Vercel Pro minute crons.
           </p>
-          <input
+          <input aria-label="Scheduled call time"
             type="datetime-local"
             value={scheduleAtLocal}
             onChange={(e) => setScheduleAtLocal(e.target.value)}

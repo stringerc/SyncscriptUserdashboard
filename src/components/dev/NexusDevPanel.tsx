@@ -340,7 +340,7 @@ function NexusChatTab({ available }: { available: boolean }) {
       </div>
       <div className="p-2 border-t border-white/10">
         <div className="flex gap-1">
-          <input
+          <input aria-label="Chat message"
             type="text"
             value={input}
             onChange={e => setInput(e.target.value)}
@@ -445,7 +445,7 @@ function NexusTerminalTab({ available }: { available: boolean }) {
       </div>
       <div className="flex items-center px-3 py-1.5 border-t border-white/10 bg-white/[0.02]">
         <span className="text-green-400 text-[10px] font-mono mr-1">$</span>
-        <input
+        <input aria-label="Console command"
           ref={inputRef}
           value={input}
           onChange={e => setInput(e.target.value)}
@@ -503,7 +503,7 @@ function NexusFilesTab({ available }: { available: boolean }) {
       {/* Search bar */}
       <div className="p-2 border-b border-white/10">
         <div className="flex gap-1">
-          <input
+          <input aria-label="Search"
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}

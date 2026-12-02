@@ -188,7 +188,7 @@ export function CortexFoundryGoalCard({ goal, health }: { goal: LifeGoal; health
             {!steps.length && !addingStep && <div style={{ opacity: 0.6 }}>no steps yet</div>}
             {addingStep && (
               <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
-                <input value={stepName} onChange={e => setStepName(e.target.value)} onKeyDown={e => e.key === 'Enter' && addStep()}
+                <input aria-label="Step name" value={stepName} onChange={e => setStepName(e.target.value)} onKeyDown={e => e.key === 'Enter' && addStep()}
                   placeholder="step description…" autoFocus
                   style={{ flex: 1, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(125,211,252,0.4)', color: INK, fontFamily: MONO, fontSize: 9, padding: '2px 6px', borderRadius: 2, outline: 'none' }} />
                 <button onClick={addStep} style={{ background: 'rgba(56,189,248,0.2)', border: '1px solid var(--ss-accent-light)', color: '#bae6fd', fontFamily: MONO, fontSize: 8, padding: '0 8px', borderRadius: 2, cursor: 'pointer' }}>ADD</button>
@@ -209,7 +209,7 @@ export function CortexFoundryGoalCard({ goal, health }: { goal: LifeGoal; health
             {!resources.length && !addingRes && <div style={{ opacity: 0.6 }}>none attached</div>}
             {addingRes && (
               <div style={{ display: 'flex', gap: 4, marginTop: 3 }}>
-                <input value={resName} onChange={e => setResName(e.target.value)} onKeyDown={e => e.key === 'Enter' && addResource()}
+                <input aria-label="Resource name" value={resName} onChange={e => setResName(e.target.value)} onKeyDown={e => e.key === 'Enter' && addResource()}
                   placeholder="resource name / link…" autoFocus
                   style={{ flex: 1, background: 'rgba(15,23,42,0.8)', border: '1px solid rgba(167,139,250,0.4)', color: INK, fontFamily: MONO, fontSize: 9, padding: '2px 6px', borderRadius: 2, outline: 'none' }} />
                 <button onClick={addResource} style={{ background: 'rgba(167,139,250,0.2)', border: '1px solid var(--ss-violet)', color: 'var(--ss-violet-light)', fontFamily: MONO, fontSize: 8, padding: '0 8px', borderRadius: 2, cursor: 'pointer' }}>ADD</button>

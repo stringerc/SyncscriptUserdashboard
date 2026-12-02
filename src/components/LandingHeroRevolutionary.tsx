@@ -159,7 +159,7 @@ export function LandingHeroRevolutionary() {
             </motion.div>
           ) : (
             <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row items-center gap-3 justify-center max-w-md mx-auto">
-              <input
+              <input aria-label="Email address"
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}

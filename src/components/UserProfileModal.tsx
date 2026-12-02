@@ -138,7 +138,7 @@ export function UserProfileModal({ user, open, onOpenChange, canEdit = false, on
                     <div className="flex items-center gap-2">
                       {isEditingTitle ? (
                         <div className="flex items-center gap-2">
-                          <input
+                          <input aria-label="Display title"
                             type="text"
                             value={tempTitle}
                             onChange={(e) => setTempTitle(e.target.value)}

@@ -293,7 +293,7 @@ export function DocumentCanvas({ title, content, format = 'document', onClose, o
       <div className="flex items-center justify-between px-4 py-2 border-b border-gray-800 bg-[#1a1b23]">
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <FileText className="w-4 h-4 text-purple-400 shrink-0" />
-          <input
+          <input aria-label="Document title"
             value={docTitle}
             onChange={(e) => handleTitleChange(e.target.value)}
             className="text-sm font-medium bg-transparent border-none outline-none flex-1 min-w-0 truncate text-white placeholder:text-gray-500"

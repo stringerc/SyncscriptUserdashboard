@@ -435,7 +435,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
             </button>
           </div>
 
-          <input
+          <input aria-label="Event title"
             type="text"
             placeholder="Event title / mission briefing…"
             value={eventTitle}
@@ -457,7 +457,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
           <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr 1fr', gap: 6 }}>
             <div>
               <div style={{ fontSize: 7.5, color: DIM, marginBottom: 2 }}>DATE</div>
-              <input
+              <input aria-label="Event date"
                 type="date"
                 value={eventDate}
                 onChange={(e) => setEventDate(e.target.value)}
@@ -477,7 +477,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
             </div>
             <div>
               <div style={{ fontSize: 7.5, color: DIM, marginBottom: 2 }}>START</div>
-              <input
+              <input aria-label="Event start time"
                 type="time"
                 value={eventStartTime}
                 onChange={(e) => setEventStartTime(e.target.value)}
@@ -497,7 +497,7 @@ export function CortexFoundryCalendar({ events, loading, onAddEvent }: Props) {
             </div>
             <div>
               <div style={{ fontSize: 7.5, color: DIM, marginBottom: 2 }}>END</div>
-              <input
+              <input aria-label="Event end time"
                 type="time"
                 value={eventEndTime}
                 onChange={(e) => setEventEndTime(e.target.value)}

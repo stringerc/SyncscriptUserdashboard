@@ -436,7 +436,7 @@ export const CortexMeetingTeleprompter: React.FC<CortexMeetingTeleprompterProps>
 
       {/* ── Add Custom Quick Note Input ── */}
       <form onSubmit={handleAddCustomNote} className="pt-2 border-t border-slate-800/80 flex items-center gap-1.5">
-        <input
+        <input aria-label="New note"
           type="text"
           value={newNoteInput}
           onChange={e => setNewNoteInput(e.target.value)}

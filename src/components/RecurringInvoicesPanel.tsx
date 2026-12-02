@@ -89,7 +89,7 @@ export function RecurringInvoicesPanel() {
               </button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-              <input
+              <input aria-label="Recipient email"
                 className="bg-[#1e2128] border border-gray-700 rounded px-2 py-1 text-sm text-white"
                 placeholder="Recipient email"
                 value={sch.template.to_email}
@@ -110,7 +110,7 @@ export function RecurringInvoicesPanel() {
                 <option value="quarterly">Quarterly</option>
               </select>
             </div>
-            <input
+            <input aria-label="Line item description"
               className="w-full bg-[#1e2128] border border-gray-700 rounded px-2 py-1 text-sm text-white"
               placeholder="Line item description"
               value={sch.template.items[0]?.description || ''}
@@ -120,7 +120,7 @@ export function RecurringInvoicesPanel() {
               }}
             />
             <div className="flex gap-2">
-              <input
+              <input aria-label="Unit price"
                 type="number"
                 className="w-28 bg-[#1e2128] border border-gray-700 rounded px-2 py-1 text-sm text-white"
                 placeholder="Amount"
@@ -131,7 +131,7 @@ export function RecurringInvoicesPanel() {
                   void updateRow(idx, { template: { ...sch.template, items } });
                 }}
               />
-              <input
+              <input aria-label="Next run date and time"
                 type="datetime-local"
                 className="flex-1 bg-[#1e2128] border border-gray-700 rounded px-2 py-1 text-sm text-white"
                 value={sch.next_run_at.slice(0, 16)}

@@ -204,7 +204,7 @@ export function ContactSalesPage() {
                   >
                     <div className="grid sm:grid-cols-2 gap-4">
                       <Field label="Name" required>
-                        <input
+                        <input aria-label="Name"
                           ref={nameRef}
                           type="text"
                           required
@@ -216,7 +216,7 @@ export function ContactSalesPage() {
                         />
                       </Field>
                       <Field label="Work Email" required>
-                        <input
+                        <input aria-label="Email"
                           type="email"
                           required
                           value={form.email}
@@ -230,7 +230,7 @@ export function ContactSalesPage() {
 
                     <div className="grid sm:grid-cols-2 gap-4">
                       <Field label="Company">
-                        <input
+                        <input aria-label="Company"
                           type="text"
                           value={form.company}
                           onChange={(e) => updateField('company', e.target.value)}
@@ -255,7 +255,7 @@ export function ContactSalesPage() {
                     </div>
 
                     <Field label="Your Role">
-                      <input
+                      <input aria-label="Role"
                         type="text"
                         value={form.role}
                         onChange={(e) => updateField('role', e.target.value)}
