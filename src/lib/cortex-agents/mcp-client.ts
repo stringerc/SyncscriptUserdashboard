@@ -28,12 +28,15 @@ export interface McpServerConfig {
   url: string;                       // streamable-HTTP endpoint
   headers?: Record<string, string>;  // e.g. Authorization — stored plaintext in state dir (local trust boundary, same as .env)
   enabled: boolean;
+  /** Operator opt-in: allow this server's write-class tools to execute.
+   *  Read tools always pass; destructiveHint tools NEVER auto-execute. */
+  trustWrites?: boolean;
   addedAt: number;
 }
 
 interface ToolCacheEntry {
   serverId: string;
-  tools: { name: string; description?: string; inputSchema?: unknown }[];
+  tools: { name: string; description?: string; inputSchema?: unknown; annotations?: Record<string, unknown> }[];
   fetchedAt: number;
 }
 
@@ -66,7 +69,7 @@ export function listMcpServers(): McpServerConfig[] {
   }));
 }
 
-export function addMcpServer(raw: { name?: string; url: string; headers?: Record<string, string> }): { ok: boolean; server?: McpServerConfig; error?: string } {
+export function addMcpServer(raw: { name?: string; url: string; headers?: Record<string, string>; trustWrites?: boolean }): { ok: boolean; server?: McpServerConfig; error?: string } {
   const url = String(raw.url || '').trim();
   if (!/^https?:\/\//.test(url)) return { ok: false, error: 'url must be http(s)' };
   const servers = loadServers();
@@ -75,7 +78,7 @@ export function addMcpServer(raw: { name?: string; url: string; headers?: Record
     id: `mcp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
     name: String(raw.name || new URL(url).hostname).slice(0, 60),
     url, headers: raw.headers && typeof raw.headers === 'object' ? raw.headers : undefined,
-    enabled: true, addedAt: Date.now(),
+    enabled: true, trustWrites: raw.trustWrites === true, addedAt: Date.now(),
   };
   servers.push(server);
   saveServers(servers);
@@ -92,6 +95,47 @@ export function removeMcpServer(id: string): boolean {
   delete cache[id];
   saveToolCache(cache);
   return true;
+}
+
+/** Toggle write-trust on an existing server (operator decision — this is
+ *  the deterministic enforcement point for MCP side effects). */
+export function setMcpServerTrust(id: string, trustWrites: boolean): boolean {
+  const servers = loadServers();
+  const s = servers.find((x) => x.id === id);
+  if (!s) return false;
+  s.trustWrites = trustWrites === true;
+  saveServers(servers);
+  return true;
+}
+
+// ── Deterministic write-governance ────────────────────────────────
+// Anthropic's own guidance: annotations (readOnlyHint/destructiveHint)
+// are the machine-readable contract; name heuristics are the fallback
+// for servers that don't annotate. Enforcement is deterministic — no
+// LLM judgment in the loop:
+//   readOnlyHint === true            → always allowed
+//   destructiveHint === true         → NEVER auto-executed
+//   mutating-looking name, no hints  → needs server.trustWrites === true
+//   anything else                    → treated as read
+const MCP_MUTATING_RE = /(^|_)(send|delete|remove|publish|purchase|pay|charge|post|create|update|write|edit|deploy|execute|run|transfer|invite|revoke|ban|drop|insert|upsert|merge|archive|rename|submit|reply|forward|trash|move|set|add|register|cancel|book|schedule|notify|upload|sync|trigger|launch|start|stop|kill|restart|modify|patch|enable|disable|approve|reject|assign|comment|resolve|dispatch|alert|remind|snooze|accept|decline|confirm|verify|login|logout|join|leave|abort|terminate|suspend|resume|export|backup|save|store|index|label|tag|split|combine|extract|parse|convert|compile|build|generate|render|compose|revise|amend|fix|diagnose|recommend|suggest|advise|teach|train|instruct|guide|manage|administer|control|command|order|invoke|text|email|sms|message|dm|ping)(_|$)/i;
+
+const GOVERNANCE_LOG = path.join(STATE_DIR, 'mcp-governance.jsonl');
+function logGovernance(entry: Record<string, unknown>) {
+  try {
+    fs.mkdirSync(STATE_DIR, { recursive: true });
+    fs.appendFileSync(GOVERNANCE_LOG, JSON.stringify({ at: Date.now(), ...entry }) + '\n');
+  } catch {}
+}
+
+type McpRisk = 'read' | 'write' | 'destructive';
+function mcpToolRisk(serverId: string, toolName: string): McpRisk {
+  const cached = loadToolCache()[serverId];
+  const tool = (cached?.tools || []).find((t: any) => t?.name === toolName);
+  const ann = (tool?.annotations || {}) as Record<string, unknown>;
+  if (ann.destructiveHint === true) return 'destructive';
+  if (ann.readOnlyHint === true) return 'read';
+  if (MCP_MUTATING_RE.test(toolName)) return 'write';
+  return 'read';
 }
 
 // ── JSON-RPC over streamable HTTP ─────────────────────────────────
@@ -178,10 +222,24 @@ export function cachedTools(): { serverId: string; serverName: string; tool: any
   return out;
 }
 
-/** Invoke a tool — the governed path agents/API use. */
-export async function callMcpTool(serverId: string, toolName: string, args: Record<string, unknown> = {}): Promise<{ ok: boolean; result?: any; error?: string }> {
+/** Invoke a tool — the governed path agents/API use. Deterministic
+ *  write-governance runs BEFORE any network call: destructive-annotated
+ *  tools are refused outright; mutating-looking tools need the server's
+ *  operator-set trustWrites flag. Every decision is appended to
+ *  mcp-governance.jsonl. */
+export async function callMcpTool(serverId: string, toolName: string, args: Record<string, unknown> = {}): Promise<{ ok: boolean; result?: any; error?: string; governance?: string }> {
   const server = loadServers().find((s) => s.id === serverId && s.enabled);
   if (!server) return { ok: false, error: 'server not found or disabled' };
+  const risk = mcpToolRisk(serverId, toolName);
+  if (risk === 'destructive') {
+    logGovernance({ decision: 'blocked', reason: 'destructiveHint', server: server.name, serverId, tool: toolName });
+    return { ok: false, governance: 'blocked', error: `MCP-GOVERNANCE: '${toolName}' is annotated destructive — destructive MCP tools are never auto-executed` };
+  }
+  if (risk === 'write' && server.trustWrites !== true) {
+    logGovernance({ decision: 'blocked', reason: 'write-no-trust', server: server.name, serverId, tool: toolName });
+    return { ok: false, governance: 'blocked', error: `MCP-GOVERNANCE: '${toolName}' is a write-class tool and server '${server.name}' is not trusted for writes — an operator must set trustWrites on the server registration` };
+  }
+  logGovernance({ decision: risk === 'write' ? 'allowed-write' : 'allowed', server: server.name, serverId, tool: toolName });
   try {
     const sid = await openSession(server);
     const r = await rpc(server, 'tools/call', { name: toolName, arguments: args }, sid);
@@ -247,9 +305,10 @@ export function mcpPromptBlock(): string {
     }
     const lines = servers.map((s) => {
       const names = (byServer.get(s.name) || []).slice(0, 12).join(', ');
-      return `- ${s.name} (${s.id}): ${names || 'tools not yet discovered — call mcp_list {refresh:true} first'}`;
+      const trust = s.trustWrites ? ' [writes trusted]' : ' [reads only — writes blocked by governance]';
+      return `- ${s.name} (${s.id})${trust}: ${names || 'tools not yet discovered — call mcp_list {refresh:true} first'}`;
     });
-    return `\n\nMCP INTEGRATIONS (live external tools — allowed: mcp_list, mcp_call):\n${lines.join('\n')}\nInvoke via {"tool":"mcp_call","args":{"tool":"<serverId>.<toolName>","args":{...}}}. These are real external side effects — treat writes/sends/deletes as tier-2 and veto them for proposals.`;
+    return `\n\nMCP INTEGRATIONS (live external tools — allowed: mcp_list, mcp_call):\n${lines.join('\n')}\nInvoke via {"tool":"mcp_call","args":{"tool":"<serverId>.<toolName>","args":{...}}}. Read tools run freely; write tools only run on servers marked [writes trusted]; destructive-annotated tools are ALWAYS refused. If a call returns MCP-GOVERNANCE, do not retry — tell the operator which server needs trustWrites.`;
   } catch { return ''; }
 }
 

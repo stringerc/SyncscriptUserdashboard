@@ -17,6 +17,7 @@ import type { AgentContext, AgentRuntime, WorkerHandler } from './runtime';
 import { getAgentRuntime } from './runtime';
 import { fireEventRoutines, radarEventsToIncoming } from './event-routines';
 import { mcpPromptBlock } from './mcp-client';
+import { computerPromptBlock } from './computer';
 import type { AgentId, SpawnSpec, ToolScope } from './types';
 import { registerWardenWorker } from './warden';
 import { registerDistributorWorker } from './distribution';
@@ -1903,7 +1904,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
   const planMessages = [
     {
       role: 'system',
-      content: `You are BUILDER, Cortex's engineering operative. Given a coding task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, mcp_list, mcp_call. Prefer read/search before write. If the task needs anything destructive or external (deploy, push, rm -rf, purchases, messages to people), output {"veto": true, "reason": "..."} instead — those become user proposals, never silent execution. Output ONLY the JSON array.${mcpPromptBlock()}${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with governance):\n${distilledRules}` : ''}${memoryCtx ? `\n\n${memoryCtx}` : ''}${ENGINEERING_DISCIPLINE}`,
+      content: `You are BUILDER, Cortex's engineering operative. Given a coding task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, mcp_list, mcp_call, computer_exec, computer_screenshot, computer_status. Prefer read/search before write. If the task needs anything destructive or external (deploy, push, rm -rf, purchases, messages to people), output {"veto": true, "reason": "..."} instead — those become user proposals, never silent execution. Output ONLY the JSON array.${mcpPromptBlock()}${computerPromptBlock()}${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with governance):\n${distilledRules}` : ''}${memoryCtx ? `\n\n${memoryCtx}` : ''}${ENGINEERING_DISCIPLINE}`,
     },
     { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) },
   ];
@@ -2736,7 +2737,7 @@ const devinWorker: WorkerHandler = async (ctx) => {
     const fixText = await ctx.llm({
       tier: 'deep', maxTokens: 700,
       messages: [
-        { role: 'system', content: DEVIN_SYSTEM + mcpPromptBlock() },
+        { role: 'system', content: DEVIN_SYSTEM + mcpPromptBlock() + computerPromptBlock() },
         { role: 'user', content: `TASK: ${instruction}\n\nThese steps FAILED — diagnose root cause and output ONLY a JSON array of corrective steps (same tool vocabulary), or [{"veto":true,"reason":"..."}] if unfixable within governance.\n\nFAILURES:\n${failCtx}` },
       ],
     });
@@ -2916,7 +2917,7 @@ const antigravityWorker: WorkerHandler = async (ctx) => {
   ctx.progress(0.2);
 
   const planMessages = [
-    { role: 'system', content: ANTIGRAVITY_SYSTEM + mcpPromptBlock() + (distilledRules ? `\n\nDISTILLED RULES:\n${distilledRules}` : '') },
+    { role: 'system', content: ANTIGRAVITY_SYSTEM + mcpPromptBlock() + computerPromptBlock() + (distilledRules ? `\n\nDISTILLED RULES:\n${distilledRules}` : '') },
     { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) },
   ];
   const parseSteps = (text: string): any[] => {
@@ -2989,7 +2990,7 @@ const antigravityWorker: WorkerHandler = async (ctx) => {
     const repText = await ctx.llm({
       tier: 'deep', maxTokens: 900,
       messages: [
-        { role: 'system', content: ANTIGRAVITY_SYSTEM + mcpPromptBlock() },
+        { role: 'system', content: ANTIGRAVITY_SYSTEM + mcpPromptBlock() + computerPromptBlock() },
         { role: 'user', content: repairPrompt },
       ],
     });

@@ -1,9 +1,15 @@
 # cortex-computer — per-agent sandbox image (Rakazo-style bot computers).
-# node:22-alpine base + ttyd web terminal + common tooling. Runs capped
-# (512MB/0.5cpu, cap-drop ALL, no-new-privileges) by computer.ts.
+# node:22-alpine base + ttyd web terminal + full GUI desktop
+# (Xvfb + fluxbox + x11vnc + noVNC + chromium + xdotool + scrot) +
+# common tooling. Runs capped (512MB/0.5cpu, cap-drop ALL,
+# no-new-privileges) by computer.ts.
 FROM node:22-alpine
 
-RUN apk add --no-cache curl git python3 py3-pip sqlite
+RUN apk add --no-cache curl git python3 py3-pip sqlite \
+    xvfb x11vnc novnc websockify fluxbox \
+    xdotool scrot chromium fontconfig ttf-dejavu
+
+ENV DISPLAY=:0
 
 # ttyd static binary — web terminal for take-control. Multi-arch.
 ARG TARGETARCH

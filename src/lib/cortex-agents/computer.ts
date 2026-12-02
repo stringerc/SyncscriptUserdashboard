@@ -11,9 +11,13 @@
  *   - <agentId>/home → /home/agent and <agentId>/workspace → /workspace,
  *     both bind-mounted — the computer's disk survives rebuilds
  *     (Rakazo's portable-home model)
- *   - ttyd on container :7681, published to host 127.0.0.1:<port> only;
- *     Foundry reaches it through the authenticated /computer-term/
- *     proxy — that IS the take-control surface
+ *   - ttyd on container :7681 → host 127.0.0.1:<port>; noVNC desktop on
+ *     container :6080 → host 127.0.0.1:<deskPort>. Both reach Foundry
+ *     through authenticated /computer-term/ and /computer-desk/ proxies —
+ *     those ARE the take-control surfaces (ttyd shell + live GUI desktop)
+ *   - full desktop: Xvfb :0 (1280x800) + fluxbox + x11vnc + noVNC +
+ *     chromium + xdotool + scrot — agents can see (screenshot → vision
+ *     model) and drive (xdotool) their own GUI deterministically
  *   - hard caps: 512MB RAM, 0.5 CPU, cap-drop ALL, no-new-privileges,
  *     pids-limit, no host network devices
  *   - exec via `docker exec` — every command is a governed task in the
@@ -46,10 +50,13 @@ const EXEC_TIMEOUT_MS = 60_000;
 const MAX_OUTPUT = 16_000;
 const TERM_PORT_BASE = 17800;
 const TERM_PORT_SPAN = 200;
+const DESK_PORT_BASE = 18800;
+const DESK_PORT_SPAN = 200;
 
 export const COMPUTER_EXEC_KIND = 'computer_exec';
+export const COMPUTER_SHOT_KIND = 'computer_screenshot';
 
-interface ComputerRecord { port: number; image: string; createdAt: number }
+interface ComputerRecord { port: number; deskPort?: number; image: string; createdAt: number; hasDesktop?: boolean }
 type PortMap = Record<string, ComputerRecord>;
 
 function loadPorts(): PortMap {
@@ -63,6 +70,24 @@ function portFor(agentId: string): number {
   let h = 0;
   for (const c of agentId) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return TERM_PORT_BASE + (h % TERM_PORT_SPAN);
+}
+function deskPortFor(agentId: string): number {
+  let h = 0;
+  for (const c of agentId) h = (h * 37 + c.charCodeAt(0) * 7) >>> 0;
+  return DESK_PORT_BASE + (h % DESK_PORT_SPAN);
+}
+
+/** Probe for a free host port in [base, base+span), skipping ports already
+ *  recorded for other computers and ports docker reports as published. */
+async function allocPort(base: number, span: number, preferred: number, ports: PortMap, selfId: string): Promise<number> {
+  for (let i = 0; i < span; i++) {
+    const candidate = base + ((preferred - base + i + span) % span);
+    const busy = await docker(['ps', '--filter', `publish=${candidate}`, '--format', '{{.Names}}'], 8_000);
+    const taken = busy.ok && busy.out.trim().length > 0;
+    const inUse = Object.entries(ports).some(([id, r]) => id !== selfId && (r.port === candidate || r.deskPort === candidate));
+    if (!taken && !inUse) return candidate;
+  }
+  return preferred; // exhausted — return the deterministic pick and let docker fail honestly
 }
 
 async function docker(args: string[], timeoutMs = 30_000): Promise<{ ok: boolean; out: string; err: string }> {
@@ -108,17 +133,37 @@ async function computerImage(): Promise<{ image: string; hasTerminal: boolean; e
   return { image: FALLBACK_IMAGE, hasTerminal: false };
 }
 
+/** Does a running container publish the desktop port (6080)? Older
+ *  cortex-computer containers predate the desktop — they get recreated
+ *  once so every computer converges on the full image. */
+async function containerHasDesktop(name: string): Promise<boolean> {
+  const r = await docker(['inspect', '-f', '{{json .HostConfig.PortBindings}}', name], 10_000);
+  // PortBindings keys look like "6080/tcp" — match the port, not a quoted string.
+  return r.ok && /"6080\/tcp"/.test(r.out);
+}
+
 /** Ensure the agent's computer container exists and is running. */
-export async function ensureComputer(agentId: string): Promise<{ ok: boolean; error?: string; created?: boolean; terminal?: boolean }> {
+export async function ensureComputer(agentId: string): Promise<{ ok: boolean; error?: string; created?: boolean; terminal?: boolean; desktop?: boolean }> {
   const name = containerName(agentId);
+  const ports = loadPorts();
   const inspect = await docker(['inspect', '-f', '{{.State.Running}}', name]);
   if (inspect.ok) {
     if (inspect.out.trim() === 'true') {
-      const rec = loadPorts()[agentId];
-      return { ok: true, terminal: rec?.image === IMAGE };
+      const rec = ports[agentId];
+      // Upgrade path: cortex-computer container without the desktop port
+      // → recreate so it converges on the full image (home/workspace are
+      // host bind mounts, so nothing inside is lost).
+      if (rec?.image === IMAGE && rec.hasDesktop !== false && !(await containerHasDesktop(name))) {
+        await docker(['rm', '-f', name], 30_000);
+        delete ports[agentId];
+        savePorts(ports);
+      } else {
+        return { ok: true, terminal: rec?.image === IMAGE, desktop: rec?.hasDesktop !== false && rec?.image === IMAGE };
+      }
+    } else {
+      const start = await docker(['start', name]);
+      return start.ok ? { ok: true } : { ok: false, error: `container exists but won't start: ${start.err}` };
     }
-    const start = await docker(['start', name]);
-    return start.ok ? { ok: true } : { ok: false, error: `container exists but won't start: ${start.err}` };
   }
   const img = await computerImage();
   if (!img.image) return { ok: false, error: img.error };
@@ -127,16 +172,10 @@ export async function ensureComputer(agentId: string): Promise<{ ok: boolean; er
   fs.mkdirSync(ws, { recursive: true });
   fs.mkdirSync(home, { recursive: true });
 
-  const ports = loadPorts();
-  let port = ports[agentId]?.port ?? portFor(agentId);
-  // Probe for a free host port — deterministic pick may collide.
-  for (let i = 0; i < TERM_PORT_SPAN; i++) {
-    const candidate = TERM_PORT_BASE + ((port - TERM_PORT_BASE + i) % TERM_PORT_SPAN);
-    const busy = await docker(['ps', '--filter', `publish=${candidate}`, '--format', '{{.Names}}'], 8_000);
-    const taken = busy.ok && busy.out.trim().length > 0;
-    const inUse = Object.values(ports).some((r) => r.port === candidate && r.image === IMAGE);
-    if (!taken && !inUse) { port = candidate; break; }
-  }
+  const port = await allocPort(TERM_PORT_BASE, TERM_PORT_SPAN, ports[agentId]?.port ?? portFor(agentId), ports, agentId);
+  const deskPort = img.hasTerminal
+    ? await allocPort(DESK_PORT_BASE, DESK_PORT_SPAN, ports[agentId]?.deskPort ?? deskPortFor(agentId), ports, agentId)
+    : undefined;
 
   const runArgs = [
     'run', '-d', '--name', name,
@@ -145,21 +184,25 @@ export async function ensureComputer(agentId: string): Promise<{ ok: boolean; er
     '--cap-drop', 'ALL',
     '--pids-limit', '128',
     '-e', 'HOME=/home/agent',
+    '-e', 'DISPLAY=:0',
     '-v', `${home}:/home/agent`,
     '-v', `${ws}:/workspace`,
     '-w', '/home/agent',
   ];
-  if (img.hasTerminal) runArgs.push('-p', `127.0.0.1:${port}:7681`);
-  runArgs.push(img.image, 'sleep', 'infinity');
-  // cortex-computer's entrypoint ignores args and launches ttyd+sleep;
+  if (img.hasTerminal) {
+    runArgs.push('-p', `127.0.0.1:${port}:7681`);
+    if (deskPort) runArgs.push('-p', `127.0.0.1:${deskPort}:6080`);
+  }
+  runArgs.push(img.image);
+  // cortex-computer's entrypoint ignores args and launches ttyd+desktop+sleep;
   // the fallback image needs the explicit command.
   const run = img.hasTerminal
-    ? await docker(runArgs.slice(0, -3).concat([img.image]), 60_000)
-    : await docker(runArgs, 60_000);
+    ? await docker(runArgs, 60_000)
+    : await docker([...runArgs, 'sleep', 'infinity'], 60_000);
   if (!run.ok) return { ok: false, error: `docker run failed: ${run.err.slice(0, 200)}` };
-  ports[agentId] = { port, image: img.image, createdAt: Date.now() };
+  ports[agentId] = { port, deskPort, image: img.image, createdAt: Date.now(), hasDesktop: img.hasTerminal };
   savePorts(ports);
-  return { ok: true, created: true, terminal: img.hasTerminal };
+  return { ok: true, created: true, terminal: img.hasTerminal, desktop: img.hasTerminal };
 }
 
 /** Exec a command inside the agent's computer. cwd=/workspace. */
@@ -170,7 +213,7 @@ export async function computerExec(agentId: string, command: string, timeoutMs =
   const cmd = String(command || '').slice(0, 4000);
   if (!cmd.trim()) return { ok: false, error: 'empty command' };
   try {
-    const r = await execFileAsync('docker', ['exec', '-w', '/workspace', '-e', 'HOME=/home/agent', name, 'sh', '-c', cmd], {
+    const r = await execFileAsync('docker', ['exec', '-w', '/workspace', '-e', 'HOME=/home/agent', '-e', 'DISPLAY=:0', name, 'sh', '-c', cmd], {
       timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024,
     });
     const out = String(r.stdout || '');
@@ -207,6 +250,43 @@ export function computerPort(agentId: string): number | null {
   return rec?.image === IMAGE ? rec.port : null;
 }
 
+/** Desktop (noVNC) endpoint: proxied URL for the Foundry live-desktop UI.
+ *  Unlike the terminal this is a real GUI — mouse + keyboard work
+ *  natively in the iframe, so "take control" is inherent. */
+export async function computerDesktop(agentId: string): Promise<{ ok: boolean; url?: string; port?: number; error?: string }> {
+  const ensured = await ensureComputer(agentId);
+  if (!ensured.ok) return { ok: false, error: ensured.error };
+  if (!ensured.desktop) return { ok: false, error: 'computer image lacks the desktop stack — rebuild cortex-computer image' };
+  const rec = loadPorts()[agentId];
+  if (!rec?.deskPort) return { ok: false, error: 'no desktop port allocated' };
+  return { ok: true, url: `/computer-desk/${agentId}/vnc.html?autoconnect=true&resize=scale`, port: rec.deskPort };
+}
+
+/** Sync desk-port lookup for the WS upgrade handler. */
+export function computerDeskPort(agentId: string): number | null {
+  const rec = loadPorts()[agentId];
+  return rec?.image === IMAGE && rec.hasDesktop !== false ? (rec.deskPort ?? null) : null;
+}
+
+/** Screenshot the agent's desktop. scrot writes into /workspace (a host
+ *  bind mount), so the PNG is read back host-side and returned as base64
+ *  — agents feed it to see_image, the Foundry SCREEN button shows it. */
+export async function computerScreenshot(agentId: string): Promise<{ ok: boolean; path?: string; bytes?: number; base64?: string; error?: string }> {
+  const ensured = await ensureComputer(agentId);
+  if (!ensured.ok) return { ok: false, error: ensured.error };
+  const shot = '/workspace/.screen.png';
+  const r = await computerExec(agentId, `rm -f ${shot} && DISPLAY=:0 scrot -o ${shot}`, 20_000);
+  if (!r.ok) return { ok: false, error: `scrot failed: ${(r.stderr || r.error || '').slice(0, 160)}` };
+  const hostPath = path.join(workspaceDir(agentId), '.screen.png');
+  try {
+    const buf = fs.readFileSync(hostPath);
+    if (!buf.length) return { ok: false, error: 'empty screenshot' };
+    return { ok: true, path: hostPath, bytes: buf.length, base64: buf.toString('base64') };
+  } catch (e: any) {
+    return { ok: false, error: `screenshot file unreadable: ${String(e?.message || e).slice(0, 120)}` };
+  }
+}
+
 export async function computerStatus(agentId?: string): Promise<any[]> {
   const ps = await docker(['ps', '-a', '--filter', `name=${NAME_PREFIX}`, '--format', '{{.Names}}\t{{.Status}}\t{{.Image}}']);
   if (!ps.ok) return [{ error: ps.err || 'docker unavailable' }];
@@ -215,11 +295,15 @@ export async function computerStatus(agentId?: string): Promise<any[]> {
     const [name, status, image] = line.split('\t');
     const id = name.replace(NAME_PREFIX, '');
     const rec = ports[id];
+    const full = rec?.image === IMAGE;
     return {
       name, status, image, agentId: id,
-      terminal: rec?.image === IMAGE,
-      terminalUrl: rec?.image === IMAGE ? `/computer-term/${id}/` : undefined,
+      terminal: full,
+      desktop: full && rec?.hasDesktop !== false && !!rec?.deskPort,
+      terminalUrl: full ? `/computer-term/${id}/` : undefined,
+      desktopUrl: full && rec?.hasDesktop !== false ? `/computer-desk/${id}/vnc.html?autoconnect=true&resize=scale` : undefined,
       port: rec?.port,
+      deskPort: rec?.deskPort,
     };
   });
 }
@@ -258,5 +342,28 @@ export function makeComputerExecHandler(): WorkerHandler {
   };
 }
 
-// Side-effect registration: 'computer_exec' dispatchable fleet-wide.
+// Side-effect registration: 'computer_exec' + 'computer_screenshot'
+// dispatchable fleet-wide (no LLM needed to run a shell command or grab
+// the screen — both are deterministic host→container operations).
 DETERMINISTIC_TASKS[COMPUTER_EXEC_KIND] = makeComputerExecHandler();
+DETERMINISTIC_TASKS[COMPUTER_SHOT_KIND] = async (ctx: AgentContext) => {
+  const agentId = String(ctx.task.agentId);
+  const r = await computerScreenshot(agentId);
+  // base64 stays out of the task record — the host path is what see_image
+  // and the Foundry SCREEN view consume.
+  return r.ok ? { ok: true, screenshot: { path: r.path, bytes: r.bytes } } : { error: r.error };
+};
+
+/** Compact prompt block — injected into agent planner prompts so models
+ *  know their computer exists and how to see/drive it. Empty-ish honesty:
+ *  the block states capabilities unconditionally; actual availability is
+ *  enforced at exec time (docker may be absent on a node). */
+export function computerPromptBlock(): string {
+  return `
+
+YOUR COMPUTER (per-agent sandbox — persistent across sessions):
+- Shell: task kind "computer_exec" {command} runs in your container (cwd /workspace, ~60s cap, 16KB output tail). Files in /workspace and /home/agent PERSIST.
+- GUI desktop: Xvfb + fluxbox + chromium on DISPLAY=:0. Drive it deterministically: xdotool (mouse/keyboard), scrot -o /workspace/shot.png, import -window root jpg:- | base64. DISPLAY is already set for exec.
+- Eyes: task kind "computer_screenshot" captures the screen → returns {path} — feed that path to see_image to actually LOOK at your desktop.
+- You can also reach your computer from Foundry → COMPUTERS (live terminal + live desktop view for the operator).`;
+}

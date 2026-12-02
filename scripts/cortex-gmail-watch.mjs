@@ -90,6 +90,50 @@ async function scrapeGmail() {
   return JSON.parse(stdout.trim() || '{}');
 }
 
+// Auto-heal: if no Gmail tab exists, open one in the BACKGROUND (restore
+// the previously active tab so focus isn't stolen). This is what makes
+// the watcher resilient to the user closing the tab — Chrome only needs
+// to be running, not watched. Throttled by state.lastHeal so a broken
+// Gmail load can't spawn tabs every 20s.
+const HEAL_JXA = `
+  const chrome = Application("Google Chrome");
+  const out = { healed: false, chromeRunning: true };
+  try {
+    const wins = chrome.windows();
+    if (!wins.length) { out.chromeRunning = false; }
+    else {
+      const w = wins[0];
+      const tabs = w.tabs();
+      let has = false;
+      for (let i = 0; i < tabs.length; i++) {
+        if ((tabs[i].url() || "").includes("mail.google.com")) { has = true; break; }
+      }
+      if (!has) {
+        const prev = w.activeTabIndex();
+        w.tabs.push(chrome.Tab({ url: "https://mail.google.com/mail/u/0/#inbox" }));
+        try { w.activeTabIndex = prev; } catch (e) {}
+        out.healed = true;
+      }
+    }
+  } catch (e) {}
+  JSON.stringify(out);
+`;
+
+async function maybeHealGmailTab(state) {
+  const lastHeal = Number(state?.lastHeal || 0);
+  if (Date.now() - lastHeal < 10 * 60 * 1000) return state;
+  try {
+    const { stdout } = await execFileAsync('osascript', ['-l', 'JavaScript', '-e', HEAL_JXA], { timeout: 8000 });
+    const r = JSON.parse(stdout.trim() || '{}');
+    if (r?.healed) {
+      console.log('[gmail-watch] no Gmail tab — opened background tab');
+      saveState({ ...(state || {}), seen: state?.seen || [], lastHeal: Date.now() });
+      return { ...(state || {}), lastHeal: Date.now() };
+    }
+  } catch {}
+  return state;
+}
+
 async function postEvent(ev) {
   try {
     await fetch(EVENTS_URL, {
@@ -104,11 +148,18 @@ async function postEvent(ev) {
 }
 
 async function main() {
+  const prior = loadState();
   let scraped;
   try { scraped = await scrapeGmail(); } catch { process.exit(0); }
-  if (!scraped?.found || !Array.isArray(scraped.threads) || !scraped.threads.length) process.exit(0);
+  if (!scraped?.found || !Array.isArray(scraped.threads)) {
+    // No Gmail tab — try to heal (background tab, throttled) then exit.
+    // Chrome fully closed → heal JXA reports chromeRunning:false honestly.
+    await maybeHealGmailTab(prior);
+    process.exit(0);
+  }
+  if (!scraped.threads.length) process.exit(0);
 
-  const state = loadState();
+  const state = prior;
   const seen = new Set(state?.seen || []);
   const isFirstRun = !state;
   const fresh = scraped.threads.filter((t) => t.id && !seen.has(t.id));

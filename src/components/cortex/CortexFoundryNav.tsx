@@ -239,6 +239,10 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
   const [computers, setComputers] = useState<any[] | null>(null);
   const [termAgent, setTermAgent] = useState<string>('');
   const [termUrl, setTermUrl] = useState<string>('');
+  const [deskAgent, setDeskAgent] = useState<string>('');
+  const [deskUrl, setDeskUrl] = useState<string>('');
+  const [shotAgent, setShotAgent] = useState<string>('');
+  const [shotImg, setShotImg] = useState<string>('');
   const [execAgent, setExecAgent] = useState<string>('');
   const [execCmd, setExecCmd] = useState('');
   const [execOut, setExecOut] = useState<string>('');
@@ -995,6 +999,20 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
     const r = await computerAction('terminal', agentId);
     if (r?.ok && r.url) { setTermAgent(agentId); setTermUrl(r.url); }
     else setExecOut(`terminal unavailable: ${r?.error || 'unknown'}`);
+  };
+
+  const openDesktop = async (agentId: string) => {
+    const r = await computerAction('desktop', agentId);
+    if (r?.ok && r.url) { setDeskAgent(agentId); setDeskUrl(r.url); }
+    else setExecOut(`desktop unavailable: ${r?.error || 'unknown'}`);
+  };
+
+  const grabScreenshot = async (agentId: string) => {
+    if (shotAgent === agentId && shotImg) { setShotAgent(''); setShotImg(''); return; }
+    setShotAgent(agentId); setShotImg('');
+    const r = await computerAction('screenshot', agentId);
+    if (r?.ok && r.base64) setShotImg(`data:image/png;base64,${r.base64}`);
+    else { setShotAgent(''); setExecOut(`screenshot failed: ${r?.error || 'unknown'}`); }
   };
 
   const runComputerExec = async () => {
@@ -1854,7 +1872,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
     return (
       <div>
         <div style={{ fontSize: 9, color: DIM, marginBottom: 8, lineHeight: 1.5 }}>
-          EACH AGENT CAN OWN A SANDBOXED DOCKER COMPUTER — isolated home + workspace, capped resources. TERMINAL opens a live take-control shell; EXEC runs one-shot commands as governed tasks.
+          EACH AGENT CAN OWN A SANDBOXED DOCKER COMPUTER — isolated home + workspace, capped resources, full GUI desktop (Xvfb+chromium). TERMINAL = live shell, DESKTOP = live screen you can click/type in, SCREEN = snapshot.
         </div>
         {computers === null && <div style={{ padding: '12px 0', color: DIM }}>PROBING DOCKER…</div>}
         {computers !== null && !computers.length && !computers[0]?.error && (
@@ -1874,6 +1892,18 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                   {termAgent === c.agentId ? 'CLOSE TERM' : 'TERMINAL ⌨'}
                 </button>
               )}
+              {c.desktop && c.status?.startsWith('Up') && (
+                <button onClick={() => deskAgent === c.agentId ? (setDeskAgent(''), setDeskUrl('')) : openDesktop(c.agentId)}
+                  style={{ background: deskAgent === c.agentId ? 'rgba(96,165,250,0.25)' : 'rgba(96,165,250,0.12)', color: '#60a5fa', border: `1px solid ${deskAgent === c.agentId ? '#60a5fa' : 'rgba(96,165,250,0.4)'}`, borderRadius: 3, fontFamily: MONO, fontSize: 9, fontWeight: 700, padding: '2px 9px', cursor: 'pointer' }}>
+                  {deskAgent === c.agentId ? 'CLOSE DESK' : 'DESKTOP 🖥'}
+                </button>
+              )}
+              {c.terminal && c.status?.startsWith('Up') && (
+                <button onClick={() => grabScreenshot(c.agentId)} disabled={compBusy === `screenshot:${c.agentId}`}
+                  style={{ background: shotAgent === c.agentId ? 'rgba(251,191,36,0.2)' : 'none', color: shotAgent === c.agentId ? '#fbbf24' : DIM, border: `1px solid ${shotAgent === c.agentId ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`, borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 9px', cursor: 'pointer' }}>
+                  {compBusy === `screenshot:${c.agentId}` ? '…' : shotAgent === c.agentId && !shotImg ? 'SHOT…' : 'SCREEN'}
+                </button>
+              )}
               <button onClick={() => computerAction('stop', c.agentId)} disabled={compBusy === `stop:${c.agentId}`}
                 style={{ background: 'none', color: DIM, border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 9px', cursor: 'pointer' }}>
                 STOP
@@ -1890,6 +1920,24 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                   <button onClick={() => { setTermAgent(''); setTermUrl(''); }} style={{ background: 'none', border: 'none', color: DIM, fontFamily: MONO, fontSize: 9, cursor: 'pointer' }}>✕</button>
                 </div>
                 <iframe src={termUrl} title={`terminal-${c.agentId}`} style={{ width: '100%', height: 340, border: 'none', background: '#000' }} />
+              </div>
+            )}
+            {deskAgent === c.agentId && deskUrl && (
+              <div style={{ marginTop: 6, border: '1px solid rgba(96,165,250,0.35)', borderRadius: 3, overflow: 'hidden', background: '#000' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 8px', background: 'rgba(96,165,250,0.08)' }}>
+                  <span style={{ fontSize: 8.5, color: '#60a5fa', fontFamily: MONO }}>LIVE DESKTOP — {c.agentId} · click &amp; type to take control</span>
+                  <button onClick={() => { setDeskAgent(''); setDeskUrl(''); }} style={{ background: 'none', border: 'none', color: DIM, fontFamily: MONO, fontSize: 9, cursor: 'pointer' }}>✕</button>
+                </div>
+                <iframe src={deskUrl} title={`desktop-${c.agentId}`} style={{ width: '100%', height: 420, border: 'none', background: '#111' }} />
+              </div>
+            )}
+            {shotAgent === c.agentId && shotImg && (
+              <div style={{ marginTop: 6, border: '1px solid rgba(251,191,36,0.3)', borderRadius: 3, overflow: 'hidden' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 8px', background: 'rgba(251,191,36,0.07)' }}>
+                  <span style={{ fontSize: 8.5, color: '#fbbf24', fontFamily: MONO }}>SCREEN SNAPSHOT — {c.agentId}</span>
+                  <button onClick={() => { setShotAgent(''); setShotImg(''); }} style={{ background: 'none', border: 'none', color: DIM, fontFamily: MONO, fontSize: 9, cursor: 'pointer' }}>✕</button>
+                </div>
+                <img src={shotImg} alt={`screen-${c.agentId}`} style={{ width: '100%', display: 'block', background: '#000' }} />
               </div>
             )}
           </div>
