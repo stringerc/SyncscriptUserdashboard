@@ -151,6 +151,9 @@ export function makeRadarSweepWorker(deps: {
   toolExecute: (name: string, args: Record<string, unknown>, timeoutMs?: number, telemetry?: any) => Promise<any>;
   fetchInbox: () => Promise<any>;
   fetchSent?: () => Promise<any>;
+  /** Event-routine hook: harvested LifeEvents → matching rules dispatch
+   *  real tasks. Wired by workers.ts (owns the runtime reference). */
+  fireEvents?: (events: any[]) => void;
 }): WorkerHandler {
   return async (ctx) => {
     const now = Date.now();
@@ -287,6 +290,11 @@ export function makeRadarSweepWorker(deps: {
       riskSummary = { evaluated: risk.scores.length, logged: risk.logged, rescuesFiled,
         worst: risk.scores.filter((s) => s.score >= 0.5).sort((a, b) => b.score - a.score)[0] || null };
     } catch { /* intel failure must never break the sweep */ }
+
+    // ── Event routines: harvested life events can trigger standing rules
+    // ("when gmail mentions X → scout researches it"). Advisory — a bad
+    // rule must never break the sweep. ──
+    try { deps.fireEvents?.(allNew); } catch { /* advisory */ }
     ctx.progress(1);
 
     return {

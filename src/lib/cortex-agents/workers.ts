@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import type { AgentContext, AgentRuntime, WorkerHandler } from './runtime';
+import { getAgentRuntime } from './runtime';
+import { fireEventRoutines, radarEventsToIncoming } from './event-routines';
 import type { AgentId, SpawnSpec, ToolScope } from './types';
 import { registerWardenWorker } from './warden';
 import { registerDistributorWorker } from './distribution';
@@ -1111,6 +1113,9 @@ const radarSweep = makeRadarSweepWorker({
       if (!res.ok) return null;
       return res.json();
     } catch { return null; }
+  },
+  fireEvents: (events) => {
+    try { fireEventRoutines(getAgentRuntime(), radarEventsToIncoming(events)); } catch { /* advisory */ }
   },
 });
 

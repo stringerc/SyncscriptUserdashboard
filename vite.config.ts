@@ -225,6 +225,10 @@ import { recordIncidentFailure, resolveIncidentsOnSuccess, listIncidents, escala
 import { issueDirective, listDirectives, ackDirective, cancelDirective } from './src/lib/cortex-agents/directives';
 import { listMessages, sendMessage, meshStats, deadLetters, MESH_CHANNELS } from './src/lib/cortex-agents/messages';
 import { listRooms, getRoom, roomMessages, createRoom, postToRoom, makeGroupSpeakHandler } from './src/lib/cortex-agents/group-chat';
+import { listEventRoutines, addEventRoutine, removeEventRoutine, fireEventRoutines } from './src/lib/cortex-agents/event-routines';
+import { listPages, getPage } from './src/lib/cortex-agents/pages';
+import { listMcpServers, addMcpServer, removeMcpServer, listServerTools, cachedTools, callMcpToolByName } from './src/lib/cortex-agents/mcp-client';
+import { computerStatus, ensureComputer, computerExec, stopComputer, destroyComputer } from './src/lib/cortex-agents/computer';
 import { wsRead, wsWrite, wsDelete, wsList, workspaceStats, archiveMission, isValidNamespace } from './src/lib/cortex-agents/agent-workspace';
 import { MISSION_CONTROL_HTML } from './src/lib/cortex-agents/mission-control-page';
 import { openVerification, listVerifications, getVerification, verificationStats, setVerificationRuntime } from './src/lib/cortex-agents/verification';
@@ -462,6 +466,26 @@ function recordLLMTrace(rec: {
     } catch { }
     fsSync.appendFileSync(file, JSON.stringify({ ts: Date.now(), ...rec }) + '\n', 'utf8');
   } catch { /* tracing is best-effort — never break the request */ }
+  // Daily token accumulator (ELITE_AUDIT_2026-12 Phase 2): every traced call
+  // feeds the budget counter so paid-LLM burn is enforceable, not just logged.
+  try {
+    const today = new Date().toISOString().slice(0, 10);
+    if (llmDaily.day !== today) { llmDaily.day = today; llmDaily.tokens = 0; }
+    llmDaily.tokens += (rec.tokensIn || 0) + (rec.tokensOut || 0);
+  } catch { }
+}
+
+const llmDaily = { day: '', tokens: 0 };
+function llmTokensToday(): number {
+  const today = new Date().toISOString().slice(0, 10);
+  return llmDaily.day === today ? llmDaily.tokens : 0;
+}
+// Env-tunable daily token ceiling across all traced LLM calls. Default 20M —
+// generous for local/free lanes, a hard stop before a leaked tunnel burns
+// paid keys into five figures. Set CORTEX_DAILY_TOKEN_BUDGET=0 to disable.
+function llmTokenBudget(): number {
+  const v = Number(process.env.CORTEX_DAILY_TOKEN_BUDGET);
+  return Number.isFinite(v) ? v : 20_000_000;
 }
 
 const CORTEX_TOOLS = [
@@ -1630,6 +1654,90 @@ function apiProxyPlugin(): Plugin {
       }, 5000);
       (watchdog as any)._expected = Date.now() + 5000;
       watchdog.unref?.();
+      // ── Edge auth gate — active only when CORTEX_EDGE_TOKEN is set ──
+      // Protects the always-on Oracle deployment: without it every API route
+      // (and the provider keys behind them) would be reachable by anyone.
+      const edgeToken = (process.env.CORTEX_EDGE_TOKEN || '').trim();
+      if (edgeToken) {
+        const safeEq = (a: string, b: string): boolean => {
+          const ab = Buffer.from(a);
+          const bb = Buffer.from(b);
+          return ab.length === bb.length && timingSafeEqual(ab, bb);
+        };
+        const hasCookie = (req: any): boolean => {
+          const cookie = String(req.headers?.cookie || '');
+          for (const part of cookie.split(';')) {
+            const eq = part.indexOf('=');
+            if (eq === -1) continue;
+            if (part.slice(0, eq).trim() === 'cortex_edge' && safeEq(decodeURIComponent(part.slice(eq + 1).trim()), edgeToken)) return true;
+          }
+          return false;
+        };
+        server.middlewares.use((req: any, res: any, next: any) => {
+          try {
+            const url = new URL(req.url || '/', 'http://localhost');
+            const keyParam = url.searchParams.get('key');
+            if (keyParam && safeEq(keyParam, edgeToken)) {
+              url.searchParams.delete('key');
+              res.writeHead(302, {
+                Location: url.pathname + url.search,
+                'Set-Cookie': `cortex_edge=${encodeURIComponent(edgeToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000`,
+              });
+              return res.end();
+            }
+            if (hasCookie(req)) return next();
+            // Machine clients (call bridge, kiosk scripts) authenticate with a
+            // header instead of the browser cookie flow.
+            const apiKey = String(req.headers?.['x-cortex-key'] || '');
+            if (apiKey && safeEq(apiKey, edgeToken)) return next();
+            noteAuthFail();
+            if (url.pathname.startsWith('/api/')) {
+              res.statusCode = 401;
+              res.setHeader('Content-Type', 'application/json');
+              return res.end(JSON.stringify({ error: 'unauthorized' }));
+            }
+            res.statusCode = 401;
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            return res.end('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cortex</title><style>body{background:#07070d;color:#e8e8f0;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0}form{display:grid;gap:14px;text-align:center}h1{font-weight:600;font-size:22px}input{padding:12px 16px;border-radius:10px;border:1px solid #2a2a3a;background:#10101a;color:#e8e8f0;font-size:16px}button{padding:12px;border:0;border-radius:10px;background:#6d5ef0;color:#fff;font-size:15px;cursor:pointer}</style></head><body><form method="get"><h1>Cortex</h1><input name="key" type="password" placeholder="access key" autofocus autocomplete="off"><button type="submit">Enter</button></form></body></html>');
+          } catch {
+            res.statusCode = 500;
+            return res.end('gate error');
+          }
+        });
+        console.info('[api-proxy] Edge auth gate ENABLED (CORTEX_EDGE_TOKEN set)');
+      }
+
+      // ── LLM-burn rate limiter (ELITE_AUDIT_2026-12 P0) ──
+      // Fixed-window per-client budget across the paid-LLM proxy routes.
+      // In-memory is deliberate: single-process dev/prod server, resets on
+      // restart, zero deps. Generous enough for voice + agent loops, tight
+      // enough to stop a leaked tunnel from burning key pools.
+      const llmBudget = (() => {
+        const buckets = new Map<string, { count: number; reset: number }>();
+        const WINDOW_MS = 60_000;
+        const LIMIT = 120; // requests per window per client IP
+        let lastSweep = Date.now();
+        const clientIp = (req: any): string =>
+          String(req.headers?.['cf-connecting-ip'] || req.headers?.['x-forwarded-for']?.split(',')[0] || req.socket?.remoteAddress || 'unknown').slice(0, 64);
+        return (req: any, res: any, bucket: string): boolean => {
+          const now = Date.now();
+          if (now - lastSweep > 300_000) {
+            lastSweep = now;
+            for (const [k, v] of buckets) if (v.reset < now) buckets.delete(k);
+          }
+          const key = `${bucket}:${clientIp(req)}`;
+          let b = buckets.get(key);
+          if (!b || b.reset < now) { b = { count: 0, reset: now + WINDOW_MS }; buckets.set(key, b); }
+          b.count += 1;
+          if (b.count > LIMIT) {
+            res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': String(Math.ceil((b.reset - now) / 1000)) });
+            res.end(JSON.stringify({ ok: false, error: 'rate_limited', retryAfterMs: b.reset - now }));
+            return false;
+          }
+          return true;
+        };
+      })();
+
       server.middlewares.use('/api/cortex/healthz', (_req: any, res: any) => {
         const lag = Date.now() - ((watchdog as any)._expected - 5000);
         res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -1946,11 +2054,26 @@ function apiProxyPlugin(): Plugin {
       // GET returns the mode; POST {mode:'autonomous'|'confirm'} toggles it.
       // Hard safety invariants are unaffected by this flag.
       server.middlewares.use('/api/cortex/autonomy', (req: any, res: any) => {
-        res.setHeader('Access-Control-Allow-Origin', req.headers.origin || 'http://localhost:5173');
+        // ELITE_AUDIT_2026-12 P0: never echo arbitrary Origin. This endpoint
+        // flips the fleet to bypass-permissions mode — cross-origin writes
+        // are rejected outright, reads get CORS only for local/host origins.
+        const origin = String(req.headers.origin || '');
+        const host = String(req.headers.host || '');
+        const isLocalOrigin = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(origin);
+        const isHostOrigin = !!host && (origin === `http://${host}` || origin === `https://${host}`);
+        const allowed = !origin || isLocalOrigin || isHostOrigin;
         res.setHeader('Vary', 'Origin');
+        if (origin && allowed) {
+          res.setHeader('Access-Control-Allow-Origin', origin);
+          res.setHeader('Access-Control-Allow-Credentials', 'true');
+        }
         res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, x-cortex-key');
         if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+        if (!allowed) {
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: false, error: 'origin not allowed' }));
+        }
         if (req.method === 'POST') {
           let body = '';
           req.on('data', (c: Buffer) => { body += c.toString(); if (body.length > 4096) req.destroy(); });
@@ -2560,58 +2683,6 @@ function apiProxyPlugin(): Plugin {
       }, devinPollMs);
       devinTimer.unref?.();
 
-      // ── Edge auth gate — active only when CORTEX_EDGE_TOKEN is set ──
-      // Protects the always-on Oracle deployment: without it every API route
-      // (and the provider keys behind them) would be reachable by anyone.
-      const edgeToken = (process.env.CORTEX_EDGE_TOKEN || '').trim();
-      if (edgeToken) {
-        const safeEq = (a: string, b: string): boolean => {
-          const ab = Buffer.from(a);
-          const bb = Buffer.from(b);
-          return ab.length === bb.length && timingSafeEqual(ab, bb);
-        };
-        const hasCookie = (req: any): boolean => {
-          const cookie = String(req.headers?.cookie || '');
-          for (const part of cookie.split(';')) {
-            const eq = part.indexOf('=');
-            if (eq === -1) continue;
-            if (part.slice(0, eq).trim() === 'cortex_edge' && safeEq(decodeURIComponent(part.slice(eq + 1).trim()), edgeToken)) return true;
-          }
-          return false;
-        };
-        server.middlewares.use((req: any, res: any, next: any) => {
-          try {
-            const url = new URL(req.url || '/', 'http://localhost');
-            const keyParam = url.searchParams.get('key');
-            if (keyParam && safeEq(keyParam, edgeToken)) {
-              url.searchParams.delete('key');
-              res.writeHead(302, {
-                Location: url.pathname + url.search,
-                'Set-Cookie': `cortex_edge=${encodeURIComponent(edgeToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000`,
-              });
-              return res.end();
-            }
-            if (hasCookie(req)) return next();
-            // Machine clients (call bridge, kiosk scripts) authenticate with a
-            // header instead of the browser cookie flow.
-            const apiKey = String(req.headers?.['x-cortex-key'] || '');
-            if (apiKey && safeEq(apiKey, edgeToken)) return next();
-            noteAuthFail();
-            if (url.pathname.startsWith('/api/')) {
-              res.statusCode = 401;
-              res.setHeader('Content-Type', 'application/json');
-              return res.end(JSON.stringify({ error: 'unauthorized' }));
-            }
-            res.statusCode = 401;
-            res.setHeader('Content-Type', 'text/html; charset=utf-8');
-            return res.end('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Cortex</title><style>body{background:#07070d;color:#e8e8f0;font-family:system-ui;display:grid;place-items:center;height:100vh;margin:0}form{display:grid;gap:14px;text-align:center}h1{font-weight:600;font-size:22px}input{padding:12px 16px;border-radius:10px;border:1px solid #2a2a3a;background:#10101a;color:#e8e8f0;font-size:16px}button{padding:12px;border:0;border-radius:10px;background:#6d5ef0;color:#fff;font-size:15px;cursor:pointer}</style></head><body><form method="get"><h1>Cortex</h1><input name="key" type="password" placeholder="access key" autofocus autocomplete="off"><button type="submit">Enter</button></form></body></html>');
-          } catch {
-            res.statusCode = 500;
-            return res.end('gate error');
-          }
-        });
-        console.info('[api-proxy] Edge auth gate ENABLED (CORTEX_EDGE_TOKEN set)');
-      }
 
       // ── Cortex ambient proactive queue (always-on "mind") ──
       // Server-side notice generator: every 10 min it checks host vitals and
@@ -15343,6 +15414,7 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
           return res.end();
         }
         if (req.method !== 'POST') return next();
+        if (!llmBudget(req, res, 'nexus-guest')) return;
 
         let body = '';
         req.on('data', (chunk: Buffer) => { body += chunk.toString(); });
@@ -18613,6 +18685,7 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
           return res.end();
         }
         if (req.method !== 'POST' || !isAllowedOrigin(origin, req.headers.host)) return next();
+        if (!llmBudget(req, res, 'audit-llm')) return;
         let body = '';
         req.on('data', (c: Buffer) => { body += c.toString(); if (body.length > 200000) req.destroy(); });
         req.on('end', async () => {
@@ -20358,6 +20431,245 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
           } catch (e: any) {
             res.writeHead(500);
             res.end(JSON.stringify({ ok: false, error: e?.message || 'room op failed' }));
+          }
+        });
+      });
+
+      // ── Event routines (/api/cortex/agents/event-routines) ──
+      // Standing rules fired by events (radar harvest, webhooks) instead
+      // of intervals. GET lists; POST {action:'add'|'remove'|'test'}.
+      server.middlewares.use('/api/cortex/agents/event-routines', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, rules: listEventRoutines() }));
+        }
+        if (req.method !== 'POST') return next();
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const action = String(parsed.action || 'add');
+            if (action === 'remove') {
+              const ok = removeEventRoutine(String(parsed.id || ''));
+              res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(ok ? { ok: true } : { ok: false, error: 'rule not found' }));
+            }
+            if (action === 'test') {
+              // Manual fire: {event:{source,title,text,from,type}} → dispatch
+              // matching rules now. For verifying a rule without waiting
+              // for a real event.
+              const ev = parsed.event && typeof parsed.event === 'object' ? parsed.event : parsed;
+              const r = fireEventRoutines(agentRuntime, [{
+                source: String(ev.source || 'webhook'),
+                title: String(ev.title || ''), text: String(ev.text || ''),
+                from: ev.from ? String(ev.from) : undefined,
+                type: ev.type ? String(ev.type) : undefined,
+                ref: `test:${Date.now()}`,
+              }]);
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ ok: true, ...r }));
+            }
+            const r = addEventRoutine({
+              name: parsed.name, agentId: parsed.agentId, kind: parsed.kind, title: parsed.title,
+              input: parsed.input, match: parsed.match,
+              cooldownMinutes: parsed.cooldownMinutes, maxFires: parsed.maxFires,
+              enabled: parsed.enabled,
+            });
+            res.writeHead(r.ok ? 201 : 400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify(r.ok ? { ok: true, rule: r.rule } : { ok: false, error: r.error }));
+          } catch (e: any) {
+            res.writeHead(500);
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'rule op failed' }));
+          }
+        });
+      });
+
+      // ── Generic event ingress (/api/cortex/events) ──
+      // External systems POST life signals here; matching event-routines
+      // dispatch agent tasks. This is the webhook-trigger half of the
+      // routines engine — e.g. Supabase edge function, CI, or a browser
+      // extension can all feed it.
+      server.middlewares.use('/api/cortex/events', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        if (req.method !== 'POST') return next();
+        agentCors(req, res);
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const events = Array.isArray(parsed.events) ? parsed.events : [parsed];
+            const incoming = events.slice(0, 20).map((e: any) => ({
+              source: String(e.source || e.type || 'webhook').slice(0, 40),
+              title: String(e.title || '').slice(0, 200),
+              text: String(e.text || e.body || e.message || '').slice(0, 2000),
+              from: e.from ? String(e.from).slice(0, 120) : undefined,
+              type: e.type ? String(e.type).slice(0, 60) : undefined,
+              ref: e.id ? String(e.id).slice(0, 120) : undefined,
+            })).filter((e: any) => e.title || e.text);
+            const r = fireEventRoutines(agentRuntime, incoming);
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, events: incoming.length, ...r }));
+          } catch (e: any) {
+            res.writeHead(400);
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'bad event payload' }));
+          }
+        });
+      });
+
+      // ── Pages (/api/cortex/pages + /share/p/:slug) ──
+      // Agent-built shareable artifacts. GET lists; the share route below
+      // serves the HTML sandboxed (unique origin, scripts allowed).
+      server.middlewares.use('/api/cortex/pages', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        if (req.method !== 'GET') return next();
+        agentCors(req, res);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, pages: listPages() }));
+      });
+
+      server.middlewares.use('/share/p/', (req: any, res: any) => {
+        const slug = decodeURIComponent((req.url || '/').split('?')[0].replace(/^\//, ''));
+        const page = getPage(slug);
+        if (!page) { res.writeHead(404, { 'Content-Type': 'text/plain' }); return res.end('page not found'); }
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          // Sandbox: unique origin — agent HTML can run scripts but can
+          // never touch the app's origin, cookies, or storage.
+          'Content-Security-Policy': 'sandbox allow-scripts allow-forms allow-popups',
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'public, max-age=300',
+        });
+        res.end(page.html);
+      });
+
+      // ── MCP servers (/api/cortex/mcp) ──
+      // Registry + tool discovery + governed invocation. GET lists
+      // servers + cached tools; POST {action:'add'|'remove'|'refresh'|'call'}.
+      server.middlewares.use('/api/cortex/mcp', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, servers: listMcpServers(), tools: cachedTools() }));
+        }
+        if (req.method !== 'POST') return next();
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', async () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const action = String(parsed.action || 'add');
+            if (action === 'add') {
+              const r = addMcpServer({ name: parsed.name, url: parsed.url, headers: parsed.headers });
+              res.writeHead(r.ok ? 201 : 400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r.ok ? { ok: true, server: r.server } : { ok: false, error: r.error }));
+            }
+            if (action === 'remove') {
+              const ok = removeMcpServer(String(parsed.id || parsed.serverId || ''));
+              res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(ok ? { ok: true } : { ok: false, error: 'server not found' }));
+            }
+            if (action === 'refresh') {
+              const results = await Promise.all(listMcpServers().filter((s: any) => s.enabled).map(async (s: any) => ({ id: s.id, name: s.name, ...(await listServerTools(s.id)) })));
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ ok: true, results }));
+            }
+            if (action === 'call') {
+              const name = String(parsed.tool || parsed.name || '');
+              const args = parsed.args && typeof parsed.args === 'object' ? parsed.args : {};
+              const r = await callMcpToolByName(name, args);
+              const text = JSON.stringify(r.result ?? r.error ?? null);
+              res.writeHead(r.ok ? 200 : 502, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify({ ok: r.ok, result: text.slice(0, 12000), error: r.ok ? undefined : r.error }));
+            }
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: `unknown action: ${action}` }));
+          } catch (e: any) {
+            res.writeHead(500);
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'mcp op failed' }));
+          }
+        });
+      });
+
+      // ── Agent computers (/api/cortex/agents/computers) ──
+      // Per-agent Docker sandboxes. GET lists container status; POST
+      // {action:'ensure'|'exec'|'stop'|'destroy', agentId, command?}.
+      server.middlewares.use('/api/cortex/agents/computers', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        if (req.method === 'GET') {
+          computerStatus().then((computers) => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, docker: true, computers }));
+          }).catch((e: any) => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, docker: false, computers: [], error: String(e?.message || 'docker check failed').slice(0, 120) }));
+          });
+          return;
+        }
+        if (req.method !== 'POST') return next();
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', async () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            const action = String(parsed.action || 'ensure');
+            const agentId = String(parsed.agentId || '');
+            if (!agentId) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ ok: false, error: 'agentId required' })); }
+            if (action === 'ensure') {
+              const r = await ensureComputer(agentId);
+              res.writeHead(r.ok ? 200 : 502, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r.ok ? { ok: true, created: r.created } : { ok: false, error: r.error }));
+            }
+            if (action === 'exec') {
+              const r = await computerExec(agentId, String(parsed.command || ''));
+              res.writeHead(r.ok ? 200 : 200, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r));
+            }
+            if (action === 'stop') {
+              const r = await stopComputer(agentId);
+              res.writeHead(r.ok ? 200 : 502, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r));
+            }
+            if (action === 'destroy') {
+              const r = await destroyComputer(agentId);
+              res.writeHead(r.ok ? 200 : 502, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r));
+            }
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            return res.end(JSON.stringify({ ok: false, error: `unknown action: ${action}` }));
+          } catch (e: any) {
+            res.writeHead(500);
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'computer op failed' }));
           }
         });
       });
@@ -23087,6 +23399,7 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
           return res.end();
         }
         if (req.method !== 'POST' || !isAllowedOrigin(origin, req.headers.host)) return next();
+        if (!llmBudget(req, res, 'agents-llm')) return;
         let body = '';
         req.on('data', (c: Buffer) => { body += c.toString(); });
         req.on('end', async () => {
@@ -23439,6 +23752,7 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             '/dev-sw.js',
             '/dev-dist/sw.js',
             '/sandbox',
+            '/share/p',
           ];
           const apiHandlers = [];
           const otherHandlers = [];
@@ -23466,7 +23780,7 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
             const handleName = layer.handle?.name || '';
             const regexpStr = layer.regexp?.toString() || '';
             // For middleware added via .use('/path', handler), the path is in route.path as a regexp
-            const path = routePath + ' ' + handleName + ' ' + regexpStr;
+            const path = (routePath + ' ' + handleName + ' ' + regexpStr).replace(/\\/g, '');
             const isApi = apiMiddlewarePaths.some(p => path.includes(p));
             console.log(`[DETECT] layer: routePath=${routePath.substring(0, 80)}, handleName=${handleName}, isApi=${isApi}`);
             if (isApi) {
