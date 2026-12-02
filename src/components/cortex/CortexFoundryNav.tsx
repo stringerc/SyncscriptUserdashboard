@@ -3363,7 +3363,9 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
                               const setMe = (patch: any) => setCampMetricEdits(prev => ({ ...prev, [c.id]: { ...me, ...patch } }));
                               return (
                                 <div key={c.id} style={{ border: `1px solid ${expanded ? 'rgba(52,211,153,0.45)' : 'rgba(52,211,153,0.22)'}`, borderRadius: 3, padding: '6px 8px', marginBottom: 6, background: 'rgba(52,211,153,0.03)' }}>
-                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} onClick={() => setCampExpanded(expanded ? null : c.id)}>
+                                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }} role="button" tabIndex={0} aria-expanded={expanded}
+                                    onClick={() => setCampExpanded(expanded ? null : c.id)}
+                                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setCampExpanded(expanded ? null : c.id); } }}>
                                     <span style={{ fontSize: 10, fontWeight: 800, color: INK }}>{c.name}</span>
                                     <span style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                                       <span style={{ fontSize: 8, fontWeight: 800, color: killColor }}>KILL:{c.killStatus || 'UNMEASURED'}</span>
@@ -3735,7 +3737,10 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             const yieldRate = y.runs ? Math.round((y.completions / y.runs) * 100) : null;
             const d = v.distribution || { pending: 0, done: 0, failed: 0 };
             return (
-              <div key={v.id} onClick={() => { setVentureConsole(v.id); setVentureTab('tasks'); }} style={{
+              <div key={v.id} role="button" tabIndex={0} aria-label={`Open venture console for ${v.name || v.id}`}
+                onClick={() => { setVentureConsole(v.id); setVentureTab('tasks'); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setVentureConsole(v.id); setVentureTab('tasks'); } }}
+                style={{
                 border: '1px solid rgba(167,139,250,0.22)', borderLeft: `3px solid ${v.status === 'active' ? '#a78bfa' : DIM}`,
                 borderRadius: 3, padding: '8px 10px', marginBottom: 8, background: 'rgba(167,139,250,0.04)',
                 cursor: 'pointer', transition: 'border-color 0.15s',

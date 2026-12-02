@@ -3049,7 +3049,8 @@ export const CortexAgentsScene: React.FC = () => {
           const activeTask = tasks[0];
           const pct = Math.round((activeTask?.progress ?? 0) * 100);
           return (
-            <div key={a.id} onClick={() => toggleDossier(a.id)}
+            <div key={a.id} onClick={() => toggleDossier(a.id)} role="button" tabIndex={0}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDossier(a.id); } }}
               title={`${a.name}: ${activeTask?.title} (${pct}%) — click for full dossier`}
               style={{
                 position: 'absolute', left: `${left}%`, top: `${top}%`, transform: 'translate(-50%, -120%)',
@@ -3070,7 +3071,8 @@ export const CortexAgentsScene: React.FC = () => {
         }
 
         return (
-          <div key={a.id} onClick={() => toggleDossier(a.id)}
+          <div key={a.id} onClick={() => toggleDossier(a.id)} role="button" tabIndex={0}
+            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleDossier(a.id); } }}
             style={{
               position: 'absolute', left: `${left}%`, top: `${top}%`, transform: 'translate(-50%,-100%)',
               zIndex: 7, width: 250, cursor: 'pointer',

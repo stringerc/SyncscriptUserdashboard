@@ -739,7 +739,8 @@ function MilestoneCard({ milestone, index, isActive, onToggle, onRemove, onAddSt
     <div className="bg-[#2a2d36] border border-gray-700 rounded-lg overflow-hidden">
       {/* Header */}
       <div className="p-3 flex items-center gap-3">
-        <div className="flex items-center gap-2 flex-1 cursor-pointer" onClick={onToggle}>
+        <div className="flex items-center gap-2 flex-1 cursor-pointer" role="button" tabIndex={0} onClick={onToggle}
+          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}>
           <GripVertical className="w-4 h-4 text-gray-600" />
           <span className="text-white font-medium">
             {index + 1}. {milestone.title}

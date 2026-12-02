@@ -398,7 +398,9 @@ const SessionCard: React.FC<{
 
   return (
     <div style={{ border: '1px solid rgba(103,232,249,0.15)', borderRadius: 3, marginBottom: 5, background: 'rgba(103,232,249,0.02)' }}>
-      <div onClick={toggle} style={{ padding: '7px 10px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+      <div onClick={toggle} role="button" tabIndex={0} aria-expanded={open}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}
+        style={{ padding: '7px 10px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
         <span style={{ fontSize: 9, color: 'rgba(226,232,240,0.9)' }}>{session.question}</span>
         <span style={{ fontSize: 7, color: statusColor, whiteSpace: 'nowrap' }}>
           {session.id} · {session.status.toUpperCase()} · {session.positionsFiled}/{session.members.length} POS · {session.ageMinutes}m {open ? '▾' : '▸'}

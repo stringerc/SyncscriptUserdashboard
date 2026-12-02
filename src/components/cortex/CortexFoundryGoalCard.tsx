@@ -75,7 +75,9 @@ export function CortexFoundryGoalCard({ goal, health }: { goal: LifeGoal; health
 
   return (
     <div style={{ border: '1px solid rgba(56,189,248,0.14)', borderRadius: 3, margin: '3px 0', background: 'rgba(56,189,248,0.03)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', cursor: 'pointer' }} role="button" tabIndex={0} aria-expanded={open}
+        onClick={() => setOpen(o => !o)}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(o => !o); } }}>
         <span style={{ color: INK, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 10 }}>{goal.title}</span>
         {series.length >= 2 && <Spark values={series} />}
         {stepPct != null && stepPct > 0 && stepPct < 100 && (

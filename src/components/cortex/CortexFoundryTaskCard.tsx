@@ -107,7 +107,9 @@ export function CortexFoundryTaskCard({ task }: { task: any }) {
 
   return (
     <div style={{ border: '1px solid rgba(251,191,36,0.14)', borderRadius: 3, margin: '3px 0', background: 'rgba(251,191,36,0.03)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', cursor: hasDetail ? 'pointer' : 'default' }} onClick={() => hasDetail && setOpen(o => !o)}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px', cursor: hasDetail ? 'pointer' : 'default' }} role={hasDetail ? 'button' : undefined} tabIndex={hasDetail ? 0 : undefined} aria-expanded={hasDetail ? open : undefined}
+        onClick={() => hasDetail && setOpen(o => !o)}
+        onKeyDown={hasDetail ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen(o => !o); } } : undefined}>
         <span style={{ color: AMBER, fontSize: 9, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textDecoration: task.completed ? 'line-through' : 'none', opacity: task.completed ? 0.5 : 1 }}>{task.title}</span>
         {pct > 0 && pct < 100 && (
           <span style={{ fontSize: 8, color: '#7dd3fc', minWidth: 30, textAlign: 'right' }}>{pct}%</span>
