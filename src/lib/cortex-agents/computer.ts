@@ -56,7 +56,7 @@ const DESK_PORT_SPAN = 200;
 export const COMPUTER_EXEC_KIND = 'computer_exec';
 export const COMPUTER_SHOT_KIND = 'computer_screenshot';
 
-interface ComputerRecord { port: number; deskPort?: number; image: string; createdAt: number; hasDesktop?: boolean }
+interface ComputerRecord { port: number; deskPort?: number; image: string; imageId?: string; createdAt: number; hasDesktop?: boolean }
 type PortMap = Record<string, ComputerRecord>;
 
 function loadPorts(): PortMap {
@@ -113,14 +113,20 @@ function homeDir(agentId: string): string { return path.join(agentDir(agentId), 
  *  build when possible, node:22-alpine fallback otherwise. Cached per
  *  process — image presence doesn't change mid-run. */
 let resolvedImage: string | null = null;
-async function computerImage(): Promise<{ image: string; hasTerminal: boolean; error?: string }> {
-  if (resolvedImage) return { image: resolvedImage, hasTerminal: resolvedImage === IMAGE };
+let resolvedImageId: string | null = null;
+async function computerImage(): Promise<{ image: string; imageId?: string; hasTerminal: boolean; error?: string }> {
+  if (resolvedImage) return { image: resolvedImage, imageId: resolvedImageId || undefined, hasTerminal: resolvedImage === IMAGE };
   const have = await docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 15_000);
-  if (have.ok) { resolvedImage = IMAGE; return { image: IMAGE, hasTerminal: true }; }
+  if (have.ok) { resolvedImage = IMAGE; resolvedImageId = have.out.trim(); return { image: IMAGE, imageId: resolvedImageId || undefined, hasTerminal: true }; }
   // Try building the real image once.
   if (fs.existsSync(path.join(BUILD_DIR, 'Dockerfile'))) {
     const build = await docker(['build', '-t', IMAGE, BUILD_DIR], 420_000);
-    if (build.ok) { resolvedImage = IMAGE; return { image: IMAGE, hasTerminal: true }; }
+    if (build.ok) {
+      resolvedImage = IMAGE;
+      const id = await docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 15_000);
+      resolvedImageId = id.ok ? id.out.trim() : null;
+      return { image: IMAGE, imageId: resolvedImageId || undefined, hasTerminal: true };
+    }
     // Fall through to base image — terminal unavailable, exec still works.
     void build;
   }
@@ -130,7 +136,15 @@ async function computerImage(): Promise<{ image: string; hasTerminal: boolean; e
     if (!pull.ok) return { image: '', hasTerminal: false, error: `no computer image available: ${pull.err.slice(0, 160)}` };
   }
   resolvedImage = FALLBACK_IMAGE;
-  return { image: FALLBACK_IMAGE, hasTerminal: false };
+  resolvedImageId = base.ok ? base.out.trim() : null;
+  return { image: FALLBACK_IMAGE, imageId: resolvedImageId || undefined, hasTerminal: false };
+}
+
+/** Live image id for cortex-computer WITHOUT triggering a build — used by
+ *  ensureComputer to detect "image rebuilt since container created". */
+async function liveComputerImageId(): Promise<string | null> {
+  const r = await docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 10_000);
+  return r.ok ? r.out.trim() : null;
 }
 
 /** Does a running container publish the desktop port (6080)? Older
@@ -150,10 +164,18 @@ export async function ensureComputer(agentId: string): Promise<{ ok: boolean; er
   if (inspect.ok) {
     if (inspect.out.trim() === 'true') {
       const rec = ports[agentId];
-      // Upgrade path: cortex-computer container without the desktop port
-      // → recreate so it converges on the full image (home/workspace are
-      // host bind mounts, so nothing inside is lost).
-      if (rec?.image === IMAGE && rec.hasDesktop !== false && !(await containerHasDesktop(name))) {
+      // Upgrade paths (home/workspace are host bind mounts → recreation
+      // is lossless):
+      //  a) cortex-computer image rebuilt since this container was created
+      //     → recreate so the computer converges on the current image
+      //     (detected via the container's own image ID — covers records
+      //     written before imageId tracking existed)
+      //  b) container without the desktop port → recreate for the GUI stack
+      const liveId = await liveComputerImageId();
+      const containerImg = liveId ? await docker(['inspect', '-f', '{{.Image}}', name], 10_000) : null;
+      const staleImage = !!(liveId && containerImg?.ok && containerImg.out.trim() && containerImg.out.trim() !== liveId);
+      const missingDesk = rec?.image === IMAGE && rec.hasDesktop !== false && !(await containerHasDesktop(name));
+      if (staleImage || (rec?.image === IMAGE && rec.hasDesktop !== false && missingDesk)) {
         await docker(['rm', '-f', name], 30_000);
         delete ports[agentId];
         savePorts(ports);
@@ -200,7 +222,7 @@ export async function ensureComputer(agentId: string): Promise<{ ok: boolean; er
     ? await docker(runArgs, 60_000)
     : await docker([...runArgs, 'sleep', 'infinity'], 60_000);
   if (!run.ok) return { ok: false, error: `docker run failed: ${run.err.slice(0, 200)}` };
-  ports[agentId] = { port, deskPort, image: img.image, createdAt: Date.now(), hasDesktop: img.hasTerminal };
+  ports[agentId] = { port, deskPort, image: img.image, imageId: img.imageId, createdAt: Date.now(), hasDesktop: img.hasTerminal };
   savePorts(ports);
   return { ok: true, created: true, terminal: img.hasTerminal, desktop: img.hasTerminal };
 }
