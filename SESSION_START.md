@@ -168,4 +168,7 @@ Builds inject **`<!-- syncscript-build:&lt;sha&gt; -->`** in `index.html` and **
 - `TasksGoalsPage.tsx` 4,107 — ProjectsPage/TaskManagementSection/GoalManagementSection split possible (huge prop interfaces).
 - `CalendarEventsPage.tsx` 3,902 — view components (Day/Week/Month/Timeline/EventCard ~850 lines) extractable.
 - Skip: InteractiveWebsite/UserDashboard (figma-generated).
+- Session 4: `CalendarEventsPage.tsx` 3,902 → 2,871 + `calendar-events-views.tsx` (543) — ALSO deleted ~660 lines dead views (Weekly/Month/Timeline/EventCard/getEventsForDate/getLegacyEventsForDate, superseded by calendar/*View + PrecisionDayView). `TasksGoalsPage.tsx` 4,107 → 1,600 + `tasks-goals-sections.tsx` (2,445) + `tasks-goals-shared.ts` (173: lazy tabs, due-date helpers, Task/TaskSubtaskItem types). Commits 1bc28406, 2d65daf6.
+- Remaining god-components: `CortexDemo.tsx` 4,985 and `CortexFoundryNav.tsx` 4,571 are BOTH single ~4.4k-line components — need inner render-closure → prop-threaded component decomposition (renderNewTaskDrawer/renderNewGoalDrawer/renderPipelineBody/renderPagesBody/renderComputersBody/renderVoiceBody in FoundryNav). Multi-hour surgical jobs, not block moves. Skip InteractiveWebsite/UserDashboard (figma).
+
 
