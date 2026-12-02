@@ -220,6 +220,7 @@ import { recordAgentOutcome } from './src/lib/cortex-agents/outcomes';
 import { archiveTask, readArchive } from './src/lib/cortex-agents/archive';
 import { searchTraces } from './src/lib/cortex-agents/trace-search';
 import { listStrategyProposals, decideStrategyProposal, reconcileStrategyProposals, fileBudgetProposal, fileStrategyProposals, autoApproveSafeStrategyProposals, setOnProposalFiledHook } from './src/lib/cortex-agents/strategy-proposals';
+import { listGrants, createGrant, revokeGrant } from './src/lib/cortex-agent/standing-grants';
 import { recordIncidentFailure, resolveIncidentsOnSuccess, listIncidents, escalateStaleIncidents, sweepIncidentTtl, dismissIncident, dismissAllIncidents, autoVerifyIncident } from './src/lib/cortex-agents/incidents';
 import { issueDirective, listDirectives, ackDirective, cancelDirective } from './src/lib/cortex-agents/directives';
 import { listMessages, sendMessage, meshStats, deadLetters, MESH_CHANNELS } from './src/lib/cortex-agents/messages';
@@ -2704,6 +2705,28 @@ function apiProxyPlugin(): Plugin {
       const attentionFlushTimer = setInterval(flushAttention, 30_000);
       attentionFlushTimer.unref?.();
 
+      // Quiet hours (OpenSuperBot delivery-pacing pattern): during the
+      // window, non-system proactive pushes are held in the ambient queue
+      // (the client digests them on wake) instead of interrupting the
+      // phone. 'system' alerts always break through — same rule as their
+      // urgent:true. Env: CORTEX_QUIET_START/END (hours, default 22→8);
+      // set either to 'off' to disable.
+      const quietHours = (() => {
+        const s = String(process.env.CORTEX_QUIET_START ?? '22');
+        const e = String(process.env.CORTEX_QUIET_END ?? '8');
+        if (s === 'off' || e === 'off') return null;
+        const start = parseInt(s, 10), end = parseInt(e, 10);
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start === end) return null;
+        return { start: ((start % 24) + 24) % 24, end: ((end % 24) + 24) % 24 };
+      })();
+      const inQuietHours = () => {
+        if (!quietHours) return false;
+        const h = new Date().getHours();
+        return quietHours.start < quietHours.end
+          ? (h >= quietHours.start && h < quietHours.end)
+          : (h >= quietHours.start || h < quietHours.end);
+      };
+
       const ambientPush = (kind: string, text: string, opts?: { ping?: boolean; call?: boolean }) => {
         const clean = String(text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 240);
         if (clean.length < 4) return;
@@ -2720,7 +2743,9 @@ function apiProxyPlugin(): Plugin {
         }
         // system notices always reach the phone; ambient only when flagged
         // (morning brief / consolidation) — LLM observations stay client-only.
-        if (kind === 'system' || opts?.ping) {
+        // Quiet hours hold non-system interrupts; the queue still records
+        // them so the morning digest carries everything that waited.
+        if ((kind === 'system' || opts?.ping) && !(kind !== 'system' && inQuietHours())) {
           barkPush(kind === 'system' ? 'Cortex alert' : 'Cortex', clean, { call: opts?.call });
         }
         try {
@@ -19855,9 +19880,18 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
       // proposals POST endpoint, Discord buttons, and the Foundry inbox.
       // Approval dispatches the underlying action (budget raise, devin_task,
       // or agent task); a bare status flip without dispatch would lie.
-      const decideStrategyProposalWithDispatch = async (id: string, decision: 'approved' | 'dismissed'): Promise<{ ok: boolean; note?: string }> => {
+      const decideStrategyProposalWithDispatch = async (id: string, decision: 'approved' | 'dismissed', edit?: { text?: string; to?: string }): Promise<{ ok: boolean; note?: string }> => {
         const p = listStrategyProposals().find((x) => x.id === id);
         if (!p || p.status !== 'pending') return { ok: false, note: 'already decided or unknown' };
+        // Editable draft approval (OpenSuperBot pattern): the human can
+        // adjust the message text/recipient inline before dispatch —
+        // approve-with-edit, not just approve. Persisted via the proposal
+        // record so the audit trail shows what was actually sent.
+        if (decision === 'approved' && edit && p.taskInput?.messageSend) {
+          const ms = p.taskInput.messageSend as any;
+          if (edit.text != null) ms.text = String(edit.text).slice(0, 600);
+          if (edit.to != null) ms.to = String(edit.to).slice(0, 120);
+        }
         if (decision === 'dismissed') {
           decideStrategyProposal(id, 'dismissed');
           return { ok: true, note: 'dismissed' };
@@ -19936,7 +19970,10 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
               // approved/dismissed go through the dispatch path so approval
               // actually runs the action; executed/failed are status corrections.
               if (decision === 'approved' || decision === 'dismissed') {
-                const r = await decideStrategyProposalWithDispatch(String(parsed.id || ''), decision);
+                const edit = parsed.edit && typeof parsed.edit === 'object'
+                  ? { text: parsed.edit.text != null ? String(parsed.edit.text) : undefined, to: parsed.edit.to != null ? String(parsed.edit.to) : undefined }
+                  : undefined;
+                const r = await decideStrategyProposalWithDispatch(String(parsed.id || ''), decision, edit);
                 res.writeHead(r.ok ? 200 : 404, { 'Content-Type': 'application/json' });
                 return res.end(JSON.stringify(r.ok ? { ok: true, note: r.note } : { ok: false, error: r.note || 'proposal not found or already decided' }));
               }
@@ -19984,6 +20021,57 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
           } catch (e: any) {
             res.writeHead(500);
             res.end(JSON.stringify({ ok: false, error: e?.message || 'batch approve failed' }));
+          }
+        });
+      });
+
+      // /api/cortex/agents/proposals/grants — standing approvals (OpenSuperBot
+      // "Always allow…" pattern): time-boxed, scope-bound auto-approval that
+      // complements the streak ladder. GET lists, POST creates {proposalId|
+      // match, duration:'hour'|'day'|'week'|ms}, DELETE {id} revokes.
+      server.middlewares.use('/api/cortex/agents/proposals/grants', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, grants: listGrants() }));
+        }
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            if (req.method === 'DELETE') {
+              const ok = revokeGrant(String(parsed.id || parsed.grantId || ''));
+              res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(ok ? { ok: true } : { ok: false, error: 'grant not found or already revoked' }));
+            }
+            if (req.method === 'POST') {
+              const proposal = parsed.proposalId
+                ? listStrategyProposals().find((x) => x.id === parsed.proposalId) || undefined
+                : undefined;
+              if (parsed.proposalId && !proposal) {
+                res.writeHead(404, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ ok: false, error: 'proposal not found' }));
+              }
+              const r = createGrant({
+                proposal,
+                match: parsed.match && typeof parsed.match === 'object' ? parsed.match : undefined,
+                duration: parsed.duration,
+                note: parsed.note,
+              });
+              res.writeHead(r.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r.ok ? { ok: true, grant: r.grant } : { ok: false, error: r.error }));
+            }
+            return next();
+          } catch (e: any) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'grant op failed' }));
           }
         });
       });

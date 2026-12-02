@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ladderAllows, recordProposalOutcome } from '../cortex-agent/autonomy-ladder';
+import { activeGrantFor, recordGrantUse } from '../cortex-agent/standing-grants';
 
 function getStateDir(): string {
   return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
@@ -606,6 +607,14 @@ export async function autoApproveSafeStrategyProposals(
       continue;
     }
 
+    // Standing grants: explicit, time-boxed, scoped user authorization
+    // ("always allow texts to Catherine for 24h"). Checked AFTER the
+    // structural guards (adoption/agent-message can never be granted
+    // into execution) and BEFORE the ladder — a grant is a user
+    // decision, so it may cover classes the ladder floor forbids
+    // (message_send), but only within its exact scope + TTL.
+    const grant = activeGrantFor(p);
+
     // Safe action classes — now gated by the earned-autonomy ladder:
     // a class only auto-approves while its track record holds level.
     // NEVER_AUTO floor (message_send, devin_task, destructive ops)
@@ -614,21 +623,24 @@ export async function autoApproveSafeStrategyProposals(
     const isSafe = (safeClasses.has(p.actionClass.toLowerCase()) || p.title.startsWith('Investigate stale incident:'))
       && ladderAllows({ actionClass: p.actionClass, kind: p.kind, title: p.title });
 
-    if (isSafe) {
+    if (grant || isSafe) {
       // Determine best agent dynamically
       const targetAgent = p.agentId || agentForClass(p.actionClass);
-      
+
       const t = runtime.submitTask(targetAgent, p.kind || 'task', String(p.title || '').slice(0, 120), {
         instruction: p.instruction,
         ...(p.taskInput || {}),
-        autoApprovedBy: by,
+        autoApprovedBy: grant ? `grant:${grant.id}` : by,
       });
 
       if (t.ok && t.task) {
         p.status = 'approved';
         p.decidedAt = Date.now();
         p.dispatchedTaskId = t.task.id;
-        p.decisionNote = `[${by}] auto-approved & dispatched ${t.task.id} to ${targetAgent}`;
+        p.decisionNote = grant
+          ? `[${by}] auto-approved via standing grant ${grant.id} & dispatched ${t.task.id} to ${targetAgent}`
+          : `[${by}] auto-approved & dispatched ${t.task.id} to ${targetAgent}`;
+        if (grant) recordGrantUse(grant.id);
         approved.push({ id: p.id, title: p.title, agentId: targetAgent, taskId: t.task.id });
       } else {
         // If agent budget was exhausted or concurrency full, keep pending without failing
