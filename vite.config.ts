@@ -19926,6 +19926,59 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
         return { ok: true, note: `dispatched to ${p.agentId} (${t.task.id})` };
       };
 
+      // /api/cortex/agents/proposals/grants — standing approvals (OpenSuperBot
+      // "Always allow…" pattern): time-boxed, scope-bound auto-approval that
+      // complements the streak ladder. GET lists, POST creates {proposalId|
+      // match, duration:'hour'|'day'|'week'|ms}, DELETE {id} revokes.
+      // MUST register before /api/cortex/agents/proposals — connect matches
+      // by prefix and the proposals handler would swallow /grants.
+      server.middlewares.use('/api/cortex/agents/proposals/grants', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+          return res.end();
+        }
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        if (req.method === 'GET') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          return res.end(JSON.stringify({ ok: true, grants: listGrants() }));
+        }
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body || '{}');
+            if (req.method === 'DELETE') {
+              const ok = revokeGrant(String(parsed.id || parsed.grantId || ''));
+              res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(ok ? { ok: true } : { ok: false, error: 'grant not found or already revoked' }));
+            }
+            if (req.method === 'POST') {
+              const proposal = parsed.proposalId
+                ? listStrategyProposals().find((x) => x.id === parsed.proposalId) || undefined
+                : undefined;
+              if (parsed.proposalId && !proposal) {
+                res.writeHead(404, { 'Content-Type': 'application/json' });
+                return res.end(JSON.stringify({ ok: false, error: 'proposal not found' }));
+              }
+              const r = createGrant({
+                proposal,
+                match: parsed.match && typeof parsed.match === 'object' ? parsed.match : undefined,
+                duration: parsed.duration,
+                note: parsed.note,
+              });
+              res.writeHead(r.ok ? 200 : 400, { 'Content-Type': 'application/json' });
+              return res.end(JSON.stringify(r.ok ? { ok: true, grant: r.grant } : { ok: false, error: r.error }));
+            }
+            return next();
+          } catch (e: any) {
+            res.writeHead(500, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: false, error: e?.message || 'grant op failed' }));
+          }
+        });
+      });
+
       // GET /api/cortex/agents/proposals?status=pending — STRATEGIST action
       // plans awaiting human decision (the closed-loop approval bridge).
       server.middlewares.use('/api/cortex/agents/proposals', (req: any, res: any, next: any) => {
@@ -20021,57 +20074,6 @@ CRITICAL TOOL INVOCATION RULE: When answering a question that benefits from real
           } catch (e: any) {
             res.writeHead(500);
             res.end(JSON.stringify({ ok: false, error: e?.message || 'batch approve failed' }));
-          }
-        });
-      });
-
-      // /api/cortex/agents/proposals/grants — standing approvals (OpenSuperBot
-      // "Always allow…" pattern): time-boxed, scope-bound auto-approval that
-      // complements the streak ladder. GET lists, POST creates {proposalId|
-      // match, duration:'hour'|'day'|'week'|ms}, DELETE {id} revokes.
-      server.middlewares.use('/api/cortex/agents/proposals/grants', (req: any, res: any, next: any) => {
-        const origin = req.headers.origin;
-        if (req.method === 'OPTIONS') {
-          res.writeHead(204, { 'Access-Control-Allow-Origin': origin || '*', 'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
-          return res.end();
-        }
-        if (!isAllowedOrigin(origin, req.headers.host)) return next();
-        agentCors(req, res);
-        if (req.method === 'GET') {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ ok: true, grants: listGrants() }));
-        }
-        let body = '';
-        req.on('data', (c: Buffer) => { body += c.toString(); });
-        req.on('end', () => {
-          try {
-            const parsed = JSON.parse(body || '{}');
-            if (req.method === 'DELETE') {
-              const ok = revokeGrant(String(parsed.id || parsed.grantId || ''));
-              res.writeHead(ok ? 200 : 404, { 'Content-Type': 'application/json' });
-              return res.end(JSON.stringify(ok ? { ok: true } : { ok: false, error: 'grant not found or already revoked' }));
-            }
-            if (req.method === 'POST') {
-              const proposal = parsed.proposalId
-                ? listStrategyProposals().find((x) => x.id === parsed.proposalId) || undefined
-                : undefined;
-              if (parsed.proposalId && !proposal) {
-                res.writeHead(404, { 'Content-Type': 'application/json' });
-                return res.end(JSON.stringify({ ok: false, error: 'proposal not found' }));
-              }
-              const r = createGrant({
-                proposal,
-                match: parsed.match && typeof parsed.match === 'object' ? parsed.match : undefined,
-                duration: parsed.duration,
-                note: parsed.note,
-              });
-              res.writeHead(r.ok ? 200 : 400, { 'Content-Type': 'application/json' });
-              return res.end(JSON.stringify(r.ok ? { ok: true, grant: r.grant } : { ok: false, error: r.error }));
-            }
-            return next();
-          } catch (e: any) {
-            res.writeHead(500, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: false, error: e?.message || 'grant op failed' }));
           }
         });
       });
