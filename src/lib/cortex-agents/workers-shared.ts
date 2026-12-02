@@ -63,3 +63,113 @@ export function isoWeekKey(d = new Date()): string {
   const week = Math.ceil((((date.getTime() - yearStart.getTime()) / 86400000) + 1) / 7);
   return `${date.getUTCFullYear()}-W${String(week).padStart(2, '0')}`;
 }
+
+export const PORT = process.env.PORT ? parseInt(process.env.PORT) : 5173;
+export const BASE = `http://127.0.0.1:${PORT}`;
+export const SOVEREIGN_KEY = 'sovereign-local';
+
+export async function toolExecute(name: string, args: Record<string, unknown>, timeoutMs = 30_000, telemetry?: { toolCalls: number; toolFailures: number }): Promise<{ ok: boolean; [k: string]: unknown }> {
+  if (telemetry) telemetry.toolCalls++;
+  try {
+    const res = await fetch(`${BASE}/api/cortex/tools/execute`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-cortex-key': SOVEREIGN_KEY },
+      body: JSON.stringify({ tool: name, args }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const out = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+    if (telemetry && out?.ok === false) telemetry.toolFailures++;
+    return out;
+  } catch (e) {
+    if (telemetry) telemetry.toolFailures++;
+    throw e;
+  }
+}
+
+export function str(v: unknown, fallback = ''): string {
+  return typeof v === 'string' && v.trim() ? v.trim() : fallback;
+}
+
+/** Retry lineage note — appended to the plan prompt when the runtime
+ *  resubmitted this task after a failure. The scope line is the contract:
+ *  fix the failing unit, don't regrow the work. */
+export function retryNote(input: Record<string, unknown>): string {
+  if (!input?.retryOf) return '';
+  const attempt = Number(input.attempt ?? 1);
+  const prior = String(input.priorError || '').slice(0, 300);
+  return `\n\nRETRY CONTEXT: This is attempt ${attempt + 1}. A previous attempt failed with: ${prior}\nSCOPE CONSTRAINT: ${String(input.scope || 'fix only the failing unit')}. Do not expand beyond the original instruction.`;
+}
+
+// ── Task-spec expansion ───────────────────────────────────────────
+// Terse requests ("fix the login bug") become ambiguous multi-file diffs.
+// Before planning, expand the instruction into a contract: objective,
+// constraints, non-goals, verification. Creative license stays inside
+// those boundaries — the model still chooses the implementation.
+
+export interface TaskSpec {
+  objective: string;
+  constraints: string[];
+  nonGoals: string[];
+  verification: string;
+}
+
+const SPEC_SYSTEM = `You expand terse work requests into precise task contracts for an autonomous coding agent. Output ONLY JSON: {"objective": "one sentence — what done looks like", "constraints": ["hard limits: files/scope/behavior that must not change"], "nonGoals": ["explicitly out of scope"], "verification": "the concrete check that proves it worked (test, typecheck, command)"}. Be specific and minimal — 1-3 items per list. No prose outside the JSON.`;
+
+/** Expand an instruction into a TaskSpec. Returns null on any failure —
+ *  callers fall back to the raw instruction rather than blocking work. */
+export async function expandTaskSpec(
+  llm: (opts: { tier?: 'fast' | 'reason' | 'deep'; messages: { role: string; content: string }[]; maxTokens?: number }) => Promise<string>,
+  instruction: string,
+  tier: 'fast' | 'reason' | 'deep' = 'reason',
+): Promise<TaskSpec | null> {
+  try {
+    const text = await llm({
+      tier,
+      maxTokens: 400,
+      messages: [
+        { role: 'system', content: SPEC_SYSTEM },
+        { role: 'user', content: instruction.slice(0, 1500) },
+      ],
+    });
+    const m = text.match(/\{[\s\S]*\}/);
+    const parsed = m ? JSON.parse(m[0]) : null;
+    if (!parsed || typeof parsed.objective !== 'string' || !parsed.objective.trim()) return null;
+    const arr = (v: unknown, cap = 3) =>
+      (Array.isArray(v) ? v : []).map(String).map((s) => s.trim()).filter(Boolean).slice(0, cap);
+    return {
+      objective: parsed.objective.trim().slice(0, 300),
+      constraints: arr(parsed.constraints),
+      nonGoals: arr(parsed.nonGoals),
+      verification: String(parsed.verification || '').trim().slice(0, 200),
+    };
+  } catch {
+    return null;
+  }
+}
+
+let _designBlockCache: string | null = null;
+/** Compact design-context injection for coding-task planners: the Cortex
+ *  overrides section + palette from repo-root DESIGN.md (impeccable context
+ *  file). Cached per process; absent file → empty string, never blocks. */
+export function designBlock(): string {
+  if (_designBlockCache !== null) return _designBlockCache;
+  try {
+    const f = path.join(process.cwd(), 'DESIGN.md');
+    if (!fs.existsSync(f)) { _designBlockCache = ''; return ''; }
+    const md = fs.readFileSync(f, 'utf8');
+    const overrides = md.match(/## Cortex overrides[\s\S]*$/)?.[0] || '';
+    const colors = md.match(/colors:\n([\s\S]*?)(?=\n\S|$)/)?.[0] || '';
+    const block = (overrides || colors) ? `\n\nDESIGN CONTEXT (repo DESIGN.md — match this palette/typography for UI work):\n${(overrides || colors).slice(0, 1200)}` : '';
+    _designBlockCache = block;
+    return block;
+  } catch { _designBlockCache = ''; return ''; }
+}
+
+export function specBlock(spec: TaskSpec | null): string {
+  if (!spec) return '';
+  const lines = [`TASK SPEC: ${spec.objective}`];
+  if (spec.constraints.length) lines.push(`CONSTRAINTS: ${spec.constraints.join(' | ')}`);
+  if (spec.nonGoals.length) lines.push(`NON-GOALS: ${spec.nonGoals.join(' | ')}`);
+  if (spec.verification) lines.push(`VERIFICATION: ${spec.verification}`);
+  return `\n\n${lines.join('\n')}`;
+}
