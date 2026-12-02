@@ -171,7 +171,7 @@ export function StreamTicker(s: any) {
           alignItems: 'center',
           justifyContent: 'space-between',
           fontSize: 11,
-          color: '#94a3b8',
+          color: 'var(--ss-text-secondary)',
           fontFamily: '"IBM Plex Mono", "SF Mono", monospace',
           zIndex: 20,
         }}
@@ -181,19 +181,19 @@ export function StreamTicker(s: any) {
             display: 'inline-flex', alignItems: 'center', gap: 5,
             padding: '1px 6px', borderRadius: 4,
             background: isDreaming ? 'rgba(192, 132, 252, 0.2)' : 'rgba(103, 232, 249, 0.15)',
-            color: isDreaming ? '#c084fc' : '#38bdf8',
+            color: isDreaming ? 'var(--ss-violet-bright)' : 'var(--ss-accent)',
             fontSize: 10, fontWeight: 700,
             border: `1px solid ${isDreaming ? 'rgba(192, 132, 252, 0.4)' : 'rgba(103, 232, 249, 0.3)'}`,
           }}>
             <span style={{
               width: 6, height: 6, borderRadius: '50%',
-              background: isDreaming ? '#c084fc' : '#38bdf8',
-              boxShadow: `0 0 6px ${isDreaming ? '#c084fc' : '#38bdf8'}`,
+              background: isDreaming ? 'var(--ss-violet-bright)' : 'var(--ss-accent)',
+              boxShadow: `0 0 6px ${isDreaming ? 'var(--ss-violet-bright)' : 'var(--ss-accent)'}`,
             }} />
             {streamOfConsciousness[0]?.phaseLabel || 'Epistemic Substrate'}
           </span>
           <span style={{
-            color: '#cbd5e1',
+            color: 'var(--ss-text-cool)',
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis',
@@ -208,7 +208,7 @@ export function StreamTicker(s: any) {
           style={{
             background: 'transparent',
             border: 'none',
-            color: '#64748b',
+            color: 'var(--ss-text-muted)',
             cursor: 'pointer',
             fontSize: 10,
             padding: '2px 6px',
@@ -240,22 +240,22 @@ export function TraceShelf(s: any) {
             zIndex: 19,
           }}
         >
-          <div style={{ color: '#38bdf8', fontWeight: 600, marginBottom: 6, fontSize: 10, letterSpacing: '0.05em' }}>
+          <div style={{ color: 'var(--ss-accent)', fontWeight: 600, marginBottom: 6, fontSize: 10, letterSpacing: '0.05em' }}>
             /// PHENOMENOLOGICAL STREAM OF CONSCIOUSNESS ///
           </div>
           {streamOfConsciousness.map((trace) => (
-            <div key={trace.id} style={{ display: 'flex', gap: 10, marginBottom: 4, color: '#94a3b8' }}>
-              <span style={{ color: '#64748b', minWidth: 60 }}>
+            <div key={trace.id} style={{ display: 'flex', gap: 10, marginBottom: 4, color: 'var(--ss-text-secondary)' }}>
+              <span style={{ color: 'var(--ss-text-muted)', minWidth: 60 }}>
                 {new Date(trace.timestamp).toLocaleTimeString([], { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' })}
               </span>
               <span style={{
-                color: trace.phase === 'dreaming' ? '#c084fc' : trace.phase === 'actuation' ? '#38bdf8' : trace.phase === 'homeostasis' ? '#10b981' : '#f59e0b',
+                color: trace.phase === 'dreaming' ? 'var(--ss-violet-bright)' : trace.phase === 'actuation' ? 'var(--ss-accent)' : trace.phase === 'homeostasis' ? 'var(--ss-success-deep)' : 'var(--ss-warning-deep)',
                 fontWeight: 600,
                 minWidth: 140,
               }}>
                 [{trace.phaseLabel}]
               </span>
-              <span style={{ color: '#e2e8f0' }}>{trace.thought}</span>
+              <span style={{ color: 'var(--ss-text-primary)' }}>{trace.thought}</span>
             </div>
           ))}
         </div>
@@ -286,26 +286,26 @@ export function SomaticDrawer(s: any) {
         >
           <div style={{ display: 'flex', gap: 24, alignItems: 'center' }}>
             <div>
-              <div style={{ color: '#64748b', fontSize: 10 }}>ALLOSTATIC LOAD</div>
-              <div style={{ color: somaticState.allostaticLoad > 0.75 ? '#ef4444' : '#10b981', fontWeight: 700, fontSize: 14 }}>
+              <div style={{ color: 'var(--ss-text-muted)', fontSize: 10 }}>ALLOSTATIC LOAD</div>
+              <div style={{ color: somaticState.allostaticLoad > 0.75 ? '#ef4444' : 'var(--ss-success-deep)', fontWeight: 700, fontSize: 14 }}>
                 {somaticState.allostaticLoad.toFixed(2)} ({somaticState.emotionalValence.toUpperCase()})
               </div>
             </div>
             <div>
-              <div style={{ color: '#64748b', fontSize: 10 }}>DARWIN CPU STRESS</div>
-              <div style={{ color: '#e2e8f0', fontWeight: 600 }}>{(somaticState.cpuStress * 100).toFixed(0)}%</div>
+              <div style={{ color: 'var(--ss-text-muted)', fontSize: 10 }}>DARWIN CPU STRESS</div>
+              <div style={{ color: 'var(--ss-text-primary)', fontWeight: 600 }}>{(somaticState.cpuStress * 100).toFixed(0)}%</div>
             </div>
             <div>
-              <div style={{ color: '#64748b', fontSize: 10 }}>DARWIN MEMORY</div>
-              <div style={{ color: '#e2e8f0', fontWeight: 600 }}>{somaticState.memUsedGB} / {somaticState.memTotalGB} GB ({(somaticState.memStress * 100).toFixed(0)}%)</div>
+              <div style={{ color: 'var(--ss-text-muted)', fontSize: 10 }}>DARWIN MEMORY</div>
+              <div style={{ color: 'var(--ss-text-primary)', fontWeight: 600 }}>{somaticState.memUsedGB} / {somaticState.memTotalGB} GB ({(somaticState.memStress * 100).toFixed(0)}%)</div>
             </div>
             <div>
-              <div style={{ color: '#64748b', fontSize: 10 }}>HOST UPTIME</div>
-              <div style={{ color: '#e2e8f0', fontWeight: 600 }}>{somaticState.uptimeHours} hrs</div>
+              <div style={{ color: 'var(--ss-text-muted)', fontSize: 10 }}>HOST UPTIME</div>
+              <div style={{ color: 'var(--ss-text-primary)', fontWeight: 600 }}>{somaticState.uptimeHours} hrs</div>
             </div>
             <div style={{ maxWidth: 300 }}>
-              <div style={{ color: '#64748b', fontSize: 10 }}>ALLOSTATIC ADVICE</div>
-              <div style={{ color: '#94a3b8', fontSize: 11 }}>{somaticState.somaticAdvice}</div>
+              <div style={{ color: 'var(--ss-text-muted)', fontSize: 10 }}>ALLOSTATIC ADVICE</div>
+              <div style={{ color: 'var(--ss-text-secondary)', fontSize: 11 }}>{somaticState.somaticAdvice}</div>
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
@@ -315,8 +315,8 @@ export function SomaticDrawer(s: any) {
                 padding: '4px 12px',
                 borderRadius: 4,
                 background: 'rgba(16, 185, 129, 0.15)',
-                border: '1px solid #10b981',
-                color: '#10b981',
+                border: '1px solid var(--ss-success-deep)',
+                color: 'var(--ss-success-deep)',
                 cursor: 'pointer',
                 fontWeight: 600,
                 fontSize: 10,
@@ -329,7 +329,7 @@ export function SomaticDrawer(s: any) {
               style={{
                 background: 'transparent',
                 border: 'none',
-                color: '#64748b',
+                color: 'var(--ss-text-muted)',
                 cursor: 'pointer',
                 fontSize: 14,
                 padding: '0 4px',
@@ -367,7 +367,7 @@ export function MissionDrawer(s: any) {
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <span style={{ fontSize: 16 }}>⚡</span>
-              <span style={{ fontWeight: 700, fontSize: 13, color: '#c084fc', letterSpacing: '0.05em' }}>
+              <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--ss-violet-bright)', letterSpacing: '0.05em' }}>
                 CORTEX AUTONOMOUS EXECUTION HOST (SELF-DRIVING BODY)
               </span>
               <span style={{
@@ -401,7 +401,7 @@ export function MissionDrawer(s: any) {
                     borderRadius: 6,
                     background: 'rgba(168, 85, 247, 0.1)',
                     border: '1px solid rgba(168, 85, 247, 0.3)',
-                    color: '#e9d5ff',
+                    color: 'var(--ss-violet-pale)',
                     cursor: autonomousRunning ? 'not-allowed' : 'pointer',
                     fontSize: 10,
                   }}
@@ -426,7 +426,7 @@ export function MissionDrawer(s: any) {
                 borderRadius: 8,
                 background: 'rgba(15, 23, 42, 0.8)',
                 border: '1px solid rgba(168, 85, 247, 0.4)',
-                color: '#f8fafc',
+                color: 'var(--ss-text-hi)',
                 fontSize: 12,
                 outline: 'none',
                 fontFamily: 'inherit',
@@ -472,7 +472,7 @@ export function MissionDrawer(s: any) {
                 <span style={{ fontWeight: 700, color: '#4ade80' }}>
                   ✓ {autonomousResult.summary}
                 </span>
-                <span style={{ color: '#94a3b8', fontSize: 10 }}>
+                <span style={{ color: 'var(--ss-text-secondary)', fontSize: 10 }}>
                   Runtime: {autonomousResult.durationMs}ms · Succeeded: {autonomousResult.completedSteps}/{autonomousResult.totalSteps}
                 </span>
               </div>
@@ -489,22 +489,22 @@ export function MissionDrawer(s: any) {
                     fontSize: 11,
                   }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      <span style={{ color: '#94a3b8' }}>#{step.stepNumber}</span>
+                      <span style={{ color: 'var(--ss-text-secondary)' }}>#{step.stepNumber}</span>
                       <span style={{ color: '#f1f5f9', fontWeight: 600 }}>{step.title}</span>
                       <span style={{
                         padding: '1px 5px',
                         borderRadius: 4,
                         fontSize: 9,
                         background: 'rgba(148, 163, 184, 0.15)',
-                        color: '#94a3b8',
+                        color: 'var(--ss-text-secondary)',
                       }}>
                         {step.tool}
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ color: '#64748b', fontSize: 10 }}>{step.durationMs}ms</span>
+                      <span style={{ color: 'var(--ss-text-muted)', fontSize: 10 }}>{step.durationMs}ms</span>
                       <span style={{
-                        color: step.status === 'completed' ? '#4ade80' : step.status === 'vetoed' ? '#facc15' : '#f87171',
+                        color: step.status === 'completed' ? '#4ade80' : step.status === 'vetoed' ? '#facc15' : 'var(--ss-danger)',
                         fontWeight: 600,
                         fontSize: 10,
                       }}>
@@ -536,27 +536,27 @@ export function DreamModal(s: any) {
         }}>
           <div style={{
             background: '#090d16',
-            border: '1px solid #c084fc',
+            border: '1px solid var(--ss-violet-bright)',
             boxShadow: '0 0 30px rgba(192, 132, 252, 0.3)',
             borderRadius: 12,
             padding: 24,
             maxWidth: 540,
             width: '90%',
-            color: '#f8fafc',
+            color: 'var(--ss-text-hi)',
           }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{ fontSize: 22 }}>🌙</span>
-                <span style={{ fontSize: 16, fontWeight: 700, color: '#c084fc' }}>Circadian Memory Debrief</span>
+                <span style={{ fontSize: 16, fontWeight: 700, color: 'var(--ss-violet-bright)' }}>Circadian Memory Debrief</span>
               </div>
               <button
                 onClick={() => setDreamReportModal(null)}
-                style={{ background: 'transparent', border: 'none', color: '#94a3b8', fontSize: 18, cursor: 'pointer' }}
+                style={{ background: 'transparent', border: 'none', color: 'var(--ss-text-secondary)', fontSize: 18, cursor: 'pointer' }}
               >
                 ✕
               </button>
             </div>
-            <p style={{ color: '#cbd5e1', fontSize: 13, lineHeight: 1.6, marginBottom: 16 }}>
+            <p style={{ color: 'var(--ss-text-cool)', fontSize: 13, lineHeight: 1.6, marginBottom: 16 }}>
               {dreamReportModal}
             </p>
             <div style={{
@@ -565,7 +565,7 @@ export function DreamModal(s: any) {
               borderRadius: 8,
               fontSize: 11,
               fontFamily: '"IBM Plex Mono", "SF Mono", monospace',
-              color: '#94a3b8',
+              color: 'var(--ss-text-secondary)',
               marginBottom: 16,
             }}>
               ✓ Session tool traces consolidated<br/>
@@ -664,14 +664,14 @@ export function WorkspaceBody(s: any) {
             flexDirection: 'column',
             alignItems: 'center',
             justifyContent: 'center',
-            border: '2px dashed #67e8f9',
+            border: '2px dashed var(--ss-accent-bright)',
             pointerEvents: 'none',
           }}>
             <div style={{ fontSize: 44, marginBottom: 12 }}>📥</div>
-            <div style={{ fontSize: 16, fontWeight: 700, color: '#f8fafc', marginBottom: 4 }}>
+            <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--ss-text-hi)', marginBottom: 4 }}>
               Drop Files to Ingest into Cortex Canvas
             </div>
-            <div style={{ fontSize: 12, color: '#94a3b8' }}>
+            <div style={{ fontSize: 12, color: 'var(--ss-text-secondary)' }}>
               Supports Spreadsheets (.csv, .tsv), Documents (.md, .txt), and Code (.html, .css, .js)
             </div>
           </div>
@@ -729,11 +729,11 @@ export function WorkspaceBody(s: any) {
                   left: 16,
                   zIndex: 100,
                   background: 'rgba(103, 232, 249, 0.18)',
-                  border: '1px solid #67e8f9',
+                  border: '1px solid var(--ss-accent-bright)',
                   boxShadow: '0 0 16px rgba(103, 232, 249, 0.5)',
                   borderRadius: 16,
                   padding: '4px 12px',
-                  color: '#38bdf8',
+                  color: 'var(--ss-accent)',
                   fontSize: 10,
                   fontWeight: 700,
                   display: 'flex',
@@ -743,7 +743,7 @@ export function WorkspaceBody(s: any) {
                   letterSpacing: '0.04em',
                 }}
               >
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#67e8f9', boxShadow: '0 0 6px #67e8f9' }} />
+                <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--ss-accent-bright)', boxShadow: '0 0 6px var(--ss-accent-bright)' }} />
                 <span>👁️ GAZE ACTIVE: {activeAttentionTarget.toUpperCase()}</span>
               </div>
             )}
@@ -787,16 +787,16 @@ export function WorkspaceBody(s: any) {
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span style={{
                   width: 8, height: 8, borderRadius: '50%',
-                  background: canvasTab === 'sheet' ? '#10b981' : canvasTab === 'doc' ? '#c084fc' : canvasTab === 'file' ? '#f59e0b' : canvasTab === 'artifact' ? '#e879f9' : '#67e8f9',
-                  boxShadow: `0 0 8px ${canvasTab === 'sheet' ? '#10b981' : canvasTab === 'doc' ? '#c084fc' : canvasTab === 'file' ? '#f59e0b' : canvasTab === 'artifact' ? '#e879f9' : '#67e8f9'}`,
+                  background: canvasTab === 'sheet' ? 'var(--ss-success-deep)' : canvasTab === 'doc' ? 'var(--ss-violet-bright)' : canvasTab === 'file' ? 'var(--ss-warning-deep)' : canvasTab === 'artifact' ? '#e879f9' : 'var(--ss-accent-bright)',
+                  boxShadow: `0 0 8px ${canvasTab === 'sheet' ? 'var(--ss-success-deep)' : canvasTab === 'doc' ? 'var(--ss-violet-bright)' : canvasTab === 'file' ? 'var(--ss-warning-deep)' : canvasTab === 'artifact' ? '#e879f9' : 'var(--ss-accent-bright)'}`,
                   animation: 'pulse 1.5s infinite',
                 }} />
-                <span style={{ fontWeight: 600, color: '#f8fafc', letterSpacing: '-0.01em' }}>
+                <span style={{ fontWeight: 600, color: 'var(--ss-text-hi)', letterSpacing: '-0.01em' }}>
                   {activeProjectSlug ? activeProjectSlug.toUpperCase() : 'CANVAS'}
                 </span>
                 <span style={{
                   fontSize: 10,
-                  color: '#94a3b8',
+                  color: 'var(--ss-text-secondary)',
                   background: 'rgba(255,255,255,0.06)',
                   padding: '1px 6px',
                   borderRadius: 4,
@@ -1015,7 +1015,7 @@ export function WorkspaceBody(s: any) {
                     borderRadius: 4,
                     border: 'none',
                     background: canvasTab === 'sheet' ? 'rgba(16, 185, 129, 0.15)' : 'transparent',
-                    color: canvasTab === 'sheet' ? '#10b981' : C.dim,
+                    color: canvasTab === 'sheet' ? 'var(--ss-success-deep)' : C.dim,
                     fontWeight: canvasTab === 'sheet' ? 600 : 400,
                     cursor: 'pointer',
                     display: 'flex', alignItems: 'center', gap: 5,
@@ -1031,7 +1031,7 @@ export function WorkspaceBody(s: any) {
                     borderRadius: 4,
                     border: 'none',
                     background: canvasTab === 'doc' ? 'rgba(192, 132, 252, 0.15)' : 'transparent',
-                    color: canvasTab === 'doc' ? '#c084fc' : C.dim,
+                    color: canvasTab === 'doc' ? 'var(--ss-violet-bright)' : C.dim,
                     fontWeight: canvasTab === 'doc' ? 600 : 400,
                     cursor: 'pointer',
                     display: 'flex', alignItems: 'center', gap: 5,
@@ -1060,7 +1060,7 @@ export function WorkspaceBody(s: any) {
                     borderRadius: 4,
                     border: 'none',
                     background: canvasTab === 'file' ? 'rgba(245, 158, 11, 0.15)' : 'transparent',
-                    color: canvasTab === 'file' ? '#f59e0b' : C.dim,
+                    color: canvasTab === 'file' ? 'var(--ss-warning-deep)' : C.dim,
                     fontWeight: canvasTab === 'file' ? 600 : 400,
                     cursor: 'pointer',
                     display: 'flex', alignItems: 'center', gap: 5,
@@ -1111,7 +1111,7 @@ export function WorkspaceBody(s: any) {
                       style={{
                         background: 'rgba(16, 185, 129, 0.15)',
                         border: '1px solid rgba(16, 185, 129, 0.3)',
-                        color: '#10b981',
+                        color: 'var(--ss-success-deep)',
                         borderRadius: 4,
                         padding: '2px 8px',
                         fontSize: 10,
@@ -1161,7 +1161,7 @@ export function WorkspaceBody(s: any) {
                       style={{
                         background: 'rgba(192, 132, 252, 0.15)',
                         border: '1px solid rgba(192, 132, 252, 0.3)',
-                        color: '#c084fc',
+                        color: 'var(--ss-violet-bright)',
                         borderRadius: 4,
                         padding: '2px 8px',
                         fontSize: 10,
@@ -1209,7 +1209,7 @@ export function WorkspaceBody(s: any) {
                 ) : (
                   <div style={{ width: '100%', maxWidth: 540, padding: 24, textAlign: 'center' }}>
                     <div style={{ fontSize: 32, marginBottom: 12 }}>🌐</div>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: '#f8fafc', marginBottom: 6 }}>
+                    <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ss-text-hi)', marginBottom: 6 }}>
                       Cortex Web Sandbox Substrate
                     </div>
                     <p style={{ fontSize: 12, color: C.dim, lineHeight: 1.5, marginBottom: 20 }}>
@@ -1233,7 +1233,7 @@ export function WorkspaceBody(s: any) {
                         style={{
                           padding: '10px 16px', borderRadius: 6,
                           background: 'rgba(16, 185, 129, 0.08)', border: '1px solid rgba(16, 185, 129, 0.3)',
-                          color: '#10b981', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                          color: 'var(--ss-success-deep)', fontSize: 12, fontWeight: 600, cursor: 'pointer',
                           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                         }}
                       >
@@ -1245,7 +1245,7 @@ export function WorkspaceBody(s: any) {
                         style={{
                           padding: '10px 16px', borderRadius: 6,
                           background: 'rgba(192, 132, 252, 0.08)', border: '1px solid rgba(192, 132, 252, 0.3)',
-                          color: '#c084fc', fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                          color: 'var(--ss-violet-bright)', fontSize: 12, fontWeight: 600, cursor: 'pointer',
                           display: 'flex', alignItems: 'center', justifyContent: 'space-between',
                         }}
                       >
@@ -1280,7 +1280,7 @@ export function WorkspaceBody(s: any) {
                     fontSize: 11,
                     fontFamily: 'monospace',
                     fontWeight: 600,
-                    color: '#10b981',
+                    color: 'var(--ss-success-deep)',
                     background: 'rgba(16, 185, 129, 0.1)',
                     padding: '3px 8px',
                     borderRadius: 4,
@@ -1290,7 +1290,7 @@ export function WorkspaceBody(s: any) {
                   }}>
                     {selectedCell ? `${String.fromCharCode(65 + selectedCell.c)}${selectedCell.r + 1}` : 'A1'}
                   </div>
-                  <span style={{ fontSize: 11, color: '#64748b', fontStyle: 'italic' }}>fx</span>
+                  <span style={{ fontSize: 11, color: 'var(--ss-text-muted)', fontStyle: 'italic' }}>fx</span>
                   <input
                     id="spreadsheet-formula-bar"
                     type="text"
@@ -1313,7 +1313,7 @@ export function WorkspaceBody(s: any) {
                       background: 'rgba(0, 0, 0, 0.4)',
                       border: `1px solid ${C.border}`,
                       borderRadius: 4,
-                      color: '#f8fafc',
+                      color: 'var(--ss-text-hi)',
                       fontSize: 11,
                       fontFamily: 'monospace',
                       padding: '4px 8px',
@@ -1365,7 +1365,7 @@ export function WorkspaceBody(s: any) {
                     borderCollapse: 'collapse',
                     fontSize: 11,
                     fontFamily: '"IBM Plex Mono", "SF Mono", monospace',
-                    color: '#e2e8f0',
+                    color: 'var(--ss-text-primary)',
                   }}>
                     <thead>
                       <tr>
@@ -1374,7 +1374,7 @@ export function WorkspaceBody(s: any) {
                           padding: '6px 4px',
                           background: 'rgba(15, 23, 42, 0.9)',
                           border: '1px solid rgba(255,255,255,0.08)',
-                          color: '#64748b',
+                          color: 'var(--ss-text-muted)',
                           textAlign: 'center',
                           fontSize: 9,
                         }}>
@@ -1387,7 +1387,7 @@ export function WorkspaceBody(s: any) {
                               padding: '6px 10px',
                               background: 'rgba(15, 23, 42, 0.9)',
                               border: '1px solid rgba(255,255,255,0.08)',
-                              color: '#94a3b8',
+                              color: 'var(--ss-text-secondary)',
                               fontWeight: 600,
                               textAlign: cIdx === 0 ? 'left' : 'right',
                               minWidth: 100,
@@ -1408,7 +1408,7 @@ export function WorkspaceBody(s: any) {
                             padding: '6px 4px',
                             background: 'rgba(15, 23, 42, 0.5)',
                             border: '1px solid rgba(255,255,255,0.06)',
-                            color: '#64748b',
+                            color: 'var(--ss-text-muted)',
                             textAlign: 'center',
                             fontSize: 10,
                             userSelect: 'none',
@@ -1428,10 +1428,10 @@ export function WorkspaceBody(s: any) {
                                 }}
                                 style={{
                                   padding: '6px 10px',
-                                  border: isSelected ? '1px solid #10b981' : '1px solid rgba(255,255,255,0.06)',
+                                  border: isSelected ? '1px solid var(--ss-success-deep)' : '1px solid rgba(255,255,255,0.06)',
                                   background: isSelected ? 'rgba(16, 185, 129, 0.12)' : 'rgba(10, 14, 26, 0.4)',
                                   textAlign: cIdx === 0 ? 'left' : 'right',
-                                  color: typeof cell === 'string' && cell.startsWith('=') ? '#34d399' : '#f8fafc',
+                                  color: typeof cell === 'string' && cell.startsWith('=') ? 'var(--ss-success)' : 'var(--ss-text-hi)',
                                   cursor: 'cell',
                                   outline: 'none',
                                   whiteSpace: 'nowrap',
@@ -1456,11 +1456,11 @@ export function WorkspaceBody(s: any) {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   fontSize: 10,
-                  color: '#64748b',
+                  color: 'var(--ss-text-muted)',
                 }}>
                   <span>{activeSpreadsheet.rows.length} rows × {activeSpreadsheet.columns.length} columns</span>
                   <span>Formula support: =SUM(A1:A5), =AVG(B1:B5), =B1-C1</span>
-                  <span style={{ color: '#10b981' }}>✓ Synced with Cortex</span>
+                  <span style={{ color: 'var(--ss-success-deep)' }}>✓ Synced with Cortex</span>
                 </div>
               </div>
             )}
@@ -1491,7 +1491,7 @@ export function WorkspaceBody(s: any) {
                     style={{
                       background: 'transparent',
                       border: 'none',
-                      color: '#f8fafc',
+                      color: 'var(--ss-text-hi)',
                       fontSize: 14,
                       fontWeight: 700,
                       outline: 'none',
@@ -1541,7 +1541,7 @@ export function WorkspaceBody(s: any) {
                         minHeight: 400,
                         background: 'transparent',
                         border: 'none',
-                        color: '#f8fafc',
+                        color: 'var(--ss-text-hi)',
                         fontSize: 12,
                         fontFamily: '"IBM Plex Mono", "SF Mono", monospace',
                         lineHeight: 1.6,
@@ -1550,7 +1550,7 @@ export function WorkspaceBody(s: any) {
                       }}
                     />
                   ) : (
-                    <div style={{ color: '#e2e8f0', fontSize: 13, lineHeight: 1.6 }}>
+                    <div style={{ color: 'var(--ss-text-primary)', fontSize: 13, lineHeight: 1.6 }}>
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
                         components={cortexMarkdownComponents}
@@ -1570,11 +1570,11 @@ export function WorkspaceBody(s: any) {
                   alignItems: 'center',
                   justifyContent: 'space-between',
                   fontSize: 10,
-                  color: '#64748b',
+                  color: 'var(--ss-text-muted)',
                 }}>
                   <span>{activeDocument.content.split(/\s+/).filter(Boolean).length} words · {activeDocument.content.length} characters</span>
                   <span>~{Math.max(1, Math.round(activeDocument.content.split(/\s+/).filter(Boolean).length / 200))} min read</span>
-                  <span style={{ color: '#c084fc' }}>✓ Synced with Cortex</span>
+                  <span style={{ color: 'var(--ss-violet-bright)' }}>✓ Synced with Cortex</span>
                 </div>
               </div>
             )}
@@ -1600,7 +1600,7 @@ export function WorkspaceBody(s: any) {
                     borderBottom: `1px solid ${C.border}`,
                     fontSize: 11,
                     fontWeight: 600,
-                    color: '#94a3b8',
+                    color: 'var(--ss-text-secondary)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
@@ -1651,7 +1651,7 @@ export function WorkspaceBody(s: any) {
                           alignItems: 'center',
                           justifyContent: 'space-between',
                           background: selectedFileName === file.name ? 'rgba(103, 232, 249, 0.15)' : 'transparent',
-                          color: selectedFileName === file.name ? C.cortex : '#94a3b8',
+                          color: selectedFileName === file.name ? C.cortex : 'var(--ss-text-secondary)',
                           marginBottom: 2,
                         }}
                       >
@@ -1673,9 +1673,9 @@ export function WorkspaceBody(s: any) {
                     justifyContent: 'space-between',
                     fontSize: 11,
                   }}>
-                    <span style={{ fontFamily: 'monospace', color: '#f8fafc' }}>{selectedFileName}</span>
+                    <span style={{ fontFamily: 'monospace', color: 'var(--ss-text-hi)' }}>{selectedFileName}</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                      {fileEditorStatus && <span style={{ fontSize: 10, color: '#10b981' }}>{fileEditorStatus}</span>}
+                      {fileEditorStatus && <span style={{ fontSize: 10, color: 'var(--ss-success-deep)' }}>{fileEditorStatus}</span>}
                       <button
                         onClick={async () => {
                           const slug = activeProjectSlug || 'web-app';
@@ -1725,7 +1725,7 @@ export function WorkspaceBody(s: any) {
                     style={{
                       flex: 1,
                       background: '#04060b',
-                      color: '#f8fafc',
+                      color: 'var(--ss-text-hi)',
                       fontFamily: '"IBM Plex Mono", "SF Mono", monospace',
                       fontSize: 11,
                       lineHeight: 1.5,
@@ -1763,7 +1763,7 @@ export function WorkspaceBody(s: any) {
                       }}>
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 8 }}>
                           <span style={{ color: '#e879f9', fontSize: 18 }}>◈</span>
-                          <span style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>Cortex Generative Artifact Substrate</span>
+                          <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--ss-text-hi)' }}>Cortex Generative Artifact Substrate</span>
                         </div>
                         <p style={{ fontSize: 12, color: C.dim, lineHeight: 1.5, margin: '0 0 20px 0' }}>
                           The Artifact Canvas displays rich generative UI components, interactive charts, structured tables, and executive documents emitted during conversation or tool execution.
@@ -1784,7 +1784,7 @@ export function WorkspaceBody(s: any) {
                             style={{
                               padding: '8px 14px', borderRadius: 6,
                               background: 'rgba(192, 132, 252, 0.1)', border: '1px solid rgba(192, 132, 252, 0.3)',
-                              color: '#c084fc', fontSize: 11, cursor: 'pointer', fontFamily: 'monospace', fontWeight: 600,
+                              color: 'var(--ss-violet-bright)', fontSize: 11, cursor: 'pointer', fontFamily: 'monospace', fontWeight: 600,
                             }}
                           >
                             📄 Show Executive Resume
@@ -1794,7 +1794,7 @@ export function WorkspaceBody(s: any) {
                             style={{
                               padding: '8px 14px', borderRadius: 6,
                               background: 'rgba(52, 211, 153, 0.1)', border: '1px solid rgba(52, 211, 153, 0.3)',
-                              color: '#34d399', fontSize: 11, cursor: 'pointer', fontFamily: 'monospace', fontWeight: 600,
+                              color: 'var(--ss-success)', fontSize: 11, cursor: 'pointer', fontFamily: 'monospace', fontWeight: 600,
                             }}
                           >
                             ⚡ Show System Feed

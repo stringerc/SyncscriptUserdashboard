@@ -2532,7 +2532,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
                 fontWeight: 600,
                 background: 'rgba(168, 85, 247, 0.15)',
                 border: '1px solid rgba(168, 85, 247, 0.4)',
-                color: '#c084fc',
+                color: 'var(--ss-violet-bright)',
                 display: 'flex',
                 alignItems: 'center',
                 gap: 4,
@@ -2942,8 +2942,8 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span style={{ fontSize: 13 }}>{proactiveInsight.icon}</span>
-            <span style={{ color: '#e9d5ff' }}>
-              <strong style={{ color: '#c084fc' }}>Proactive Suggestion:</strong> {proactiveInsight.title} — {proactiveInsight.desc}
+            <span style={{ color: 'var(--ss-violet-pale)' }}>
+              <strong style={{ color: 'var(--ss-violet-bright)' }}>Proactive Suggestion:</strong> {proactiveInsight.title} — {proactiveInsight.desc}
             </span>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -3034,7 +3034,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(234, 179, 8, 0.45)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#fbbf24',
+            color: 'var(--ss-warning)',
             fontSize: 11,
             cursor: 'pointer',
             fontFamily: 'monospace',
@@ -3050,7 +3050,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(168, 85, 247, 0.45)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#c084fc',
+            color: 'var(--ss-violet-bright)',
             fontSize: 11,
             cursor: 'pointer',
             fontFamily: 'monospace',
@@ -3122,7 +3122,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(168, 85, 247, 0.4)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#c084fc',
+            color: 'var(--ss-violet-bright)',
             fontSize: 11,
             cursor: isSending ? 'not-allowed' : 'pointer',
             fontFamily: 'monospace',
@@ -3156,7 +3156,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(14, 165, 233, 0.4)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#38bdf8',
+            color: 'var(--ss-accent)',
             fontSize: 11,
             cursor: isSending ? 'not-allowed' : 'pointer',
             fontFamily: 'monospace',
@@ -3190,7 +3190,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(168, 85, 247, 0.4)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#c084fc',
+            color: 'var(--ss-violet-bright)',
             fontSize: 11,
             cursor: isSending ? 'not-allowed' : 'pointer',
             fontFamily: 'monospace',
@@ -3207,7 +3207,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(56, 189, 248, 0.4)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#38bdf8',
+            color: 'var(--ss-accent)',
             fontSize: 11,
             cursor: isSending ? 'not-allowed' : 'pointer',
             fontFamily: 'monospace',
@@ -3224,7 +3224,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(139, 92, 246, 0.4)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#a78bfa',
+            color: 'var(--ss-violet)',
             fontSize: 11,
             cursor: isSending ? 'not-allowed' : 'pointer',
             fontFamily: 'monospace',
@@ -3309,7 +3309,7 @@ MANDATORY: your reply MUST cite at least one concrete number from EACH of the fo
             border: '1px solid rgba(168, 85, 247, 0.3)',
             borderRadius: 4,
             padding: '3px 8px',
-            color: '#c084fc',
+            color: 'var(--ss-violet-bright)',
             fontSize: 11,
             cursor: isSending ? 'not-allowed' : 'pointer',
             fontFamily: 'monospace',
