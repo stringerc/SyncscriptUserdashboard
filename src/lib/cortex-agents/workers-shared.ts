@@ -173,3 +173,8 @@ export function specBlock(spec: TaskSpec | null): string {
   if (spec.verification) lines.push(`VERIFICATION: ${spec.verification}`);
   return `\n\n${lines.join('\n')}`;
 }
+
+/** Minimal-change engineering discipline (distilled from the ponytail
+ *  lazy-senior-dev rule set): scope-first planning, smallest complete
+ *  change, hard never-cut list. Injected into coding-task planners. */
+export const ENGINEERING_DISCIPLINE = `\n\nENGINEERING DISCIPLINE: Before editing, map every place the change must reach — callers, tests, fixtures, config, exports — and what it could break. Take the smallest option that fully works: skip unrequested features (name them in one line), reuse existing helpers, prefer stdlib/platform features and already-installed deps, never add a dependency for a few lines. Deletion beats addition; keep the codebase's existing structure and conventions. Bug fixes: find every caller of the touched function and fix the root cause once in shared code. Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, calibration real hardware needs, or anything the task asked for. New non-trivial logic leaves one small test or assert-based self-check.`;
