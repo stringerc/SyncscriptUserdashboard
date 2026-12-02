@@ -198,7 +198,13 @@ export async function callMcpToolByName(name: string, args: Record<string, unkno
   let tool = name;
   if (name.includes('.')) {
     const [sid, t] = name.split('.', 2);
-    serverId = sid; tool = t;
+    tool = t;
+    // Qualifier may be a server id OR a server name — resolve both so
+    // "my-server.tool" reads naturally in agent plans.
+    const byId = loadServers().find((s) => s.id === sid && s.enabled);
+    const byName = byId ? null : loadServers().find((s) => s.name === sid && s.enabled);
+    serverId = (byId || byName)?.id || '';
+    if (!serverId) return { ok: false, error: `unknown MCP server '${sid}'` };
   } else {
     const matches = cachedTools().filter((x) => x.tool.name === name);
     if (matches.length === 1) serverId = matches[0].serverId;
@@ -222,6 +228,29 @@ export function makeMcpCallHandler(): WorkerHandler {
     const text = JSON.stringify(r.result ?? r.error ?? null);
     return { tool: name, ok: r.ok, result: text.slice(0, 12_000), error: r.ok ? undefined : r.error };
   };
+}
+
+/** Compact prompt block listing live MCP capability — injected into agent
+ *  planner prompts so models know the mcp_* tools exist and how to call
+ *  them. Empty string when no enabled server has cached tools (keeps
+ *  prompts clean; agents can still mcp_list{refresh:true} to discover). */
+export function mcpPromptBlock(): string {
+  try {
+    const tools = cachedTools();
+    const servers = listMcpServers().filter((s) => s.enabled);
+    if (!servers.length) return '';
+    const byServer = new Map<string, string[]>();
+    for (const t of tools) {
+      const arr = byServer.get(t.serverName) || [];
+      arr.push(String(t.tool?.name || '?'));
+      byServer.set(t.serverName, arr);
+    }
+    const lines = servers.map((s) => {
+      const names = (byServer.get(s.name) || []).slice(0, 12).join(', ');
+      return `- ${s.name} (${s.id}): ${names || 'tools not yet discovered — call mcp_list {refresh:true} first'}`;
+    });
+    return `\n\nMCP INTEGRATIONS (live external tools — allowed: mcp_list, mcp_call):\n${lines.join('\n')}\nInvoke via {"tool":"mcp_call","args":{"tool":"<serverId>.<toolName>","args":{...}}}. These are real external side effects — treat writes/sends/deletes as tier-2 and veto them for proposals.`;
+  } catch { return ''; }
 }
 
 // Side-effect registration: importing this module makes 'mcp_call'

@@ -58,6 +58,14 @@ export function getPage(slug: string): { meta: PageMeta; html: string } | null {
   } catch { return null; }
 }
 
+export function removePage(slug: string): boolean {
+  const safe = String(slug || '').replace(/[^a-z0-9-]/g, '');
+  if (!safe || safe.length > 80) return false;
+  const dir = path.join(PAGES_DIR, safe);
+  if (!fs.existsSync(dir)) return false;
+  try { fs.rmSync(dir, { recursive: true, force: true }); return true; } catch { return false; }
+}
+
 /** Persist a page. Returns the share slug. */
 export function savePage(opts: { title: string; html: string; createdBy: string; taskId?: string }): { ok: boolean; slug?: string; error?: string } {
   const html = String(opts.html || '');

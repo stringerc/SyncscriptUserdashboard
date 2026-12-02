@@ -95,6 +95,8 @@ test-*.js
 /social/
 scripts/*
 !scripts/gen-demo-splat.py
+!scripts/cortex-gmail-watch.mjs
+!scripts/cortex-gmail-live.mjs
 !scripts/ifixai-when-ready.sh
 !scripts/engram-public-supabase-url.mjs
 !scripts/bringup-hermes-tunnel-supabase.sh
@@ -221,6 +223,10 @@ vercel_deploy_log*.txt
 /test-results/
 /tmp-*.mjs
 /tmp-*.json
+.tmp-*.mjs
+.tmp-*.ts
+.tmp-*.tsx
+.tmp-*.js
 /tmp-calendar*
 /tmp-cortana-download-refs/
 /tmp-email-qa.mjs

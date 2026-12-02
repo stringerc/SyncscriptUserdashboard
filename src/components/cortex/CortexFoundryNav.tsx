@@ -222,7 +222,7 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
   const [ventureAssets, setVentureAssets] = useState<{ venture: string; items: any[] } | null>(null);
   const [ventureTools, setVentureTools] = useState<any[] | null>(null);
   const [ventureSection, setVentureSection] = useState<'cards' | 'pipeline'>('cards');
-  const [commsTab, setCommsTab] = useState<'bus' | 'voice' | 'rooms'>('bus');
+  const [commsTab, setCommsTab] = useState<'bus' | 'voice' | 'rooms' | 'pages' | 'computers'>('bus');
   // Group-chat rooms (COMMS → ROOMS): shared channels where @mentions
   // dispatch real agent tasks. Polled while the tab is open.
   const [rooms, setRooms] = useState<any[] | null>(null);
@@ -233,6 +233,17 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
   const [roomCreateOpen, setRoomCreateOpen] = useState(false);
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomMembers, setNewRoomMembers] = useState<Set<string>>(new Set());
+  // PAGES: agent-built shareable artifacts. COMPUTERS: per-agent Docker
+  // sandboxes with ttyd take-control terminal + exec console.
+  const [pages, setPages] = useState<any[] | null>(null);
+  const [computers, setComputers] = useState<any[] | null>(null);
+  const [termAgent, setTermAgent] = useState<string>('');
+  const [termUrl, setTermUrl] = useState<string>('');
+  const [execAgent, setExecAgent] = useState<string>('');
+  const [execCmd, setExecCmd] = useState('');
+  const [execOut, setExecOut] = useState<string>('');
+  const [execBusy, setExecBusy] = useState(false);
+  const [compBusy, setCompBusy] = useState<string>('');
   const [assetUploading, setAssetUploading] = useState(false);
   const [expandedAgent, setExpandedAgent] = useState<string | null>(null);
   const [ventureSchedInput, setVentureSchedInput] = useState('');
@@ -926,6 +937,75 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
         .then((x) => x.json()).then((d) => setRooms(Array.isArray(d?.rooms) ? d.rooms : [])).catch(() => {});
       if (r.room?.id) setActiveRoomId(r.room.id);
     }
+  };
+
+  // PAGES + COMPUTERS polls while their COMMS tabs are open.
+  useEffect(() => {
+    if (view !== 'messages' || commsTab !== 'pages') { if (commsTab !== 'pages') setPages(null); return; }
+    const load = () => {
+      fetch('/api/cortex/pages', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => setPages(Array.isArray(d?.pages) ? d.pages : []))
+        .catch(() => setPages([]));
+    };
+    load();
+    const iv = setInterval(load, 8_000);
+    return () => clearInterval(iv);
+  }, [view, commsTab]);
+
+  useEffect(() => {
+    if (view !== 'messages' || commsTab !== 'computers') { if (commsTab !== 'computers') { setComputers(null); setTermAgent(''); setTermUrl(''); } return; }
+    const load = () => {
+      fetch('/api/cortex/agents/computers', { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((d) => setComputers(Array.isArray(d?.computers) ? d.computers : []))
+        .catch(() => setComputers([]));
+    };
+    load();
+    const iv = setInterval(load, 6_000);
+    return () => clearInterval(iv);
+  }, [view, commsTab]);
+
+  const deletePage = async (slug: string) => {
+    await fetch('/api/cortex/pages', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', slug }),
+    }).catch(() => {});
+    fetch('/api/cortex/pages', { cache: 'no-store' })
+      .then((r) => r.json()).then((d) => setPages(Array.isArray(d?.pages) ? d.pages : [])).catch(() => {});
+  };
+
+  const computerAction = async (action: string, agentId: string, extra: Record<string, unknown> = {}) => {
+    const key = `${action}:${agentId}`;
+    setCompBusy(key);
+    try {
+      const r = await fetch('/api/cortex/agents/computers', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, agentId, ...extra }),
+      }).then((x) => x.json()).catch(() => null);
+      return r;
+    } finally {
+      setCompBusy('');
+      fetch('/api/cortex/agents/computers', { cache: 'no-store' })
+        .then((x) => x.json()).then((d) => setComputers(Array.isArray(d?.computers) ? d.computers : [])).catch(() => {});
+    }
+  };
+
+  const openTerminal = async (agentId: string) => {
+    const r = await computerAction('terminal', agentId);
+    if (r?.ok && r.url) { setTermAgent(agentId); setTermUrl(r.url); }
+    else setExecOut(`terminal unavailable: ${r?.error || 'unknown'}`);
+  };
+
+  const runComputerExec = async () => {
+    const cmd = execCmd.trim();
+    if (!cmd || !execAgent || execBusy) return;
+    setExecBusy(true);
+    setExecOut('running…');
+    try {
+      const r = await computerAction('exec', execAgent, { command: cmd });
+      setExecOut(r ? `exit ${r.exitCode ?? '?'}\n${r.stdout || ''}${r.stderr ? '\n[stderr]\n' + r.stderr : ''}`.slice(0, 8000) : 'request failed');
+    } finally { setExecBusy(false); setExecCmd(''); }
   };
 
   // Refresh the distribution pipeline while the PIPELINE section inside
@@ -1729,6 +1809,127 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
         )}
         {pipeline?.error && <div style={{ padding: '12px 0', color: '#f87171' }}>PIPELINE STATUS UNREACHABLE</div>}
       </>
+    );
+  };
+
+  // PAGES body — agent-built shareable artifacts (COMMS → PAGES).
+  const renderPagesBody = () => (
+    <div>
+      <div style={{ fontSize: 9, color: DIM, marginBottom: 8, lineHeight: 1.5 }}>
+        AGENTS PUBLISH SELF-CONTAINED PAGES — dispatch a <span style={{ color: '#a78bfa' }}>page_build</span> task ("build a status page for X") and the artifact lands here, shareable at its /share/p/ URL.
+      </div>
+      {pages === null && <div style={{ padding: '12px 0', color: DIM }}>LOADING…</div>}
+      {pages !== null && !pages.length && <div style={{ padding: '12px 0', color: DIM }}>NO PAGES YET — ask an agent to build one</div>}
+      {(pages || []).map((p: any) => (
+        <div key={p.slug} style={{ border: '1px solid rgba(167,139,250,0.15)', borderLeft: '3px solid #a78bfa', borderRadius: 3, padding: '7px 10px', marginBottom: 6, background: 'rgba(167,139,250,0.04)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: INK }}>{p.title}</span>
+            <span style={{ fontSize: 8.5, color: DIM, whiteSpace: 'nowrap' }}>{p.createdBy} · {(p.bytes / 1024).toFixed(1)}KB · {new Date(p.createdAt).toLocaleDateString()}</span>
+          </div>
+          <div style={{ display: 'flex', gap: 6, marginTop: 5 }}>
+            <button onClick={() => window.open(`/share/p/${p.slug}`, '_blank')}
+              style={{ background: 'rgba(167,139,250,0.15)', color: '#a78bfa', border: '1px solid rgba(167,139,250,0.4)', borderRadius: 3, fontFamily: MONO, fontSize: 9, fontWeight: 700, padding: '2px 9px', cursor: 'pointer' }}>
+              OPEN ↗
+            </button>
+            <button onClick={() => navigator.clipboard?.writeText(`${location.origin}/share/p/${p.slug}`).catch(() => {})}
+              style={{ background: 'none', color: DIM, border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 9px', cursor: 'pointer' }}>
+              COPY LINK
+            </button>
+            <button onClick={() => deletePage(p.slug)}
+              style={{ background: 'none', color: '#f87171', border: '1px solid rgba(248,113,113,0.25)', borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 9px', cursor: 'pointer' }}>
+              DELETE
+            </button>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+
+  // COMPUTERS body — per-agent Docker sandboxes: status, take-control
+  // terminal (ttyd via /computer-term proxy), exec console (COMMS → COMPUTERS).
+  const renderComputersBody = () => {
+    const fleetAgents = (snap.agents || []).filter((a: any) => a.status !== 'retired').map((a: any) => a.id);
+    const computerAgentIds = new Set((computers || []).map((c: any) => c.agentId));
+    const uncomputered = fleetAgents.filter((id: string) => !computerAgentIds.has(id));
+    return (
+      <div>
+        <div style={{ fontSize: 9, color: DIM, marginBottom: 8, lineHeight: 1.5 }}>
+          EACH AGENT CAN OWN A SANDBOXED DOCKER COMPUTER — isolated home + workspace, capped resources. TERMINAL opens a live take-control shell; EXEC runs one-shot commands as governed tasks.
+        </div>
+        {computers === null && <div style={{ padding: '12px 0', color: DIM }}>PROBING DOCKER…</div>}
+        {computers !== null && !computers.length && !computers[0]?.error && (
+          <div style={{ padding: '8px 0', color: DIM, fontSize: 10 }}>NO COMPUTERS YET — start one below</div>
+        )}
+        {computers?.[0]?.error && <div style={{ padding: '8px 0', color: '#f87171', fontSize: 10 }}>DOCKER UNAVAILABLE — {computers[0].error}</div>}
+        {(computers || []).filter((c: any) => !c.error).map((c: any) => (
+          <div key={c.name} style={{ border: '1px solid rgba(52,211,153,0.15)', borderLeft: '3px solid #34d399', borderRadius: 3, padding: '7px 10px', marginBottom: 6, background: 'rgba(52,211,153,0.04)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6 }}>
+              <span style={{ fontSize: 10, fontWeight: 700, color: INK }}>{String(c.agentId).toUpperCase()} <span style={{ color: DIM, fontWeight: 400 }}>· {c.image}</span></span>
+              <span style={{ fontSize: 8.5, color: c.status?.startsWith('Up') ? '#34d399' : DIM }}>{c.status}</span>
+            </div>
+            <div style={{ display: 'flex', gap: 6, marginTop: 5, flexWrap: 'wrap' }}>
+              {c.terminal && c.status?.startsWith('Up') && (
+                <button onClick={() => termAgent === c.agentId ? (setTermAgent(''), setTermUrl('')) : openTerminal(c.agentId)}
+                  style={{ background: termAgent === c.agentId ? 'rgba(52,211,153,0.25)' : 'rgba(52,211,153,0.15)', color: '#34d399', border: `1px solid ${termAgent === c.agentId ? '#34d399' : 'rgba(52,211,153,0.4)'}`, borderRadius: 3, fontFamily: MONO, fontSize: 9, fontWeight: 700, padding: '2px 9px', cursor: 'pointer' }}>
+                  {termAgent === c.agentId ? 'CLOSE TERM' : 'TERMINAL ⌨'}
+                </button>
+              )}
+              <button onClick={() => computerAction('stop', c.agentId)} disabled={compBusy === `stop:${c.agentId}`}
+                style={{ background: 'none', color: DIM, border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 9px', cursor: 'pointer' }}>
+                STOP
+              </button>
+              <button onClick={() => { if (confirm(`Destroy ${c.agentId}'s computer? Home+workspace persist.`)) computerAction('destroy', c.agentId); }}
+                style={{ background: 'none', color: '#f87171', border: '1px solid rgba(248,113,113,0.25)', borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 9px', cursor: 'pointer' }}>
+                DESTROY
+              </button>
+            </div>
+            {termAgent === c.agentId && termUrl && (
+              <div style={{ marginTop: 6, border: '1px solid rgba(52,211,153,0.3)', borderRadius: 3, overflow: 'hidden', background: '#000' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '3px 8px', background: 'rgba(52,211,153,0.08)' }}>
+                  <span style={{ fontSize: 8.5, color: '#34d399', fontFamily: MONO }}>TAKE CONTROL — {c.agentId} · ttyd shell in sandbox</span>
+                  <button onClick={() => { setTermAgent(''); setTermUrl(''); }} style={{ background: 'none', border: 'none', color: DIM, fontFamily: MONO, fontSize: 9, cursor: 'pointer' }}>✕</button>
+                </div>
+                <iframe src={termUrl} title={`terminal-${c.agentId}`} style={{ width: '100%', height: 340, border: 'none', background: '#000' }} />
+              </div>
+            )}
+          </div>
+        ))}
+        {/* Start a computer for an agent that doesn't have one */}
+        {uncomputered.length > 0 && (
+          <div style={{ border: '1px dashed rgba(148,163,184,0.3)', borderRadius: 3, padding: '7px 10px', marginBottom: 6 }}>
+            <div style={{ fontSize: 8.5, color: DIM, marginBottom: 5 }}>NO COMPUTER — PROVISION ONE:</div>
+            <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              {uncomputered.map((id: string) => (
+                <button key={id} onClick={() => computerAction('ensure', id)} disabled={compBusy === `ensure:${id}`}
+                  style={{ background: 'none', color: '#34d399', border: '1px solid rgba(52,211,153,0.35)', borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 8px', cursor: 'pointer' }}>
+                  {compBusy === `ensure:${id}` ? '…' : `+ ${id}`}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {/* Exec console */}
+        <div style={{ border: '1px solid rgba(148,163,184,0.2)', borderRadius: 3, padding: '7px 10px', marginTop: 4 }}>
+          <div style={{ fontSize: 8.5, color: DIM, marginBottom: 5 }}>ONE-SHOT EXEC (governed task · cwd=/workspace):</div>
+          <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+            <select value={execAgent} onChange={(e) => setExecAgent(e.target.value)}
+              style={{ background: 'rgba(0,0,0,0.4)', border: '1px solid rgba(148,163,184,0.3)', borderRadius: 3, color: INK, fontFamily: MONO, fontSize: 9.5, padding: '4px 6px' }}>
+              <option value="">agent…</option>
+              {fleetAgents.map((id: string) => <option key={id} value={id}>{id}</option>)}
+            </select>
+            <input value={execCmd} onChange={(e) => setExecCmd(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') runComputerExec(); }}
+              placeholder="command — e.g. uname -a"
+              style={{ flex: 1, background: 'rgba(0,0,0,0.35)', border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, color: INK, fontFamily: MONO, fontSize: 10, padding: '5px 8px', outline: 'none' }}
+            />
+            <button onClick={runComputerExec} disabled={execBusy || !execAgent || !execCmd.trim()}
+              style={{ background: 'rgba(52,211,153,0.15)', color: '#34d399', border: '1px solid rgba(52,211,153,0.4)', borderRadius: 3, fontFamily: MONO, fontSize: 9.5, fontWeight: 700, padding: '0 12px', cursor: execBusy ? 'wait' : 'pointer' }}>
+              {execBusy ? '…' : 'RUN'}
+            </button>
+          </div>
+          {execOut && <pre style={{ fontSize: 9.5, color: '#a7f3d0', background: 'rgba(0,0,0,0.4)', borderRadius: 3, padding: '6px 8px', margin: 0, whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto' }}>{execOut}</pre>}
+        </div>
+      </div>
     );
   };
 
@@ -2813,10 +3014,12 @@ export function CortexFoundryNav({ snap, onSelectAgent, selectedAgent, onOpenTow
             <button onClick={() => setCommsTab('bus')} style={{ background: commsTab === 'bus' ? 'rgba(103,232,249,0.2)' : 'none', border: `1px solid ${commsTab === 'bus' ? '#67e8f9' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'bus' ? '#67e8f9' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>BUS</button>
             <button onClick={() => setCommsTab('voice')} style={{ background: commsTab === 'voice' ? 'rgba(52,211,153,0.2)' : 'none', border: `1px solid ${commsTab === 'voice' ? '#34d399' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'voice' ? '#34d399' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>VOICE</button>
             <button onClick={() => setCommsTab('rooms')} style={{ background: commsTab === 'rooms' ? 'rgba(251,191,36,0.2)' : 'none', border: `1px solid ${commsTab === 'rooms' ? '#fbbf24' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'rooms' ? '#fbbf24' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>ROOMS</button>
+            <button onClick={() => setCommsTab('pages')} style={{ background: commsTab === 'pages' ? 'rgba(167,139,250,0.2)' : 'none', border: `1px solid ${commsTab === 'pages' ? '#a78bfa' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'pages' ? '#a78bfa' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>PAGES</button>
+            <button onClick={() => setCommsTab('computers')} style={{ background: commsTab === 'computers' ? 'rgba(52,211,153,0.2)' : 'none', border: `1px solid ${commsTab === 'computers' ? '#34d399' : 'rgba(148,163,184,0.25)'}`, color: commsTab === 'computers' ? '#34d399' : DIM, fontFamily: MONO, fontSize: 8.5, fontWeight: 800, padding: '1px 7px', borderRadius: 2, cursor: 'pointer', letterSpacing: '0.1em' }}>COMPUTERS</button>
             <span style={{ fontSize: 9.5, color: agentMsgs?.length ? '#67e8f9' : DIM, marginLeft: 4 }}>{agentMsgs?.length ?? '…'} MSGS</span>
           </span>
         }>
-          {commsTab === 'rooms' ? (
+          {commsTab === 'pages' ? renderPagesBody() : commsTab === 'computers' ? renderComputersBody() : commsTab === 'rooms' ? (
             <div>
               {/* Room chips + create */}
               <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 8, alignItems: 'center' }}>

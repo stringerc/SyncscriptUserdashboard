@@ -16,6 +16,7 @@ import { execFile } from 'node:child_process';
 import type { AgentContext, AgentRuntime, WorkerHandler } from './runtime';
 import { getAgentRuntime } from './runtime';
 import { fireEventRoutines, radarEventsToIncoming } from './event-routines';
+import { mcpPromptBlock } from './mcp-client';
 import type { AgentId, SpawnSpec, ToolScope } from './types';
 import { registerWardenWorker } from './warden';
 import { registerDistributorWorker } from './distribution';
@@ -1902,7 +1903,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
   const planMessages = [
     {
       role: 'system',
-      content: `You are BUILDER, Cortex's engineering operative. Given a coding task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code. Prefer read/search before write. If the task needs anything destructive or external (deploy, push, rm -rf, purchases, messages to people), output {"veto": true, "reason": "..."} instead — those become user proposals, never silent execution. Output ONLY the JSON array.${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with governance):\n${distilledRules}` : ''}${memoryCtx ? `\n\n${memoryCtx}` : ''}${ENGINEERING_DISCIPLINE}`,
+      content: `You are BUILDER, Cortex's engineering operative. Given a coding task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, mcp_list, mcp_call. Prefer read/search before write. If the task needs anything destructive or external (deploy, push, rm -rf, purchases, messages to people), output {"veto": true, "reason": "..."} instead — those become user proposals, never silent execution. Output ONLY the JSON array.${mcpPromptBlock()}${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with governance):\n${distilledRules}` : ''}${memoryCtx ? `\n\n${memoryCtx}` : ''}${ENGINEERING_DISCIPLINE}`,
     },
     { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) },
   ];
@@ -2593,7 +2594,7 @@ Operating contract (non-negotiable):
 - ESCALATE, DON'T GUESS. Destructive ops, external side effects, ambiguous requirements → veto/proposal, never silent execution.
 - ROOT CAUSE, NOT SYMPTOMS. When something fails, find why before patching. A fix that treats the symptom is a future incident.
 
-Given a task, output a JSON array of steps {"tool","args","why"} — or {"veto":true,"reason"} for tier-2 work. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, web_fetch. Include a run_command verification step (test/typecheck/lint/build) whenever the task changes code. Output ONLY the JSON array.`;
+Given a task, output a JSON array of steps {"tool","args","why"} — or {"veto":true,"reason"} for tier-2 work. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, web_fetch, mcp_list, mcp_call. Include a run_command verification step (test/typecheck/lint/build) whenever the task changes code. Output ONLY the JSON array.`;
 
 const devinWorker: WorkerHandler = async (ctx) => {
   // Cloud delegation kinds → real Devin sessions via API v3 bridge.
@@ -2735,7 +2736,7 @@ const devinWorker: WorkerHandler = async (ctx) => {
     const fixText = await ctx.llm({
       tier: 'deep', maxTokens: 700,
       messages: [
-        { role: 'system', content: DEVIN_SYSTEM },
+        { role: 'system', content: DEVIN_SYSTEM + mcpPromptBlock() },
         { role: 'user', content: `TASK: ${instruction}\n\nThese steps FAILED — diagnose root cause and output ONLY a JSON array of corrective steps (same tool vocabulary), or [{"veto":true,"reason":"..."}] if unfixable within governance.\n\nFAILURES:\n${failCtx}` },
       ],
     });
@@ -2803,7 +2804,7 @@ Your mission is absolute clarity, omni-dimensional synthesis, and high-order orc
 4. Minimize cognitive entropy (Free Energy Principle) and maximize Integrated Information (IIT Phi).
 
 When given a task, output a valid JSON array of steps: [{"tool": string, "args": object, "why": string}]
-Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, web_fetch.
+Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, web_fetch, mcp_list, mcp_call.
 Always include a run_command verification step (test/typecheck/lint/build) whenever the task changes code.
 Output ONLY the JSON array.`;
 
@@ -2915,7 +2916,7 @@ const antigravityWorker: WorkerHandler = async (ctx) => {
   ctx.progress(0.2);
 
   const planMessages = [
-    { role: 'system', content: ANTIGRAVITY_SYSTEM + (distilledRules ? `\n\nDISTILLED RULES:\n${distilledRules}` : '') },
+    { role: 'system', content: ANTIGRAVITY_SYSTEM + mcpPromptBlock() + (distilledRules ? `\n\nDISTILLED RULES:\n${distilledRules}` : '') },
     { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) },
   ];
   const parseSteps = (text: string): any[] => {
@@ -2988,7 +2989,7 @@ const antigravityWorker: WorkerHandler = async (ctx) => {
     const repText = await ctx.llm({
       tier: 'deep', maxTokens: 900,
       messages: [
-        { role: 'system', content: ANTIGRAVITY_SYSTEM },
+        { role: 'system', content: ANTIGRAVITY_SYSTEM + mcpPromptBlock() },
         { role: 'user', content: repairPrompt },
       ],
     });
