@@ -371,8 +371,8 @@ export async function computerBrowserExec(agentId: string, spec: Record<string, 
   const specB64 = Buffer.from(specJson, 'utf8').toString('base64');
   const specPath = `/tmp/cortex-bspec-${agentId}.json`;
   await computerExec(agentId, `rm -f ${specPath}.b64`, 10_000);
-  for (let i = 0; i < specB64.length; i += 3000) {
-    const w = await computerExec(agentId, `printf '%s' '${specB64.slice(i, i + 3000)}' >> ${specPath}.b64`, 15_000);
+  for (let i = 0; i < specB64.length; i += 3800) {
+    const w = await computerExec(agentId, `printf '%s' '${specB64.slice(i, i + 3800)}' >> ${specPath}.b64`, 15_000);
     if (!w.ok) return { ok: false, error: `spec write failed: ${(w.stderr || w.error || '').slice(0, 120)}` };
   }
   const dec = await computerExec(agentId, `base64 -d ${specPath}.b64 > ${specPath} && rm -f ${specPath}.b64`, 15_000);
