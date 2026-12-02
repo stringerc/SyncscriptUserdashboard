@@ -575,7 +575,10 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                       executeTool,
                       tools: CORTEX_TOOLS,
                       maxSteps: 8,
-                      maxTokens: 4096,
+                      // 8192 headroom: reasoning models burn budget on thinking
+                      // deltas, so 4096 truncated long answers mid-thought.
+                      // finishReason='length' still surfaces for auto-continue.
+                      maxTokens: 8192,
                       temperature: 0.2,
                       // Chat/SSE turns have no client deadline — the 170s
                       // default exists for the ~200s voice ceiling. Give
@@ -669,6 +672,12 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                     for (const tok of toks) {
                       res.write(`data: ${JSON.stringify({ token: tok })}\n\n`);
                     }
+                  }
+                  // Token-cap truncation on the final answer: same contract as
+                  // the legacy path — flag it so voice clients auto-continue
+                  // the partial reply instead of treating it as complete.
+                  if (loopResult.finishReason === 'length') {
+                    try { res.write(`data: ${JSON.stringify({ truncated: 'length' })}\n\n`); } catch {}
                   }
                   res.write(`data: ${JSON.stringify({ finishReason: 'stop', agentic: { steps: loopResult.steps, tools: loopResult.toolCalls.map(t => t.tool), provider: loopResult.provider } })}\n\n`);
                   res.write('data: [DONE]\n\n');

@@ -97,6 +97,10 @@ export interface AgentLoopResult {
   /** True when the final answer already streamed live to emitToken —
    *  callers must NOT replay it token-by-token. */
   contentStreamed?: boolean;
+  /** Provider finish reason on the FINAL answer turn ('stop', 'length',
+   *  'tool_calls'…) — 'length' means the reply hit max_tokens mid-thought
+   *  and callers should offer/auto-continue rather than treat it as done. */
+  finishReason?: string | null;
 }
 
 /** Human narration for tool steps — "I need to fetch this URL" energy,
@@ -222,6 +226,8 @@ export interface LLMTurnResult {
   model: string;
   protocol: 'openai' | 'anthropic';
   rawAssistant: unknown;
+  /** Provider finish_reason / stop_reason for this turn. */
+  finishReason?: string | null;
   /** Unflushed content tail held back by the fence guard. Caller emits it
    *  only when the turn produced NO tool calls (safe to show); dropped when
    *  tools ran (it may contain a fenced tool_call payload). */
@@ -382,7 +388,7 @@ async function callProviderOnce(
             argsRaw: JSON.stringify(b.input ?? {}),
             args: (b.input && typeof b.input === 'object') ? b.input : {},
           }));
-        return { content, toolCalls, provider: prov.name, model: prov.model, protocol, rawAssistant: blocks };
+        return { content, toolCalls, provider: prov.name, model: prov.model, protocol, rawAssistant: blocks, finishReason: data?.stop_reason ?? null };
       }
 
       // OpenAI-compatible
@@ -400,7 +406,7 @@ async function callProviderOnce(
             args: repaired.ok ? repaired.args : {},
           };
         });
-      return { content, toolCalls, provider: prov.name, model: prov.model, protocol, rawAssistant: msg };
+      return { content, toolCalls, provider: prov.name, model: prov.model, protocol, rawAssistant: msg, finishReason: data?.choices?.[0]?.finish_reason ?? null };
     } catch (e: any) {
       lastErr = e;
       if (ki < keys.length - 1) continue;
@@ -561,6 +567,7 @@ async function callProviderOnceStreaming(
         model: prov.model,
         protocol: 'openai',
         rawAssistant: { streamed: true, finishReason },
+        finishReason,
         tailPending: content.slice(emittedLen),
       };
     } catch (e: any) {
@@ -669,6 +676,7 @@ export async function runAgenticTurn(
   let contentStreamed = false;
   let lastProvider = '';
   let steps = 0;
+  let finalFinishReason: string | null = null;
 
   // ── Deterministic seed: pending intention resumed on affirmation ──
   if (deps.initialToolCall) {
@@ -764,6 +772,7 @@ export async function runAgenticTurn(
       }
       contentStreamed = turn.tailPending !== undefined && !isDegenerateRepetition(turn.content);
       finalContent = turn.content || finalContent;
+      finalFinishReason = turn.finishReason ?? null;
       break;
     }
     // Tool turn: tailPending may contain a fenced tool_call payload — drop it.
@@ -827,6 +836,7 @@ export async function runAgenticTurn(
       }
       contentStreamed = synth.tailPending !== undefined;
       finalContent = synth.content;
+      finalFinishReason = synth.finishReason ?? null;
     } else if (synth?.content) {
       finalContent = 'That answer degenerated before I could finish it — say "retry" and I will run it again.';
     } else {
@@ -837,5 +847,5 @@ export async function runAgenticTurn(
     }
   }
 
-  return { content: finalContent, steps, toolCalls: executed, provider: lastProvider, contentStreamed };
+  return { content: finalContent, steps, toolCalls: executed, provider: lastProvider, contentStreamed, finishReason: finalFinishReason };
 }
