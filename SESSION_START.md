@@ -176,3 +176,8 @@ Builds inject **`<!-- syncscript-build:&lt;sha&gt; -->`** in `index.html` and **
 - Remaining god-components (SUPERSEDED — see session 5 below): `CortexDemo.tsx` 4,985 and `CortexFoundryNav.tsx` 4,571 are BOTH single ~4.4k-line components — need inner render-closure → prop-threaded component decomposition (renderNewTaskDrawer/renderNewGoalDrawer/renderPipelineBody/renderPagesBody/renderComputersBody/renderVoiceBody in FoundryNav). Multi-hour surgical jobs, not block moves. Skip InteractiveWebsite/UserDashboard (figma).
 
 
+
+- Session 6 (Phase 5 started): dead-route audit — all 85 routes lazy-loaded, zero bundle cost for unlinked routes; 0-link routes (/landing-v2, /cortexshield, /dashboard/lucid, /guide/energy-scheduling, /onboarding-v2, /cortana) documented, kept (product decision). **DashboardApp.tsx is dead code** — nothing imports it (main.tsx -> App.tsx only); perf test references its chunk name aspirationally. Kept, flagged.
+- a11y: 0 images missing alt (earlier grep was multi-line false positives); 23 aria-labels added (FoundryNav + drawers + InvoiceFormModal); ~100 inputs still flagged by heuristic (many have title=/visible labels — needs case-by-case).
+- UX: window.alert x10 -> sonner toast(); window.confirm/confirm x22 -> new confirmDialog() promise API + ConfirmDialogProvider mounted in App.tsx + DashboardApp.tsx (ui/confirm-dialog.tsx). TaskDetailModal milestone confirm hoisted out of .map(). Commit ca559921. tsc 0, tests 67/67.
+- Phase 5 remaining: virtualization audit (user-scale lists likely fine), branding pass, remaining a11y sweep, dead-file deletion decisions (user's call).
