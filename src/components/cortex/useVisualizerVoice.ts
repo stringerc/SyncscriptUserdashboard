@@ -1639,14 +1639,16 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     // ever name work that truly happened (same honesty contract as the
     // epistemic layer: no unmeasured claims, even in filler speech).
     const turnTools: string[] = [];
+    const turnToolsBeganAt = Date.now();
     // Legible-cognition beats: each newly-executed tool earns one short
-    // spoken narration (throttled ~9s, never over live speech). This is
-    // the CoT-trail-in-audio — the thinking state narrates real work as
-    // it happens instead of apologizing for dead air on a timer.
+    // spoken narration (throttled ~9s, gated to ≥6s into the turn so it
+    // never collides with her first real sentences, never over live
+    // speech). CoT-trail-in-audio on real work — not a dead-air clock.
     let lastToolNarrationAt = 0;
     const narrateToolActivity = (tool: string) => {
       if (state.interruptRequested || cancelled) return;
       if (vsRef.current.isSpeaking) return;
+      if (Date.now() - turnToolsBeganAt < 6000) return;
       if (Date.now() - lastToolNarrationAt < 9000) return;
       lastToolNarrationAt = Date.now();
       const label = toolSpeechLabel(tool);
@@ -2407,11 +2409,12 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       turnAbortRef.current = new AbortController();
 
       // ── Thinking filler ──
-      // Long provider/tool waits are dead air — after ~2.8s of thinking
-      // with no speech, narrate what's actually happening (executed tools
-      // first, then utterance intent, then generic); one more at ~11s if
-      // the turn is still grinding. Never fires while Cortex is already
-      // talking, after interrupt, or once the turn went stale.
+      // Answer-first contract: NO early filler — she speaks real content
+      // as soon as the stream produces it. Mid-turn voice comes only from
+      // real tool transitions (narrateToolActivity, ≥6s gate) and one
+      // honest long-wait beat at ~11s if the turn is still grinding.
+      // Never fires while Cortex is already talking, after interrupt,
+      // or once the turn went stale.
       let lastFillerLine = '';
       const fillerAt = (delayMs: number, slot: number) => {
         setTimeout(() => {
@@ -2422,7 +2425,6 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           speakSentence(line, false, false, true);
         }, delayMs);
       };
-      fillerAt(2800, 0);
       fillerAt(11000, 1);
       // Hard turn deadline: tool hops + streams are individually bounded but
       // can stack past 4 minutes — a turn that runs that long is dead air.
