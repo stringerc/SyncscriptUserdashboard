@@ -154,3 +154,18 @@ Builds inject **`<!-- syncscript-build:&lt;sha&gt; -->`** in `index.html` and **
 - **Manual:** DevTools → Elements → view page source on `/` and search for `syncscript-build`, or console: `__SYNCSCRIPT_BUILD__`.
 - **Vercel (2026-04-26+):** Project → **Settings → Git** must point at the same GitHub repo/branch you push (e.g. **`stringerc/syncscriptE`** + **`main`**). If production is wired to another repo, pushes here never ship.
 - **Cache:** after deploy, hard reload with cache disabled or unregister the **service worker** once so `index.html` isn’t stale.
+
+## God-component splits — session 3 updates (committed)
+
+- `workers.ts` 3,710 → ~900 lines. New modules: `workers-research.ts` (1,660: sentinel/scout/librarian/verify_gate + repo/trend/ideas/social scan + web-search + distill helpers), `workers-shared.ts` (+ENGINEERING_DISCIPLINE), `workers-bridges.ts`, `workers-trainer.ts`, `blast-lane.ts`. workers.ts re-exports blastLane/BlastLane/expandTaskSpec/TaskSpec; imports the 4 research workers for registration.
+- `CortexCoreScene.tsx` 4,160 → 456 main + 7 modules (`cortex-core-scene-shared.ts`, `-atmosphere`, `-hero`, `-satellites` (~1,040), `-entities`, `-fx`, `-camera`). Public surface re-exported; all decls verified 1:1.
+- `WorkstreamFlowCanvas.tsx` 4,058 → 3,407 + `workstream-flow-logic.ts` (711 pure-logic preamble).
+- Commits: 73d5f2e1, fa3db156, bf71b4ed. tsc 0 errors, tests 57+10/0 fail throughout.
+
+### Remaining god-components
+- `CortexDemo.tsx` 4,985 — single monolith component, needs hook/sub-component extraction (hardest).
+- `CortexFoundryNav.tsx` 4,571 — one 4,400-line component; only ~90-line const preamble easily extractable.
+- `TasksGoalsPage.tsx` 4,107 — ProjectsPage/TaskManagementSection/GoalManagementSection split possible (huge prop interfaces).
+- `CalendarEventsPage.tsx` 3,902 — view components (Day/Week/Month/Timeline/EventCard ~850 lines) extractable.
+- Skip: InteractiveWebsite/UserDashboard (figma-generated).
+
