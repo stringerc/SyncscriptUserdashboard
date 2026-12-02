@@ -121,6 +121,7 @@ import {
   buildDeterministicFallbackPlan
 } from './workstream-flow-logic';
 
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 function WorkstreamFlowCanvasInner({
   tasks,
   projectId,
@@ -2352,9 +2353,9 @@ function WorkstreamFlowCanvasInner({
             size="sm"
             variant="outline"
             className="h-7 border-red-500/35 bg-red-500/10 text-red-100 transition-colors duration-150 hover:bg-red-500/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-400/70 disabled:opacity-50"
-            onClick={() => {
+            onClick={async () => {
               if (!selectedTaskId) return;
-              if (!window.confirm('Delete selected task from this board?')) return;
+              if (!await confirmDialog('Delete selected task from this board?')) return;
               void handleDeleteSelectedTask();
             }}
             disabled={!selectedTaskId}

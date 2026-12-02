@@ -46,6 +46,7 @@ import {
   SYNCSCRIPT_COMPANION_PROTOCOL_OPEN_WEB_SETTINGS,
   SYNCSCRIPT_NATURE_COMPANION_RELEASE_POC,
 } from '../../config/public-links';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 // Default avatar URL
 const DEFAULT_AVATAR = '';
@@ -1836,8 +1837,8 @@ export function SettingsPage() {
                 <Button 
                   variant="outline" 
                   className="w-full gap-2 justify-start text-rose-400 border-rose-600/50 hover:bg-rose-600/20"
-                  onClick={() => {
-                    if (window.confirm('Are you sure you want to clear ALL SyncScript data? This cannot be undone.')) {
+                  onClick={async () => {
+                    if (await confirmDialog('Are you sure you want to clear ALL SyncScript data? This cannot be undone.')) {
                       const keys = [];
                       for (let i = 0; i < localStorage.length; i++) {
                         const key = localStorage.key(i);

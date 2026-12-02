@@ -18,6 +18,7 @@ import { Loader2, Plus, RefreshCw, Trash2, Webhook, AlertCircle, CheckCircle2, C
 import { useAuth } from '../../contexts/AuthContext';
 import { Button } from '../ui/button';
 import { toast } from 'sonner';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 interface Subscription {
   id: string;
@@ -210,11 +211,11 @@ export function WebhooksTab() {
               isExpanded={selectedSubId === s.id}
               deliveries={selectedSubId === s.id ? deliveries.data || [] : []}
               onToggle={() => setSelectedSubId(selectedSubId === s.id ? null : s.id)}
-              onDelete={() => {
-                if (confirm(`Delete webhook for ${s.url}?`)) deleteMut.mutate(s.id);
+              onDelete={async () => {
+                if (await confirmDialog(`Delete webhook for ${s.url}?`)) deleteMut.mutate(s.id);
               }}
               onRotate={async () => {
-                if (!confirm('Rotate secret? Old signatures stop verifying immediately.')) return;
+                if (!await confirmDialog('Rotate secret? Old signatures stop verifying immediately.')) return;
                 const res = await authedFetch(accessToken, '/api/agent/webhooks-rotate', {
                   method: 'POST',
                   body: JSON.stringify({ id: s.id }),

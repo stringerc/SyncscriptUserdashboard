@@ -20,6 +20,7 @@ import { Input } from '../ui/input';
 import { Progress } from '../ui/progress';
 import { ImageCropModal } from '../ImageCropModal';
 import imgImageSyncScriptLogo from "figma:asset/914d5787f554946c037cbfbb2cf65fcc0de06278.png";
+import { toast } from 'sonner';
 
 const TOTAL_STEPS = 4;
 
@@ -60,13 +61,13 @@ export function OnboardingPage() {
     if (file) {
       // Validate file type
       if (!file.type.startsWith('image/')) {
-        alert('Please select an image file');
+        toast.error('Please select an image file');
         return;
       }
 
       // Validate file size (max 10MB)
       if (file.size > 10 * 1024 * 1024) {
-        alert('Image must be less than 10MB');
+        toast.error('Image must be less than 10MB');
         return;
       }
 

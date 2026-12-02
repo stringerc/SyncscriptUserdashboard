@@ -5,6 +5,7 @@ import { Input } from '../ui/input';
 import { Label } from '../ui/label';
 import { Shield, Eye, EyeOff, AlertCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 interface AdminLoginModalProps {
   isOpen: boolean;
@@ -159,8 +160,8 @@ export function AdminLoginModal({ isOpen, onClose, onSuccess }: AdminLoginModalP
     }
   };
 
-  const handleResetPassword = () => {
-    if (confirm('This will reset your admin password. You will set a new password on next login. Continue?')) {
+  const handleResetPassword = async () => {
+    if (await confirmDialog('This will reset your admin password. You will set a new password on next login. Continue?')) {
       localStorage.removeItem('admin_password_hash');
       localStorage.removeItem('admin_attempts');
       localStorage.removeItem('admin_locked_until');

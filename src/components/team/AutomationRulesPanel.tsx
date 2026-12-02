@@ -51,6 +51,7 @@ import {
 } from '../../types/task';
 import { getTriggerDisplayName, getActionDisplayName } from '../../utils/taskAutomation';
 import { toast } from 'sonner';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 interface AutomationRulesPanelProps {
   teamId: string;
@@ -289,8 +290,8 @@ export function AutomationRulesPanel({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
-                        if (confirm('Delete this automation rule?')) {
+                      onClick={async () => {
+                        if (await confirmDialog('Delete this automation rule?')) {
                           onDeleteRule(rule.id);
                           toast.success('Rule deleted');
                         }

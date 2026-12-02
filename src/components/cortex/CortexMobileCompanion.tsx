@@ -53,6 +53,7 @@ import {
 } from '../../lib/cortex-mobile-sync';
 import { sanitizeForSpeech, splitSpeechSentences } from './cortex-demo-helpers';
 import { createSpeechArbiter } from '../../lib/cortex-tts-arbiter';
+import { toast } from 'sonner';
 
 /** Canonical neural voice — Pocket cortana clone through the shared TTS proxy. */
 async function fetchCortanaTtsAudio(text: string, speed: number): Promise<Blob | null> {
@@ -334,7 +335,7 @@ export default function CortexMobileCompanion() {
 
     const SpeechRec = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
     if (!SpeechRec) {
-      alert('Speech Recognition is not supported in this browser. Please use iOS Safari or the native app.');
+      toast.error('Speech Recognition is not supported in this browser. Please use iOS Safari or the native app.');
       setIsVoiceMode(false);
       return;
     }
@@ -447,7 +448,7 @@ export default function CortexMobileCompanion() {
       setIsNoteModalOpen(false);
       await engine.sync();
     } catch (err: any) {
-      alert(`Note sync failed: ${err.message}`);
+      toast.error(`Note sync failed: ${err.message}`);
     } finally {
       setIsSubmittingNote(false);
     }

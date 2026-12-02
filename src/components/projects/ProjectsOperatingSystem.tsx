@@ -112,6 +112,7 @@ import {
   buildMilestonePatch, getPrimaryAssigneeLabel, computeSha256Hex,
   type ProjectsOperatingSystemProps,
 } from './projects-os-logic';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 
 export function ProjectsOperatingSystem({
@@ -1115,7 +1116,7 @@ export function ProjectsOperatingSystem({
       return;
     }
     const opKey = `${selectedProjectId}:${actionable.map((action) => action.id).join('|')}`;
-    const approved = window.confirm(
+    const approved = await confirmDialog(
       `Apply ${actionable.length} high-confidence reconciliation action(s)?\n\nThis will create missing schedule links and remove orphaned events.`,
     );
     if (!approved) return;
@@ -2824,7 +2825,7 @@ export function ProjectsOperatingSystem({
         const blockerTitles = incompleteDeps.slice(0, 4).map((dep) => String(dep.title || dep.id));
         const blockerSummary =
           blockerTitles.length > 0 ? blockerTitles.join(', ') : `${incompleteDeps.length} blocking task(s)`;
-        const shouldOverride = window.confirm(
+        const shouldOverride = await confirmDialog(
           `This task is blocked by incomplete dependencies:\n\n${blockerSummary}\n\nMark as done anyway?`,
         );
         if (!shouldOverride) {

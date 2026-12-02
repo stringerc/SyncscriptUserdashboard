@@ -3,6 +3,7 @@ import { FolderOpen, FileText, Trash2, ExternalLink, RefreshCw } from 'lucide-re
 import { Button } from '../ui/button';
 import { useUserFiles, type UserFileRow } from '../../hooks/useUserFiles';
 import { toast } from 'sonner';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -38,7 +39,7 @@ export function FilesLibraryPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this file? Links from tasks and events will be removed.')) return;
+    if (!await confirmDialog('Delete this file? Links from tasks and events will be removed.')) return;
     const ok = await deleteFile(id);
     if (ok) {
       toast.success('File removed');

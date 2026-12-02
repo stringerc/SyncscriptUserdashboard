@@ -1620,7 +1620,7 @@ export function NexusVoiceCallProvider({ children }: { children: ReactNode }) {
     if (!mic.ok) {
       setCallStatus('idle');
       setIsVoiceLoading(false);
-      alert(mic.reason);
+      toast.error(mic.reason);
       return;
     }
     const sid = generateSessionId();

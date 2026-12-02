@@ -49,6 +49,7 @@ import { RecurringTaskConfig, RecurrencePattern } from '../../types/task';
 import { calculateNextOccurrence } from '../../utils/taskAutomation';
 import { format } from 'date-fns';
 import { toast } from 'sonner';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 interface RecurringTaskManagerProps {
   teamId: string;
@@ -294,8 +295,8 @@ export function RecurringTaskManager({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
-                        if (confirm('Delete this recurring task?')) {
+                      onClick={async () => {
+                        if (await confirmDialog('Delete this recurring task?')) {
                           onDeleteConfig(config.id);
                           toast.success('Recurring task deleted');
                         }

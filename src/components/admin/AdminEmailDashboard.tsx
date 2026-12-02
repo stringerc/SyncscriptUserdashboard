@@ -19,6 +19,7 @@ import { TestEmailGenerator } from './TestEmailGenerator';
 import { EmailAnalyticsDashboard } from './EmailAnalyticsDashboard';
 import { FeedbackAdminPage } from '../FeedbackAdminPage';
 import { copyToClipboard } from '../../utils/clipboard';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 interface Email {
   id: string;
@@ -789,7 +790,7 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
                               
                               const data = await response.json();
                               if (data.success) {
-                                alert(`✅ ${data.message}\n\nCheck ${testEmail} inbox!\n\nFrom: ${data.details?.from || 'N/A'}`);
+                                toast.success(`${data.message}\nCheck ${testEmail} inbox!\nFrom: ${data.details?.from || 'N/A'}`);
                               } else {
                                 // Build friendly error message
                                 let errorMsg = `❌ ${data.error}`;
@@ -808,10 +809,10 @@ export function AdminEmailDashboard({ onLogout }: { onLogout: () => void }) {
                                   }
                                 }
                                 
-                                alert(errorMsg);
+                                toast.error(errorMsg);
                               }
                             } catch (error) {
-                              alert(`❌ Error: ${error instanceof Error ? error.message : String(error)}`);
+                              toast.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
                             }
                           }}
                           className="px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white rounded-lg text-xs font-medium transition-colors flex items-center gap-2"
@@ -1928,8 +1929,8 @@ function EmailTemplatesView({ templates, onUpdate }: { templates: EmailTemplate[
                       </Button>
                       {template.id.startsWith('custom-') && (
                         <Button
-                          onClick={() => {
-                            if (confirm('Delete this template?')) {
+                          onClick={async () => {
+                            if (await confirmDialog('Delete this template?')) {
                               deleteTemplate(template.id);
                             }
                           }}

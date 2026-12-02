@@ -165,6 +165,7 @@ import { getCurrentDate } from '../../utils/app-date';
 import { DayCalendarView, UpcomingEventsPanel, WeatherIntelligencePanel, EnergyOptimizationPanel } from './calendar-events-views';
 
 /** Calendar / sidebar split — persisted width (px). */
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 const CALENDAR_RAIL_WIDTH_STORAGE_KEY = 'syncscript_calendar_rail_width_px';
 const CALENDAR_RAIL_WIDTH_DEFAULT = 320;
 const CALENDAR_RAIL_WIDTH_MIN = 260;
@@ -2530,8 +2531,8 @@ export function CalendarEventsPage() {
                   setSelectedEvent(event);
                   setEventModalOpen(true);
                 }}
-                onDeleteEvent={(event) => {
-                  if (confirm(`Delete "${event.title}"?`)) {
+                onDeleteEvent={async (event) => {
+                  if (await confirmDialog(`Delete "${event.title}"?`)) {
                     deleteEventFromStore(event.id);
                     toast.success('Event deleted');
                   }

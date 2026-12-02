@@ -24,6 +24,7 @@ import { Progress } from '../ui/progress';
 import { getPlanDisplayName } from '../../config/pricing';
 import { useStripe, type UsageData } from '../../hooks/useStripe';
 import { toast } from 'sonner';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 interface BillingSettingsProps {
   userId: string;
@@ -58,7 +59,7 @@ export function BillingSettings({ userId }: BillingSettingsProps) {
   };
 
   const handleCancelSubscription = async () => {
-    if (!confirm('Are you sure you want to cancel your subscription? You\'ll have access until the end of your billing period.')) {
+    if (!await confirmDialog('Are you sure you want to cancel your subscription? You\'ll have access until the end of your billing period.')) {
       return;
     }
 

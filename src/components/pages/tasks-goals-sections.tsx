@@ -96,6 +96,7 @@ import {
   getDateStatus,
   Task,
 } from './tasks-goals-shared';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 export interface TaskManagementSectionProps {
   tasks: Task[];
@@ -322,7 +323,7 @@ export function TaskManagementSection({
   }, [setActivePriorityFilter]);
   
   // ENHANCED UX: Handlers for milestone and step management
-  const handleToggleMilestone = (taskId: string, milestoneId: string) => {
+  const handleToggleMilestone = async (taskId: string, milestoneId: string) => {
     const task = tasks.find(t => t.id === taskId);
     if (!task || !task.subtasks) return;
     
@@ -334,7 +335,7 @@ export function TaskManagementSection({
     
     if (!milestone.completed && hasIncompleteSteps) {
       // Warn about incomplete steps
-      const proceed = window.confirm(
+      const proceed = await confirmDialog(
         `This milestone has ${(milestone.steps || []).filter((s: any) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
       );
       if (!proceed) return;

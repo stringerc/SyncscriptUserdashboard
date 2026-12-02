@@ -49,6 +49,7 @@ import { cn } from '../ui/utils';
 import { TaskComment, CommentReactionType } from '../../types/task';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 interface TaskCommentThreadProps {
   taskId: string;
@@ -328,8 +329,8 @@ export function TaskCommentThread({
                       </DropdownMenuItem>
                       <DropdownMenuSeparator className="bg-gray-700" />
                       <DropdownMenuItem
-                        onClick={() => {
-                          if (confirm('Delete this comment?')) {
+                        onClick={async () => {
+                          if (await confirmDialog('Delete this comment?')) {
                             onDeleteComment(comment.id);
                           }
                         }}

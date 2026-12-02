@@ -38,6 +38,7 @@ import { MarketingShell } from './components/layout/MarketingShell';
 import { AppLayout } from './components/app/AppLayout';
 import { AiPageChromeProvider } from './contexts/AiPageChromeContext';
 import { AppToaster } from './components/ui/app-toaster';
+import { ConfirmDialogProvider } from './components/ui/confirm-dialog';
 import { TaskCalendarSync } from './components/TaskCalendarSync';
 import type { ReactNode } from 'react';
 
@@ -157,6 +158,7 @@ function DashboardProviders({ children }: { children: ReactNode }) {
                             <NexusVoiceOverlay />
                             <TaskCalendarSync />
                             <AppToaster />
+                            <ConfirmDialogProvider />
                             {children}
                           </ContinuityProvider>
                         </PermissionProvider>

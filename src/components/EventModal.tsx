@@ -52,6 +52,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { detectEventConflicts, formatConflictMessage, type ConflictInfo } from '../utils/calendar-conflicts';
 import { getEventEnergyValue } from '../utils/energy-system'; // PHASE 1.6: Energy system
 import { cn } from '@/lib/utils';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 /**
  * Nexus voice / API may omit nested task arrays (`subtasks`, `assignedTo`, …) — those
@@ -172,7 +173,7 @@ export function EventModal({
   };
 
   // Handle milestone completion toggle
-  const handleToggleMilestone = (taskId: string, milestoneId: string) => {
+  const handleToggleMilestone = async (taskId: string, milestoneId: string) => {
     const updatedEvent = { ...safeEdited };
     const task = updatedEvent.tasks.find(t => t.id === taskId);
     if (task) {
@@ -184,7 +185,7 @@ export function EventModal({
 
         if (!milestone.completed && hasIncompleteSteps) {
           // Warn user before completing milestone with incomplete steps
-          const confirmed = window.confirm(
+          const confirmed = await confirmDialog(
             `This milestone has ${steps.filter((s: any) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
           );
           if (!confirmed) return;

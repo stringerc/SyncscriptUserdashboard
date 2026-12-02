@@ -6,6 +6,7 @@
 
 import React from 'react';
 import { MONO, INK, DIM, NAV_ITEMS, HEALTH_COLOR, ventureScheduleEvents, STATUS_COLOR, Lamp, Panel, Row, type FoundryView } from './cortex-foundry-nav-ui';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 // Shared creation drawers — used by the TASKS/GOALS views AND the venture
 // console tabs so both surfaces offer the identical create flow.
@@ -632,7 +633,7 @@ export function renderComputersBody(s: any) {
                 style={{ background: 'none', color: DIM, border: '1px solid rgba(148,163,184,0.25)', borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 9px', cursor: 'pointer' }}>
                 STOP
               </button>
-              <button onClick={() => { if (confirm(`Destroy ${c.agentId}'s computer? Home+workspace persist.`)) computerAction('destroy', c.agentId); }}
+              <button onClick={async () => { if (await confirmDialog(`Destroy ${c.agentId}'s computer? Home+workspace persist.`)) computerAction('destroy', c.agentId); }}
                 style={{ background: 'none', color: '#f87171', border: '1px solid rgba(248,113,113,0.25)', borderRadius: 3, fontFamily: MONO, fontSize: 9, padding: '2px 9px', cursor: 'pointer' }}>
                 DESTROY
               </button>

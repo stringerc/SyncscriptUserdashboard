@@ -21,6 +21,7 @@ import { EnhancedOAuthConnector, ENHANCED_OAUTH_PROVIDERS } from '../components/
 import { Button } from '../components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '../components/ui/card';
 import { Calendar, CheckSquare, Users } from 'lucide-react';
+import { toast } from 'sonner';
 
 /**
  * Example 1: Basic Integration Management
@@ -92,9 +93,9 @@ function CalendarEventsExample() {
         end_time: '2026-01-21T10:30:00Z',
         attendees: ['team@company.com']
       });
-      alert('Event created successfully!');
+      toast.success('Event created successfully!');
     } catch (error) {
-      alert('Failed to create event');
+      toast.error('Failed to create event');
     }
   };
 

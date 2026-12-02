@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useInvoices, type Invoice } from '../hooks/useInvoices';
 import { DollarSign, Clock, AlertTriangle, Send, ExternalLink, RefreshCw, ChevronDown, ChevronUp, Trash2, Pencil, Plus } from 'lucide-react';
 import { toast } from 'sonner';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 const STATUS_CONFIG: Record<string, { label: string; bg: string; text: string; border: string }> = {
   sent: { label: 'Sent', bg: 'bg-blue-500/10', text: 'text-blue-400', border: 'border-blue-500/20' },
@@ -189,7 +190,7 @@ export function InvoiceDashboard({ onCreateNew, onEdit }: { onCreateNew?: () => 
   const [filter, setFilter] = useState<string>('all');
 
   const handleDelete = async (id: string) => {
-    if (!confirm('Delete this invoice? This cannot be undone.')) return;
+    if (!await confirmDialog('Delete this invoice? This cannot be undone.')) return;
     try {
       await deleteInvoice(id);
       toast.success('Invoice deleted');

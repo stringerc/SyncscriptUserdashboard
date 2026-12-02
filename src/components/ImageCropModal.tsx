@@ -3,6 +3,7 @@ import Cropper from 'react-easy-crop';
 import { X, ZoomIn, ZoomOut, Grid3x3, RotateCw } from 'lucide-react';
 import { Button } from './ui/button';
 
+import { toast } from 'sonner';
 /**
  * Image Crop Modal - Research-Based Implementation
  * 
@@ -148,7 +149,7 @@ export function ImageCropModal({
       onClose();
     } catch (error) {
       console.error('[Image Crop] Error creating cropped image:', error);
-      alert('Failed to crop image. Please try again.');
+      toast.error('Failed to crop image. Please try again.');
     } finally {
       setIsProcessing(false);
     }

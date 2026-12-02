@@ -29,6 +29,7 @@ import { useEnergy } from '../hooks/useEnergy';
 import { useTasks } from '../hooks/useTasks';
 import { CURRENT_USER } from '../utils/user-constants';
 import { cn } from '@/lib/utils';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 interface TaskDetailModalProps {
   task: {
@@ -173,21 +174,18 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
   const currentUser = 'Jordan Smith';
 
   // Handlers for EnhancedMilestoneItem
-  const handleToggleMilestone = (taskId: string, milestoneId: string) => {
+  const handleToggleMilestone = async (taskId: string, milestoneId: string) => {
+    const target = milestones.find(m => m.id === milestoneId);
+    if (target && !target.completed && target.steps?.some(step => !step.completed)) {
+      const confirmed = await confirmDialog(
+        `This milestone has ${target.steps.filter((s: any) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
+      );
+      if (!confirmed) return;
+    }
     const previousMilestones = milestones;
     const nextMilestones = previousMilestones.map(milestone => {
       if (milestone.id === milestoneId) {
-        // Check if there are incomplete steps
         const hasIncompleteSteps = milestone.steps && milestone.steps.some(step => !step.completed);
-        
-        if (!milestone.completed && hasIncompleteSteps) {
-          // Warn user before completing milestone with incomplete steps
-          const confirmed = window.confirm(
-            `This milestone has ${(milestone.steps ?? []).filter((s: any) => !s.completed).length} incomplete step(s). Mark as complete anyway?`
-          );
-          if (!confirmed) return milestone;
-        }
-        
         const newCompleted = !milestone.completed;
         
         // ANALYTICS: Track milestone completion event with backend persistence
@@ -868,9 +866,9 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                       )}
                                       {currentUserRole === 'creator' && (
                                         <button
-                                          onClick={(e: any) => {
+                                          onClick={async (e: any) => {
                                             e.stopPropagation();
-                                            if (confirm(`Delete milestone "${milestone.title}"?`)) {
+                                            if (await confirmDialog(`Delete milestone "${milestone.title}"?`)) {
                                               const previousMilestones = milestones;
                                               const nextMilestones = milestones.filter(m => m.id !== milestone.id);
                                               setMilestones(nextMilestones);
@@ -1070,9 +1068,9 @@ export function TaskDetailModal({ task, open, onOpenChange, stackAboveVoiceShell
                                             )}
                                             {canEdit && (
                                               <button
-                                                onClick={(e: any) => {
+                                                onClick={async (e: any) => {
                                                   e.stopPropagation();
-                                                  if (confirm(`Delete step "${step.title}"?`)) {
+                                                  if (await confirmDialog(`Delete step "${step.title}"?`)) {
                                                     const previousMilestones = milestones;
                                                     const nextMilestones = milestones.map(m => {
                                                       if (m.id === milestone.id) {

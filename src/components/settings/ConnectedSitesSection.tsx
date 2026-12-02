@@ -11,6 +11,7 @@ import { Badge } from '../ui/badge';
 import { Globe, Link2Off, Trash2, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useBrowserContext } from '@/hooks/useBrowserContext';
+import { confirmDialog } from '@/components/ui/confirm-dialog';
 
 export function ConnectedSitesSection() {
   const { get, clearAll, disconnectSite } = useBrowserContext();
@@ -29,8 +30,8 @@ export function ConnectedSitesSection() {
             variant="ghost"
             size="sm"
             disabled={clearAll.isPending}
-            onClick={() => {
-              if (!window.confirm('Disconnect Nexus from every site? You\'ll need to log in again next time the agent visits any of them.')) return;
+            onClick={async () => {
+              if (!await confirmDialog('Disconnect Nexus from every site? You\'ll need to log in again next time the agent visits any of them.')) return;
               clearAll.mutate(undefined, {
                 onSuccess: () => toast.success('All sites disconnected.'),
                 onError: (e) => toast.error(e instanceof Error ? e.message : 'Disconnect failed'),
