@@ -847,5 +847,57 @@ export async function runAgenticTurn(
     }
   }
 
+  // ── Segmented continuation (server-side output continuation) ──
+  // finish_reason 'length' means the final answer hit the token cap mid-
+  // thought. Industry clients cap continuation at ~3 hops as a cost guard;
+  // we continue HERE, server-side, so every surface (voice, chat, Discord)
+  // gets complete answers with no client round-trips. Each segment is a
+  // fresh no-tools provider call seeded with the answer tail; streamed
+  // providers emit live via emitToken, buffered (anthropic) results flush
+  // through emitToken once — never double-spoken. Guards: degenerate
+  // output, tail-overlap stall, 4 segments / 48k chars / 120s wall-clock.
+  if (finalFinishReason === 'length' && finalContent && deps.emitToken) {
+    const MAX_SEGMENTS = 4;
+    const MAX_REPLY_CHARS = 48000;
+    const CONT_WALL_MS = 120000;
+    const contStart = Date.now();
+    for (let seg = 0; seg < MAX_SEGMENTS && finalContent.length < MAX_REPLY_CHARS && Date.now() - contStart < CONT_WALL_MS; seg++) {
+      const segHistory: AgentMessage[] = [
+        ...compactMessagesForProvider(messages),
+        { role: 'assistant', content: finalContent.slice(-6000) },
+        { role: 'user', content: 'Continue exactly where the assistant message above stopped — resume mid-thought in prose, no tool calls, do not repeat what was already said.' },
+      ];
+      const segBeat = deps.emit ? setInterval(() => {
+        try { deps.emit!({ type: 'ping', tool: 'llm' }); } catch {}
+      }, HEARTBEAT_MS) : null;
+      let segTurn: LLMTurnResult | null = null;
+      for (const prov of deps.providers) {
+        try {
+          deps.emit?.({ type: 'provider_try', provider: prov.name, model: prov.model });
+          segTurn = prov.protocol === 'anthropic'
+            ? await callProviderOnce(prov, segHistory, systemPrompt, [], maxTokens, temperature)
+            : await callProviderOnceStreaming(prov, segHistory, systemPrompt, [], maxTokens, temperature, deps.emitToken, deps.emit);
+          lastProvider = `${prov.name}:${prov.model}`;
+          break;
+        } catch { continue; }
+      }
+      if (segBeat) clearInterval(segBeat);
+      if (!segTurn?.content) break;
+      const segText = segTurn.content.trim();
+      if (segText.length < 30 || isDegenerateRepetition(segText)) break;
+      // Stall guard: opening by replaying the accumulated tail = looping.
+      const probe = segText.slice(0, 80).toLowerCase();
+      if (probe.length > 20 && finalContent.slice(-400).toLowerCase().includes(probe)) break;
+      // Buffered providers (anthropic) never streamed — flush once through
+      // emitToken so the client hears the segment; streamed ones already did.
+      if ((segTurn.rawAssistant as any)?.streamed !== true) {
+        try { deps.emitToken?.(segText); } catch {}
+      }
+      finalContent = `${finalContent} ${segText}`.replace(/\s+/g, ' ').trim();
+      finalFinishReason = segTurn.finishReason ?? 'stop';
+      if (finalFinishReason !== 'length') break;
+    }
+  }
+
   return { content: finalContent, steps, toolCalls: executed, provider: lastProvider, contentStreamed, finishReason: finalFinishReason };
 }
