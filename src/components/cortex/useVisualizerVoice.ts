@@ -223,66 +223,68 @@ const GENERIC_FILLERS = [
 // tools (turnTools). Two honesty rules, same contract as the epistemic
 // layer: only narrate work that truly ran, and keep lines speakable.
 
+// ── Legible-cognition thinking narration ──────────────────────────────
+// Research consensus (CHI'26 agent-UX studies, LangChain latency guides,
+// Perplexity's intermediate-steps finding): transparency beats performed
+// hesitation. These pools are DECLARATIVE — they name the actual work
+// class, never fake phonetic pauses ("Uhhh", "Hmmmm"). The old pools
+// read as a phone tree; these read as a colleague narrating real steps.
+
 const TOOL_NARRATION: Array<[RegExp, string[]]> = [
-  [/web_?search|search/i, ['Uhhh, running the search…', 'Hmmmm, searching — one moment…', 'Ohh, pulling results for you…']],
-  [/read_file|list_dir|read/i, ['Hmmmm, reading through the files…', 'Uhhh, looking at the code…', 'Ohh, reading that through…']],
-  [/search_code|grep|code_search/i, ['Uhhh, searching the codebase…', 'Hmmmm, digging through the code…']],
-  [/run_command|exec|command|shell|terminal/i, ['Ohh, running that command…', 'Uhhh, executing — should be quick…', 'Hmmmm, on it…']],
-  [/write_file|edit_file|patch_file|write|edit/i, ['Hmmmm, making the changes…', 'Uhhh, writing that up…', 'Ohh, applying the edit…']],
-  [/memory|recall|remember/i, ['Hmmmm, checking memory on that…', 'Uhhh, searching what I have stored…']],
-  [/map|globe|fly|geocode/i, ['Ohh, moving the map…', 'Uhhh, flying you there now…']],
-  [/document|docx|pdf|artifact|surface|chart|table/i, ['Hmmmm, putting that together…', 'Uhhh, compiling it for you…']],
-  [/delegate|handoff|agent|dispatch|spawn|task/i, ['Ohh, dispatching that to the fleet…', 'Uhhh, handing it to the right agent…', 'Hmmmm, routing it now…']],
+  [/web_?search|search/i, ['Running the search now…', 'Pulling sources — one moment…', 'Checking what the web says…']],
+  [/read_file|list_dir|read/i, ['Reading through the files…', 'Looking at the code…', 'Tracing the relevant files…']],
+  [/search_code|grep|code_search/i, ['Searching the codebase…', 'Grepping for the right spot…']],
+  [/run_command|exec|command|shell|terminal/i, ['Running that command…', 'Executing — should be quick…', 'On it…']],
+  [/write_file|edit_file|patch_file|write|edit/i, ['Making the changes…', 'Writing that up…', 'Applying the edit…']],
+  [/memory|recall|remember/i, ['Checking memory on that…', 'Searching what I have stored…']],
+  [/map|globe|fly|geocode/i, ['Moving the map…', 'Flying you there…']],
+  [/document|docx|pdf|artifact|surface|chart|table/i, ['Putting that together…', 'Compiling it for you…']],
+  [/delegate|handoff|agent|dispatch|spawn|task/i, ['Dispatching to the fleet…', 'Handing it to the right agent…', 'Routing it now…']],
 ];
 
 const THINKING_INTENT: Array<[RegExp, string[]]> = [
   [/\b(status|system info|cpu|memory usage|ram|disk|battery|uptime|specs?|diagnostic|health|fleet|models?)\b/i, [
-    'Hmmmm, checking the fleet…', 'Uhhh, pulling live telemetry — one sec…', 'Ohh, reading system status…',
+    'Checking fleet telemetry…', 'Pulling live system status…', 'Reading the vitals now…',
   ]],
   [/\b(search|look ?up|google|research|news|weather|find out|who is|latest|source)\b/i, [
-    'Hmmmm, digging into that…', 'Uhhh, pulling sources — gimme a moment…', 'Ohh, looking into it…',
+    'Digging into sources…', 'Pulling research now…', 'Looking into it properly…',
   ]],
   [/\b(remember|memory|recall|forgot|note that|save (this|that)|episodic)\b/i, [
-    'Hmmmm, searching memory…', 'Uhhh, checking what I have stored…', 'Ohh, digging into memory…',
+    'Searching memory…', 'Checking what I have stored…', 'Digging into memory…',
   ]],
   [/\b(file|folder|directory|read|write|document|spreadsheet|code|repo|git|commit|script|\.ts|\.py|\.js)\b/i, [
-    'Hmmmm, reading through that…', 'Uhhh, working through the code…', 'Ohh, let me trace through it…',
+    'Reading through that…', 'Working through the code…', 'Tracing it file by file…',
   ]],
   [/\b(open|browse|website|url|tab|chrome|navigate|click|screenshot)\b/i, [
-    'Hmmmm, opening that up…', 'Uhhh, pulling it up now…', 'Ohh, on it — one moment…',
+    'Opening that up…', 'Pulling it up now…', 'Taking you there…',
   ]],
-  [/\b(call|phone|dial|facetime)\b/i, ['Uhhh, getting that started…', 'Hmmmm, one moment — dialing…']],
+  [/\b(call|phone|dial|facetime)\b/i, ['Getting that call started…', 'Dialing now — one moment…']],
   [/\b(bug|error|fix|heal|escalate|broken|exception|crash|regression|self[- ]heal|patch)\b/i, [
-    'Ohh, diagnosing that now…', 'Uhhh, escalating — checking the gate…', 'Hmmmm, tracing the failure…',
+    'Diagnosing that now…', 'Escalating — checking the gate…', 'Tracing the failure…',
   ]],
   [/\b(mission|schedule|remind|calendar|plan|task|todo|goal)\b/i, [
-    'Hmmmm, planning that out…', 'Uhhh, setting that up — one moment…', 'Ohh, organizing it now…',
+    'Planning that out…', 'Setting that up…', 'Organizing it properly…',
   ]],
   [/\b(run|execute|command|script|install|build|deploy|restart|stop|kill|process)\b/i, [
-    'Uhhh, running that now…', 'Hmmmm, executing — gimme a sec…', 'Ohh, on it…',
+    'Running that now…', 'Executing — give it a moment…', 'On it…',
   ]],
   [/\b(write|draft|compose|create|generate|make|resume|essay|email|letter|story|report)\b/i, [
-    'Hmmmm, composing that now…', 'Uhhh, drafting it — one moment…', 'Ohh, putting it together…',
+    'Composing that now…', 'Drafting it properly…', 'Putting it together…',
   ]],
 ];
 
 const THINKING_GENERIC = [
-  'Hmmmm, gimme a moment…', 'Uhhh, still on it…', 'Ohh, one sec — thinking it through…',
-  'Hmmmm, hang tight, almost there…', 'Uhhh, working through it now…',
-  'Oohh, gimme a beat to get this right…', 'Hmmmm, still piecing that together…',
-  'Uhhh, just a second — getting it right…', 'Ohh, bear with me — nearly there…',
+  'On it — first pass now…', 'Still working — one moment…',
+  'Thinking it through properly…', 'Getting it right, not just fast…',
+  'Working through it — nearly there…', 'Taking the time this one needs…',
 ];
 
-// Second dead-air beat (~11s): acknowledge the wait honestly — longer,
-// humbler, still short enough to speak. Elongated interjections carry the
-// "she's grinding" quality; content words stay clean because stretched
-// mid-word vowels render as metallic artifacts on the clone engine.
+// Long-wait slot: name the REAL work done so far — step count is honest
+// telemetry, not a vibes-based "almost there".
 const THINKING_LONG = [
-  'Hmmmm… almost there — gimme a few more seconds…',
-  'Uhhh… still working on it — this one is taking a moment…',
-  'Oohh… hang tight, getting close now…',
-  'Hmmmm… still on it — deeper than it looks…',
-  'Uhhh… almost—there… few more seconds…',
+  'Still on it — real depth on this one, giving it the time…',
+  'Still working — no shortcuts on this, nearly there…',
+  'Almost there — this one has actual substance to it…',
 ];
 
 function pickLine(pool: string[], avoid?: string): string {
@@ -293,20 +295,34 @@ function pickLine(pool: string[], avoid?: string): string {
   return pick;
 }
 
-/** Mid-turn filler: real tool activity > utterance intent > generic. */
+/** Humanize a tool id for speech: web_search → "web search". */
+function toolSpeechLabel(tool: string): string {
+  const t = String(tool || 'tool').replace(/[_-]+/g, ' ').trim();
+  return t || 'tool';
+}
+
+/** Mid-turn filler: real tool activity > utterance intent > generic.
+ *  Lines are content-bearing — they name the actual tool running and the
+ *  honest step count, never perform hesitation. */
 function thinkingFillerLine(utterance: string, tools: string[], slot: number, avoid?: string): string {
   refreshInnerState();
-  // State-derived line wins ~25% of the time when she has real inner content —
+  const n = tools.length;
+  // State-derived line wins ~20% of the time on the first beat only —
   // de-forced thinking: she narrates what she's actually preoccupied with.
-  if (slot !== 1 && Math.random() < 0.25) {
+  if (slot === 0 && Math.random() < 0.2) {
     const st = stateFillerLine();
     if (st && st !== avoid) return st;
   }
-  if (slot === 1) return pickLine(THINKING_LONG, avoid);
-  if (tools.length) {
-    const last = tools[tools.length - 1];
+  if (slot === 1) {
+    // Long-wait honesty: report real progress, not vibes.
+    if (n > 0) return `Still on it — ${n} step${n === 1 ? '' : 's'} in, no shortcuts on this one…`;
+    return pickLine(THINKING_LONG, avoid);
+  }
+  if (n > 0) {
+    const last = tools[n - 1];
     const pool = TOOL_NARRATION.find(([re]) => re.test(last))?.[1];
-    return pool ? pickLine(pool, avoid) : `Uhhh, working through ${last.replace(/_/g, ' ')} — one moment…`;
+    if (pool) return pickLine(pool, avoid);
+    return `Working through ${toolSpeechLabel(last)} — one moment…`;
   }
   const pool = THINKING_INTENT.find(([re]) => re.test(utterance))?.[1] ?? THINKING_GENERIC;
   return pickLine(pool, avoid);
@@ -1623,6 +1639,19 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     // ever name work that truly happened (same honesty contract as the
     // epistemic layer: no unmeasured claims, even in filler speech).
     const turnTools: string[] = [];
+    // Legible-cognition beats: each newly-executed tool earns one short
+    // spoken narration (throttled ~9s, never over live speech). This is
+    // the CoT-trail-in-audio — the thinking state narrates real work as
+    // it happens instead of apologizing for dead air on a timer.
+    let lastToolNarrationAt = 0;
+    const narrateToolActivity = (tool: string) => {
+      if (state.interruptRequested || cancelled) return;
+      if (vsRef.current.isSpeaking) return;
+      if (Date.now() - lastToolNarrationAt < 9000) return;
+      lastToolNarrationAt = Date.now();
+      const label = toolSpeechLabel(tool);
+      speakSentence(`Running ${label} — step ${turnTools.length} of this turn…`, false, false, true);
+    };
     const speakUnlessEmpty = (s: string, isFinal: boolean) => {
       touchProgress();
       if (!EMPTY_RESPONSE_RE.test(s)) speakSentence(s, isFinal);
@@ -1773,6 +1802,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
             }
           }
           turnTools.push(String(c.tool || 'tool'));
+          narrateToolActivity(String(c.tool || 'tool'));
           records.push(`[Host Tool Execution Record: ${c.tool}(${JSON.stringify(c.args).slice(0, 200)})]\nResult: ${sanitizeToolResult(result)}`);
         }
         if (state.interruptRequested || cancelled) break;
