@@ -159,10 +159,14 @@ export class ConsciousnessKernel {
     const currentInputs = [...this.pendingInputs];
     this.pendingInputs = [];
 
-    // Predictive coding: calculate prediction errors from incoming inputs
-    const predictionErrors = currentInputs.map((input, idx) => {
+    // Predictive coding: calculate prediction errors from incoming inputs.
+    // ELITE_AUDIT_2026-12: magnitude was `0.35 + idx*0.1` — a function of array
+    // position, i.e. fabricated differentiation. Until a real forward model
+    // exists, unexpected inputs get one neutral magnitude; `expected` payloads
+    // still get the small error. Magnitudes are ESTIMATES, not measurements.
+    const predictionErrors = currentInputs.map((input) => {
       const isExpected = typeof input.payload === 'object' && input.payload !== null && 'expected' in (input.payload as any);
-      const magnitude = isExpected ? 0.05 : 0.35 + (idx * 0.1);
+      const magnitude = isExpected ? 0.05 : 0.3;
       return {
         id: `err-${cycleNum}-${input.id}`,
         layer: input.modality,
@@ -185,7 +189,7 @@ export class ConsciousnessKernel {
         payload: { input: input.payload, modality: input.modality },
         priority: input.priority,
         phiContribution: 0.95,
-        precision: 1.1,
+        precision: 1.0, // neutral — no per-input precision signal exists yet
       });
     }
 

@@ -116,4 +116,15 @@ describe('initiative ledger', () => {
     expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'gmail_send' })).toBe(false);
     expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'run_command' })).toBe(false);
   });
+
+  it('blocks new pending proposal when same dedupeKey was recently executed or approved', () => {
+    ledger.syncProposals([prop({ id: 'ex-dup-1', dedupeKey: 'free_energy' })]);
+    ledger.approveProposal('ex-dup-1', 'crew');
+    ledger.reportExecuted('ex-dup-1', true, 'done');
+
+    const res = ledger.syncProposals([prop({ id: 'ex-dup-2', dedupeKey: 'free_energy', status: 'pending' })]);
+    expect(res.upserted).toBe(0);
+    expect(res.keptDecisions).toBe(1);
+    expect(ledger.pendingDecisions()).toHaveLength(0);
+  });
 });

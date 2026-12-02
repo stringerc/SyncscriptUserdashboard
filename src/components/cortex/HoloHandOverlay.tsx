@@ -7,8 +7,9 @@
  *  - Precision reticle with mode telemetry (PINCH_LOCK, SPATIAL_CLUTCH, BIMANUAL, FPS)
  */
 
-import React from 'react';
-import type { HandPinchState } from '../../lib/cortex-webcam-parallax';
+import React, { useEffect, useRef, useState } from 'react';
+import { cortexWebcamParallax, type HandPinchState } from '../../lib/cortex-webcam-parallax';
+import { cortexGaze } from '../../lib/cortex-gaze';
 import type { Point3D } from '../../lib/one-euro-filter';
 
 const HAND_CONNECTIONS: Array<[number, number]> = [
@@ -90,7 +91,40 @@ function HandSkeleton({
   );
 }
 
-export const HoloHandOverlay: React.FC<{ hand: HandPinchState | null }> = ({ hand }) => {
+export const HoloHandOverlay: React.FC<{ hand?: HandPinchState | null; gazeMode?: boolean }> = ({ hand: externalHand, gazeMode = false }) => {
+  const [liveHand, setLiveHand] = useState<HandPinchState | null>(null);
+  const prevPinchRef = useRef(false);
+  const lastClickAtRef = useRef(0);
+
+  useEffect(() => {
+    if (externalHand !== undefined) return;
+    const unsub = cortexWebcamParallax.subscribeHand((h) => {
+      if (!h.detected) {
+        prevPinchRef.current = false;
+        setLiveHand(null);
+        return;
+      }
+      const gaze = gazeMode ? cortexGaze.current() : null;
+      const effective = gaze && !h.pinching
+        ? { ...h, x: Math.round(gaze.x), y: Math.round(gaze.y), normX: gaze.nx, normY: gaze.ny }
+        : h;
+      setLiveHand(effective);
+
+      const rising = !!effective.pinching && !prevPinchRef.current;
+      prevPinchRef.current = !!effective.pinching;
+      if (rising && !effective.clutching && Date.now() - lastClickAtRef.current > 350) {
+        const el = typeof document !== 'undefined' ? document.elementFromPoint(effective.x, effective.y) : null;
+        const clickable = el?.closest?.('button, a, [role="button"], input, [data-pinch-click]') as HTMLElement | null;
+        if (clickable && typeof clickable.click === 'function') {
+          lastClickAtRef.current = Date.now();
+          clickable.click();
+        }
+      }
+    });
+    return () => unsub();
+  }, [externalHand, gazeMode]);
+
+  const hand = externalHand !== undefined ? externalHand : liveHand;
   if (!hand || !hand.detected) return null;
 
   const isPinch = !!hand.pinching;
@@ -207,6 +241,32 @@ export const HoloHandOverlay: React.FC<{ hand: HandPinchState | null }> = ({ han
             {hand.fps ? `·${hand.fps}` : ''}
           </span>
         </div>
+      </div>
+
+      {/* Compact gesture legend in bottom-left when hand tracking is live */}
+      <div
+        style={{
+          position: 'fixed',
+          left: 20,
+          bottom: 18,
+          zIndex: 9998,
+          pointerEvents: 'none',
+          padding: '6px 10px',
+          borderRadius: 8,
+          background: 'rgba(6,10,24,0.78)',
+          backdropFilter: 'blur(14px)',
+          border: '1px solid rgba(103,232,249,0.22)',
+          fontFamily: "'IBM Plex Mono', monospace",
+          fontSize: 8.5,
+          letterSpacing: '0.14em',
+          color: 'rgba(203,213,225,0.82)',
+          display: 'flex',
+          gap: 10,
+        }}
+      >
+        <span><b style={{ color: '#38bdf8' }}>INDEX</b> POINT</span>
+        <span><b style={{ color: '#34d399' }}>PINCH</b> CLICK / GRAB</span>
+        <span><b style={{ color: '#f59e0b' }}>FIST</b> PAUSE</span>
       </div>
     </>
   );

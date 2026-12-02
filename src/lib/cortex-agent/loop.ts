@@ -228,6 +228,56 @@ export interface LLMTurnResult {
   tailPending?: string;
 }
 
+// ── Context compaction (ELITE_AUDIT_2026-12 Phase 2) ─────────────────
+// Anthropic's cheapest context win is tool-result clearing: old tool
+// outputs are the bulk of agentic context and the least valuable. Before
+// each provider call, elide tool-result payloads older than the recent
+// window while keeping a head slice for provenance. Deterministic, no
+// extra LLM call, no information the model still needs (recent steps
+// stay intact).
+const COMPACT_KEEP_RECENT = 6;
+const COMPACT_ELIDE_OVER = 1200;
+const COMPACT_HEAD = 400;
+
+function elideToolContent(content: string): string {
+  if (content.length <= COMPACT_ELIDE_OVER) return content;
+  return `${content.slice(0, COMPACT_HEAD)}\n…[elided ${content.length - COMPACT_HEAD} chars — compacted]`;
+}
+
+export function compactMessagesForProvider(messages: AgentMessage[]): AgentMessage[] {
+  if (messages.length <= COMPACT_KEEP_RECENT + 2) return messages;
+  const cutoff = messages.length - COMPACT_KEEP_RECENT;
+  let changed = false;
+  const out = messages.map((m, i) => {
+    if (i >= cutoff) return m;
+    if (m.role === 'tool' && typeof m.content === 'string' && m.content.length > COMPACT_ELIDE_OVER) {
+      changed = true;
+      return { ...m, content: elideToolContent(m.content) };
+    }
+    // Anthropic-serialized assistant messages carry tool_result blocks in
+    // a following user message encoded as __anthropic_blocks — elide long
+    // string contents inside those too.
+    if (typeof m.content === 'string' && m.content.startsWith('{"__anthropic_blocks":')) {
+      try {
+        const parsed = JSON.parse(m.content);
+        const blocks = parsed?.__anthropic_blocks;
+        if (Array.isArray(blocks)) {
+          let inner = false;
+          for (const b of blocks) {
+            if (b?.type === 'tool_result' && typeof b.content === 'string' && b.content.length > COMPACT_ELIDE_OVER) {
+              b.content = elideToolContent(b.content);
+              inner = true;
+            }
+          }
+          if (inner) { changed = true; return { ...m, content: JSON.stringify(parsed) }; }
+        }
+      } catch { /* keep original */ }
+    }
+    return m;
+  });
+  return changed ? out : messages;
+}
+
 function keyPoolFor(p: AgentProvider): string[] {
   if (p.keys && p.keys.length) return p.keys;
   return p.backupKey ? [p.key, p.backupKey] : [p.key];
@@ -283,6 +333,9 @@ async function callProviderOnce(
             system: systemPrompt,
             messages: anthropicMsgs,
             max_tokens: maxTokens,
+            // Non-streaming JSON path — without this, Anthropic-protocol
+            // proxies that default to SSE break res.json() parsing.
+            stream: false,
             ...(tools ? {
               tools: (tools as any[]).map(t => ({
                 name: t?.function?.name,
@@ -659,6 +712,7 @@ export async function runAgenticTurn(
     }, HEARTBEAT_MS) : null;
     let turn: LLMTurnResult | null = null;
     let chainError: any = null;
+    const providerMessages = compactMessagesForProvider(messages);
     try {
       for (const prov of deps.providers) {
         // Provider-try telemetry: which lane is being attempted — makes
@@ -668,8 +722,8 @@ export async function runAgenticTurn(
           // Stream OpenAI-compatible providers live; Anthropic stays
           // non-streaming (its SSE block protocol is a separate parser).
           turn = prov.protocol === 'anthropic'
-            ? await callProviderOnce(prov, messages, systemPrompt, tools, maxTokens, temperature)
-            : await callProviderOnceStreaming(prov, messages, systemPrompt, tools, maxTokens, temperature, deps.emitToken, deps.emit);
+            ? await callProviderOnce(prov, providerMessages, systemPrompt, tools, maxTokens, temperature)
+            : await callProviderOnceStreaming(prov, providerMessages, systemPrompt, tools, maxTokens, temperature, deps.emitToken, deps.emit);
           lastProvider = `${prov.name}:${prov.model}`;
           break;
         } catch (e: any) {

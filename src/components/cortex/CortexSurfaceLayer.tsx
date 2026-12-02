@@ -971,7 +971,7 @@ const REAL_INITIAL_INBOX = {
   ],
 };
 
-function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
+export function InboxPanelBody({ panel }: { panel: SurfacePanel }) {
   const [filter, setFilter] = useState<'all' | 'legal' | 'finance' | 'promotions' | 'unread'>('all');
   const [refreshKey, setRefreshKey] = useState(0);
   const [loading, setLoading] = useState(false);

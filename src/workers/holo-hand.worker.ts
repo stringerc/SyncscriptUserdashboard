@@ -92,20 +92,30 @@ async function initRecognizer(wasmPath?: string, modelPath?: string): Promise<vo
 
     const vision = await loadVisionModuleWasm(resolvedWasm);
 
-    // Run SIMD WASM CPU inference off-main-thread so it initializes
-    // deterministically (~2.5s) and never contends with Three.js WebGL2 on GPU.
-    recognizer = await GestureRecognizer.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath: resolvedModel,
-        delegate: 'CPU',
-      },
-      runningMode: 'VIDEO',
-      numHands: 2,
-      minHandDetectionConfidence: 0.55,
-      minHandPresenceConfidence: 0.55,
-      minTrackingConfidence: 0.55,
-    });
-    self.postMessage({ type: 'ready', delegate: 'CPU' });
+    // Try GPU delegate first for low-latency inference; fall back to SIMD
+    // CPU WASM if WebGL in Worker is unavailable.
+    let activeDelegate: 'GPU' | 'CPU' = 'GPU';
+    try {
+      recognizer = await GestureRecognizer.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: resolvedModel, delegate: 'GPU' },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      });
+    } catch {
+      activeDelegate = 'CPU';
+      recognizer = await GestureRecognizer.createFromOptions(vision, {
+        baseOptions: { modelAssetPath: resolvedModel, delegate: 'CPU' },
+        runningMode: 'VIDEO',
+        numHands: 2,
+        minHandDetectionConfidence: 0.45,
+        minHandPresenceConfidence: 0.45,
+        minTrackingConfidence: 0.45,
+      });
+    }
+    self.postMessage({ type: 'ready', delegate: activeDelegate });
   })();
 
   return initPromise;
@@ -126,7 +136,7 @@ self.onmessage = async (event: MessageEvent<WorkerInbound>) => {
   if (msg.type === 'frame') {
     const bitmap = msg.frame;
     if (!recognizer || busy) {
-      try { bitmap.close(); } catch {}
+      try { bitmap.close(); } catch { }
       return;
     }
 
@@ -147,7 +157,7 @@ self.onmessage = async (event: MessageEvent<WorkerInbound>) => {
     } catch (err: any) {
       self.postMessage({ type: 'error', message: err?.message || 'Inference error' });
     } finally {
-      try { bitmap.close(); } catch {}
+      try { bitmap.close(); } catch { }
       busy = false;
     }
   }

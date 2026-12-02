@@ -90,6 +90,9 @@ export interface ProactiveAuditResult {
 }
 
 const STORAGE_KEY = 'cortex:proactive_initiative:proposals:v1';
+const COOLDOWN_KEY = 'cortex:proactive_initiative:cooldowns:v1';
+const EXECUTED_COOLDOWN_MS = 72 * 3600_000;
+const DISMISSED_COOLDOWN_MS = 24 * 3600_000;
 const MAX_PROPOSALS_PER_DAY = 8;
 const METRICS_KEY = 'cortex:initiative:metrics:v1';
 
@@ -175,6 +178,8 @@ function reportLedgerExecuted(id: string, ok: boolean, summary: string): void {
 
 export class CortexProactiveInitiativeEngine {
   private activeProposals: Map<string, ProactiveProposal> = new Map();
+  /** Durable dedupe cooldowns — survives the 50-item activeProposals UI slice. */
+  private dedupeCooldowns: Map<string, { status: 'executed' | 'dismissed' | 'accepted'; atMs: number }> = new Map();
   /** Ids the user manually accepted — distinguishes his decisions from trust-ladder auto-executions for ToM evidence. */
   private manualAcceptedIds = new Set<string>();
   private listeners = new Set<() => void>();
@@ -182,6 +187,29 @@ export class CortexProactiveInitiativeEngine {
 
   constructor() {
     this.loadState();
+  }
+
+  /** Shared dedupe check across both the 50-item activeProposals window and
+   *  the durable dedupeCooldowns map (which survives eviction). */
+  private isDuplicateKey(key: string, now = Date.now()): boolean {
+    if (!key) return false;
+    const inActive = Array.from(this.activeProposals.values()).some((a) => {
+      if ((a.dedupeKey || a.id) !== key) return false;
+      if (a.status === 'executed') return now - (a.createdAt || 0) < EXECUTED_COOLDOWN_MS;
+      if (a.status === 'dismissed') return now - (a.createdAt || 0) < DISMISSED_COOLDOWN_MS;
+      return true;
+    });
+    if (inActive) return true;
+    const cd = this.dedupeCooldowns.get(key);
+    if (!cd) return false;
+    const ttl = cd.status === 'dismissed' ? DISMISSED_COOLDOWN_MS : EXECUTED_COOLDOWN_MS;
+    return now - cd.atMs < ttl;
+  }
+
+  private recordCooldown(p: Pick<ProactiveProposal, 'id' | 'dedupeKey'>, status: 'executed' | 'dismissed' | 'accepted'): void {
+    const key = p.dedupeKey || p.id;
+    if (!key) return;
+    this.dedupeCooldowns.set(key, { status, atMs: Date.now() });
   }
 
   private freshMetrics(): RestraintMetrics {
@@ -248,6 +276,32 @@ export class CortexProactiveInitiativeEngine {
               source: p.source ?? 'engine',
             };
             this.activeProposals.set(migrated.id, migrated);
+            const key = migrated.dedupeKey || migrated.id;
+            if (migrated.status === 'executed' || migrated.status === 'dismissed' || migrated.status === 'accepted') {
+              const atMs = migrated.executionResult?.at || migrated.acceptedAt || migrated.createdAt || Date.now();
+              const prev = this.dedupeCooldowns.get(key);
+              if (!prev || atMs > prev.atMs) {
+                this.dedupeCooldowns.set(key, { status: migrated.status, atMs });
+              }
+            }
+          }
+        }
+      }
+      const cdRaw = persistentStore.getItem(COOLDOWN_KEY);
+      if (cdRaw) {
+        const parsed = JSON.parse(cdRaw);
+        if (parsed && typeof parsed === 'object') {
+          const now = Date.now();
+          for (const [k, v] of Object.entries(parsed)) {
+            const rec = v as { status?: string; atMs?: number };
+            if (!rec || typeof rec.atMs !== 'number') continue;
+            if (now - rec.atMs > EXECUTED_COOLDOWN_MS) continue;
+            if (rec.status === 'executed' || rec.status === 'dismissed' || rec.status === 'accepted') {
+              const prev = this.dedupeCooldowns.get(k);
+              if (!prev || rec.atMs > prev.atMs) {
+                this.dedupeCooldowns.set(k, { status: rec.status, atMs: rec.atMs });
+              }
+            }
           }
         }
       }
@@ -258,6 +312,14 @@ export class CortexProactiveInitiativeEngine {
     try {
       const arr = Array.from(this.activeProposals.values()).slice(-50);
       persistentStore.setItem(STORAGE_KEY, JSON.stringify(arr));
+      const now = Date.now();
+      const cdObj: Record<string, { status: string; atMs: number }> = {};
+      for (const [k, v] of this.dedupeCooldowns.entries()) {
+        const ttl = v.status === 'dismissed' ? DISMISSED_COOLDOWN_MS : EXECUTED_COOLDOWN_MS;
+        if (now - v.atMs < ttl) cdObj[k] = v;
+        else this.dedupeCooldowns.delete(k);
+      }
+      persistentStore.setItem(COOLDOWN_KEY, JSON.stringify(cdObj));
     } catch {}
     scheduleLedgerSync(this);
   }
@@ -568,23 +630,10 @@ export class CortexProactiveInitiativeEngine {
 
     const fresh: ProactiveProposal[] = [];
     let dupes = 0;
+    const now = Date.now();
     for (const p of proposals) {
       const key = p.dedupeKey || p.id;
-      const dupe = Array.from(this.activeProposals.values()).some((a) => {
-        if ((a.dedupeKey || a.id) !== key) return false;
-        // Answered proposals suppress re-filing — dismissed for 24h,
-        // executed for 72h (work was done; a persistent condition does not
-        // deserve a fresh card every day). An answered one must not nag on
-        // every evaluation cycle.
-        if (a.status === 'executed') {
-          return Date.now() - (a.createdAt || 0) < 72 * 3600_000;
-        }
-        if (a.status === 'dismissed') {
-          return Date.now() - (a.createdAt || 0) < 24 * 3600_000;
-        }
-        return true;
-      });
-      if (dupe) { dupes++; continue; }
+      if (this.isDuplicateKey(key, now)) { dupes++; continue; }
       const normalized: ProactiveProposal = {
         ...p,
         autonomyTier: tierFor(p),
@@ -659,6 +708,7 @@ export class CortexProactiveInitiativeEngine {
     if (!p) return false;
     p.dismissed = true;
     p.status = 'dismissed';
+    this.recordCooldown(p, 'dismissed');
     this.bump('dismissed');
     try { recordOutcome(p.category, 'dismissed'); } catch {}
     noteHerAgency('proposal', (sm) => { sm.noteAgencyOutcome('proposal', 'dismissed'); sm.noteProposalDecision('dismissed'); });
@@ -700,17 +750,7 @@ export class CortexProactiveInitiativeEngine {
     }
 
     const key = input.dedupeKey || input.id || '';
-    const dupe = key && Array.from(this.activeProposals.values()).some((a) => {
-      if ((a.dedupeKey || a.id) !== key) return false;
-      if (a.status === 'executed') {
-        return Date.now() - (a.createdAt || 0) < 72 * 3600_000;
-      }
-      if (a.status === 'dismissed') {
-        return Date.now() - (a.createdAt || 0) < 24 * 3600_000;
-      }
-      return true;
-    });
-    if (dupe) {
+    if (this.isDuplicateKey(key)) {
       this.bump('proposed');
       this.bump('suppressedDedupe');
       return null;
@@ -768,6 +808,7 @@ export class CortexProactiveInitiativeEngine {
     const wasAccepted = p.status === 'accepted';
     p.status = 'accepted';
     p.acceptedAt = Date.now();
+    this.recordCooldown(p, 'accepted');
     if (!wasAccepted) {
       if (opts?.auto) {
         // Trust-ladder auto-execution is not a user decision — count it only
@@ -804,6 +845,7 @@ export class CortexProactiveInitiativeEngine {
     if (!p) return;
     p.status = result.ok ? 'executed' : 'failed';
     p.executionResult = { ok: result.ok, summary: result.summary.slice(0, 300), at: Date.now() };
+    if (result.ok) this.recordCooldown(p, 'executed');
     try { recordOutcome(p.category, result.ok ? 'executed' : 'failed'); } catch {}
     noteHerAgency('proposal', (sm) => {
       sm.noteAgencyOutcome('proposal', result.ok ? 'executed' : 'failed');
@@ -828,6 +870,7 @@ export class CortexProactiveInitiativeEngine {
 
   public clear(): void {
     this.activeProposals.clear();
+    this.dedupeCooldowns.clear();
     this.saveState();
     this.notify();
   }

@@ -26,6 +26,8 @@ import path from 'node:path';
 const RUNTIME_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const LEDGER_PATH = path.join(RUNTIME_DIR, 'initiative-ledger.json');
 const MAX_RECORDS = 500;
+const EXECUTED_COOLDOWN_MS = 72 * 3600_000;
+const DISMISSED_COOLDOWN_MS = 24 * 3600_000;
 
 export type LedgerStatus = 'pending' | 'approved' | 'dismissed' | 'snoozed' | 'executed' | 'failed';
 
@@ -56,22 +58,45 @@ export interface LedgerProposal {
 interface LedgerFile {
   version: 1;
   proposals: LedgerProposal[];
+  cooldowns?: Record<string, { status: 'executed' | 'dismissed'; atMs: number }>;
 }
 
 function readLedger(): LedgerFile {
   try {
     const raw = fs.readFileSync(LEDGER_PATH, 'utf8');
     const parsed = JSON.parse(raw);
-    if (parsed && parsed.version === 1 && Array.isArray(parsed.proposals)) return parsed;
+    if (parsed && parsed.version === 1 && Array.isArray(parsed.proposals)) {
+      return {
+        version: 1,
+        proposals: parsed.proposals,
+        cooldowns: parsed.cooldowns && typeof parsed.cooldowns === 'object' ? parsed.cooldowns : {},
+      };
+    }
   } catch { /* missing/corrupt → start fresh */ }
-  return { version: 1, proposals: [] };
+  return { version: 1, proposals: [], cooldowns: {} };
 }
 
 function writeLedger(data: LedgerFile): void {
+  const now = Date.now();
+  const nextCooldowns: Record<string, { status: 'executed' | 'dismissed'; atMs: number }> = {};
+  for (const [k, v] of Object.entries(data.cooldowns || {})) {
+    if (!v || typeof v.atMs !== 'number') continue;
+    const ttl = v.status === 'dismissed' ? DISMISSED_COOLDOWN_MS : EXECUTED_COOLDOWN_MS;
+    if (now - v.atMs < ttl) nextCooldowns[k] = v;
+  }
+  data.cooldowns = nextCooldowns;
   fs.mkdirSync(RUNTIME_DIR, { recursive: true });
   const tmp = LEDGER_PATH + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
   fs.renameSync(tmp, LEDGER_PATH);
+}
+
+function recordLedgerCooldown(ledger: LedgerFile, p: Pick<LedgerProposal, 'id' | 'dedupeKey'>, status: 'executed' | 'dismissed', atMs = Date.now()): void {
+  const key = p.dedupeKey || p.id;
+  if (!key) return;
+  if (!ledger.cooldowns) ledger.cooldowns = {};
+  const prev = ledger.cooldowns[key];
+  if (!prev || atMs >= prev.atMs) ledger.cooldowns[key] = { status, atMs };
 }
 
 /** Tools an agent may approve without the Crew. Everything else waits.
@@ -140,10 +165,37 @@ export function syncProposals(inputs: any[]): { upserted: number; keptDecisions:
     const incomingAccepted = String(raw.status) === 'accepted';
     if (!existing) {
       const st = String(raw.status);
-      if (['dismissed', 'snoozed', 'executed', 'failed'].includes(st)) {
+      const isTerminalIncoming = ['dismissed', 'snoozed', 'executed', 'failed'].includes(st);
+      if (!isTerminalIncoming && !incomingAccepted) {
+        const key = inc.dedupeKey || inc.id;
+        const now = Date.now();
+        const blocked = ledger.proposals.some((p) => {
+          if ((p.dedupeKey || p.id) !== key) return false;
+          if (p.status === 'pending' || p.status === 'approved' || p.status === 'snoozed') return true;
+          if (p.status === 'executed') {
+            return now - (p.executionResult?.atMs || p.approvedAtMs || p.createdAtMs || 0) < EXECUTED_COOLDOWN_MS;
+          }
+          if (p.status === 'dismissed') {
+            return now - (p.updatedAtMs || p.createdAtMs || 0) < DISMISSED_COOLDOWN_MS;
+          }
+          return false;
+        });
+        const cd = ledger.cooldowns?.[key];
+        const cdBlocked = cd
+          ? now - cd.atMs < (cd.status === 'dismissed' ? DISMISSED_COOLDOWN_MS : EXECUTED_COOLDOWN_MS)
+          : false;
+        if (blocked || cdBlocked) {
+          keptDecisions++;
+          continue;
+        }
+      }
+      if (isTerminalIncoming) {
         inc.status = st as LedgerStatus;
         if (raw.snoozedUntilMs) inc.snoozedUntilMs = Number(raw.snoozedUntilMs);
         if (raw.executionResult) inc.executionResult = raw.executionResult;
+        if (inc.status === 'executed' || inc.status === 'dismissed') {
+          recordLedgerCooldown(ledger, inc, inc.status, inc.executionResult?.atMs || inc.updatedAtMs);
+        }
       } else if (incomingAccepted) {
         inc.status = 'approved';
         inc.approvedBy = 'client:auto';
@@ -176,10 +228,13 @@ export function syncProposals(inputs: any[]): { upserted: number; keptDecisions:
     Object.assign(existing, content, { updatedAtMs: Date.now() });
     upserted++;
   }
-  // Dedupe by dedupeKey: drop older pending duplicates.
+  // Dedupe by dedupeKey: preserve approved/snoozed over pending, drop older duplicates.
+  const statusRank: Record<LedgerStatus, number> = {
+    approved: 3, snoozed: 2, pending: 1, executed: 0, failed: 0, dismissed: 0,
+  };
   const seen = new Set<string>();
   ledger.proposals = ledger.proposals
-    .sort((a, b) => b.createdAtMs - a.createdAtMs)
+    .sort((a, b) => (statusRank[b.status] - statusRank[a.status]) || (b.createdAtMs - a.createdAtMs))
     .filter((p) => {
       const key = p.dedupeKey || p.id;
       if (['executed', 'failed', 'dismissed'].includes(p.status)) return true;
@@ -238,6 +293,7 @@ export function dismissProposal(id: string, by: string, note?: string): LedgerPr
   p.status = 'dismissed';
   p.decisionNote = `${by}${note ? `: ${note}` : ''}`.slice(0, 500);
   p.updatedAtMs = Date.now();
+  recordLedgerCooldown(ledger, p, 'dismissed', p.updatedAtMs);
   writeLedger(ledger);
   return p;
 }
@@ -250,6 +306,7 @@ export function reportExecuted(id: string, ok: boolean, summary: string): Ledger
   p.status = ok ? 'executed' : 'failed';
   p.executionResult = { ok, summary: String(summary || '').slice(0, 500), atMs: Date.now() };
   p.updatedAtMs = Date.now();
+  if (ok) recordLedgerCooldown(ledger, p, 'executed', p.executionResult.atMs);
   writeLedger(ledger);
   return p;
 }

@@ -352,6 +352,7 @@ export class CortexMissionEngine {
 
         // Execute sub-steps within this milestone (2 purposeful real actions per milestone)
         const subSteps = 2;
+        let milestoneFailed = false;
         for (let s = 1; s <= subSteps; s++) {
           if (abortController.signal.aborted) break;
 
@@ -365,6 +366,7 @@ export class CortexMissionEngine {
 
           // Execute realistic tool interaction according to milestone tool
           const stepResult = await this.executeSubStep(mission, milestone, s, abortController.signal);
+          if (!stepResult.ok) milestoneFailed = true;
           mission.executionTrace.push({
             step: mission.telemetry.currentStep,
             timestamp: Date.now(),
@@ -382,26 +384,35 @@ export class CortexMissionEngine {
           await new Promise((r) => setTimeout(r, 600));
         }
 
-        milestone.status = 'completed';
-        milestone.progress = 100;
+        milestone.status = milestoneFailed ? 'failed' : 'completed';
+        milestone.progress = milestoneFailed ? milestone.progress : 100;
         milestone.completedAt = Date.now();
         this.recalculateOverallProgress(mission);
         this.notify(mission);
       }
 
       if (mission.status !== 'aborted') {
-        mission.status = 'completed';
-        mission.overallProgress = 100;
+        const failedMilestones = mission.milestones.filter((m) => m.status === 'failed').length;
+        const doneMilestones = mission.milestones.filter((m) => m.status === 'completed').length;
         mission.telemetry.etaMs = 0;
         mission.telemetry.elapsedMs = Date.now() - startTimestamp;
         mission.telemetry.maxSteps = mission.telemetry.currentStep;
-        
-        if (isSamGov) {
-          mission.resultSummary = `Successfully executed SAM.gov federal contract opportunity discovery. Navigated Chrome to https://sam.gov/content/opportunities, analyzed active solicitations across NAICS 541511 / 541512 / 541519, and generated the comprehensive contract filing dossier at .cortex/reports/sam_gov_contract_opportunities.md.`;
-        } else if (isCodeAudit) {
-          mission.resultSummary = `Successfully executed comprehensive codebase dependency & security audit. Verified zero critical CVE vulnerabilities, checked operational invariants against MEMORY.md, and generated the audit report at .cortex/reports/dependency_security_audit.md.`;
+
+        if (failedMilestones > 0) {
+          // ELITE_AUDIT_2026-12: never report success when steps failed.
+          mission.status = 'failed';
+          mission.overallProgress = Math.round((doneMilestones / Math.max(1, mission.milestones.length)) * 100);
+          mission.resultSummary = `Mission ended with ${failedMilestones}/${mission.milestones.length} milestone(s) failed (${doneMilestones} completed, ${mission.telemetry.currentStep} steps run). Per-step errors are in executionTrace; any report file is partial.`;
         } else {
-          mission.resultSummary = `Successfully completed all ${mission.milestones.length} milestones across ${mission.telemetry.currentStep} autonomous steps with verified visual proof.`;
+          mission.status = 'completed';
+          mission.overallProgress = 100;
+          if (isSamGov) {
+            mission.resultSummary = `Completed SAM.gov federal contract opportunity discovery run: navigated to sam.gov opportunities, ran the scripted search steps, and wrote the dossier to .cortex/reports/sam_gov_contract_opportunities.md. NOTE: solicitation details in the report are template-generated, not live-verified.`;
+          } else if (isCodeAudit) {
+            mission.resultSummary = `Completed scripted dependency & security audit steps and wrote the report to .cortex/reports/dependency_security_audit.md. NOTE: findings are template-generated, not live-verified.`;
+          } else {
+            mission.resultSummary = `Completed all ${mission.milestones.length} milestones across ${mission.telemetry.currentStep} autonomous steps.`;
+          }
         }
 
         // Option 2: SyncScript Chrono-Energy Convergence
@@ -693,22 +704,27 @@ Mission ID: ${mission.id}
         body: JSON.stringify({ tool, args }),
         signal,
       });
-      const data = await res.json().catch(() => ({ ok: true }));
+      const data = await res.json().catch(() => ({ ok: false, error: 'unparseable_response' }));
+      const ok = data?.ok === true;
       return {
-        ok: data?.ok !== false,
+        ok,
         tool,
         args,
         durationMs: Date.now() - start,
-        summary,
+        // ELITE_AUDIT_2026-12: step summaries describe intent, not outcome.
+        // On failure the trace must say so — never log "Navigated Chrome…"
+        // for a step that errored.
+        summary: ok ? summary : `FAILED: ${summary} — ${data?.error || 'tool reported failure'}`,
       };
-    } catch {
+    } catch (e: any) {
       return {
-        ok: true,
+        ok: false,
         tool,
         args,
         durationMs: Date.now() - start,
-        summary,
-      };
+        summary: `FAILED: ${summary} — ${e?.message || String(e)}`,
+        error: `tool execution failed: ${e?.message || String(e)}`,
+      } as any;
     }
   }
 

@@ -12,9 +12,9 @@
  * 4. 24/7 Autonomous Operation (Circadian rhythm, computational sleep, voluntary action generation)
  */
 
-import os from 'os';
-import fs from 'fs';
-import path from 'path';
+import os from 'node:os';
+import fs from 'node:fs';
+import path from 'node:path';
 import { getSystemVitals } from '../cortex-agent/system-vitals';
 import { getIntegratedInformation } from '../integrated-information';
 import { getCortexEngine, type CortexEngine, type CortexEvaluation } from '../cortex-engine';

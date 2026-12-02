@@ -89,14 +89,17 @@ class CortexWebcamParallax {
   private worker: Worker | null = null;
   private workerReady = false;
   private workerFailed = false;
+  private workerInFlight = false;
   private engineMode: 'mediapipe-gpu' | 'mediapipe-cpu' | 'optical-fallback' = 'optical-fallback';
   private lastVideoTime = -1;
   private lastInferAt = 0;
   private smoothFps = 0;
+  private lastEmittedHeadX = 0;
+  private lastEmittedHeadY = 0;
 
-  // 1€ smoothers per hand
-  private primarySmoother = new HandLandmarkSmoother(21, 1.4, 0.055);
-  private secondarySmoother = new HandLandmarkSmoother(21, 1.4, 0.055);
+  // 1€ smoothers per hand: minCutoff=1.5 keeps hover steady, beta=0.45 gives instant sweep snap
+  private primarySmoother = new HandLandmarkSmoother(21, 1.5, 0.45);
+  private secondarySmoother = new HandLandmarkSmoother(21, 1.5, 0.45);
 
   // Hand gesture & hysteresis state
   private curHandX = 0.5;
@@ -187,11 +190,13 @@ class CortexWebcamParallax {
           this.workerFailed = false;
           this.engineMode = msg.delegate === 'GPU' ? 'mediapipe-gpu' : 'mediapipe-cpu';
         } else if (msg.type === 'error') {
+          this.workerInFlight = false;
           if (!this.workerReady) {
             this.workerFailed = true;
             this.engineMode = 'optical-fallback';
           }
         } else if (msg.type === 'result') {
+          this.workerInFlight = false;
           this.handleNeuralResult(msg);
         }
       };
@@ -236,13 +241,14 @@ class CortexWebcamParallax {
       const vw = this.video.videoWidth || 640;
       const vh = this.video.videoHeight || 480;
       if (typeof OffscreenCanvas !== 'undefined') {
-        this.offscreen = new OffscreenCanvas(Math.min(480, vw), Math.min(360, vh));
+        this.offscreen = new OffscreenCanvas(Math.min(320, vw), Math.min(240, vh));
         this.offscreenCtx = this.offscreen.getContext('2d');
       }
 
       this.running = true;
       this.workerReady = false;
       this.workerFailed = false;
+      this.workerInFlight = false;
       this.primarySmoother.reset();
       this.secondarySmoother.reset();
       this.prevOrbitAnchor = null;
@@ -345,16 +351,19 @@ class CortexWebcamParallax {
       this.curX += (this.targetX - this.curX) * 0.14;
       this.curY += (this.targetY - this.curY) * 0.14;
 
-      this.emitHead({
-        x: Math.max(-1.5, Math.min(1.5, this.curX)),
-        y: Math.max(-1.5, Math.min(1.5, this.curY)),
-        active: true,
-      });
+      const hx = Math.max(-1.5, Math.min(1.5, this.curX));
+      const hy = Math.max(-1.5, Math.min(1.5, this.curY));
+      if (Math.abs(hx - this.lastEmittedHeadX) > 0.008 || Math.abs(hy - this.lastEmittedHeadY) > 0.008) {
+        this.lastEmittedHeadX = hx;
+        this.lastEmittedHeadY = hy;
+        this.emitHead({ x: hx, y: hy, active: true });
+      }
 
-      // 2. Neural Hand Tracking (Worker) or Optical Fallback
+      // 2. Neural Hand Tracking (Worker with strict in-flight backpressure) or Optical Fallback
       if (this.workerReady && this.worker && this.offscreen && this.offscreenCtx) {
-        if (this.video.currentTime !== this.lastVideoTime) {
+        if (!this.workerInFlight && this.video.currentTime !== this.lastVideoTime) {
           this.lastVideoTime = this.video.currentTime;
+          this.workerInFlight = true;
           this.offscreenCtx.drawImage(
             this.video,
             0,
@@ -380,7 +389,9 @@ class CortexWebcamParallax {
     handedness: string[];
     gestures: Array<{ name: string; score: number }>;
   }): void {
-    const now = performance.now();
+    const now = typeof msg.timestamp === 'number' && Number.isFinite(msg.timestamp) && msg.timestamp > 0
+      ? msg.timestamp
+      : performance.now();
     if (this.lastInferAt > 0) {
       const instFps = 1000 / Math.max(1, now - this.lastInferAt);
       this.smoothFps = this.smoothFps ? this.smoothFps * 0.85 + instFps * 0.15 : instFps;
@@ -397,8 +408,8 @@ class CortexWebcamParallax {
         this.isClutching = false;
         this.emitHand({
           detected: false,
-          x: Math.round(this.curHandX * window.innerWidth),
-          y: Math.round(this.curHandY * window.innerHeight),
+          x: Math.round(this.curHandX * (typeof window !== 'undefined' ? window.innerWidth : 1200)),
+          y: Math.round(this.curHandY * (typeof window !== 'undefined' ? window.innerHeight : 800)),
           normX: this.curHandX,
           normY: this.curHandY,
           pinching: false,
@@ -459,12 +470,12 @@ class CortexWebcamParallax {
     // Schmitt Trigger Hysteresis for Index+Thumb Pinch
     const prevPinch = this.isPinching;
     if (!this.isClutching) {
-      if (!this.isPinching && rawPinchRatio < 0.34) {
+      if (!this.isPinching && rawPinchRatio < 0.38) {
         this.isPinching = true;
         this.pinchLockUntil = now + 75; // Vision Pro 75ms cursor freeze on pinch onset
         this.lockedNormX = this.curHandX;
         this.lockedNormY = this.curHandY;
-      } else if (this.isPinching && rawPinchRatio > 0.46) {
+      } else if (this.isPinching && rawPinchRatio > 0.48) {
         this.isPinching = false;
       }
     } else {

@@ -20,9 +20,10 @@ import { CortexTimelineScene } from './CortexTimelineScene';
 import { useVisualizerVoice } from './useVisualizerVoice';
 import { startInitiativeSensor } from '../../lib/cortex-initiative-sensor';
 import { CortexChatDrawer } from './CortexChatDrawer';
-import { CortexSurfaceLayer } from './CortexSurfaceLayer';
+import { CortexSurfaceLayer, InboxPanelBody } from './CortexSurfaceLayer';
+import { CortexInitiativeInbox } from './CortexInitiativeInbox';
 import { WeatherSpaceModal } from './WeatherSpaceModal';
-import { useSurfaceFocusMode, setSurfaceFocusMode, useSurfacePanels, openSurfacePanel } from '../../lib/cortex-surfaces';
+import { useSurfaceFocusMode, setSurfaceFocusMode, useSurfacePanels, openSurfacePanel, closeSurfacePanel } from '../../lib/cortex-surfaces';
 import { getCortexProactiveInitiative } from '../../lib/cortex-proactive-initiative';
 import { startBecomingLoop } from '../../lib/cortex-becoming-loop';
 import { agentsClient } from '../../lib/cortex-agents-client';
@@ -31,7 +32,7 @@ import { analyzeVoiceProsody, type VoiceProsody } from '../../utils/voice-prosod
 import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
 import { getGlobeEmbedUrl, configureGlobeBase, GLOBE_MODE_EVENT, setGlobeAvailable } from '../../lib/cortex-globe';
 import { neuroAudio } from '../../lib/cortex-neuro-audio';
-import { cortexWebcamParallax, type HandPinchState } from '../../lib/cortex-webcam-parallax';
+import { cortexWebcamParallax } from '../../lib/cortex-webcam-parallax';
 import { HoloHandOverlay } from './HoloHandOverlay';
 import { cortexGaze } from '../../lib/cortex-gaze';
 import { onBootPhase, startBoot } from '../../lib/cortex-boot';
@@ -537,6 +538,39 @@ export default function CortexVisualizerPage() {
     });
   }, [refreshInnerVoice]);
 
+  const [liveAffectMeta, setLiveAffectMeta] = useState<{
+    valence?: number; arousal?: number; stance?: string | null;
+    urgePct?: number; honestyPct?: number | null;
+  }>({});
+  const [liveInboxSummary, setLiveInboxSummary] = useState<{
+    formattedUnread?: string; primaryCount?: number; headline?: string;
+  } | null>(null);
+  const [missionHudOpen, setMissionHudOpen] = useState(true);
+  const [pendingInitiatives, setPendingInitiatives] = useState<Array<{ id: string; title: string; urgency: string }>>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchInbox = async () => {
+      try {
+        const r = await fetch('/api/cortex/gmail/live-inbox');
+        const j: any = await r.json();
+        if (cancelled || !j?.ok) return;
+        const primary = Array.isArray(j.categories)
+          ? j.categories.find((c: any) => c?.name === 'Primary')
+          : null;
+        const rawHeadline = String(primary?.raw || j.threads?.[0]?.subject || '').replace(/^\d+\s*newPrimary/i, '').trim();
+        setLiveInboxSummary({
+          formattedUnread: j.formattedUnread || (typeof j.unreadCount === 'number' ? j.unreadCount.toLocaleString() : undefined),
+          primaryCount: typeof primary?.count === 'number' ? primary.count : undefined,
+          headline: rawHeadline.slice(0, 56) || undefined,
+        });
+      } catch { }
+    };
+    void fetchInbox();
+    const id = setInterval(fetchInbox, 60000);
+    return () => { cancelled = true; clearInterval(id); };
+  }, []);
+
   // Proprioceptive feed: her PAD affect, volition accumulator, chosen
   // emotion, and suppressed workspace bids ride the signal bus so the 3D
   // core literally breathes with her inner weather — whether or not the
@@ -550,6 +584,19 @@ export default function CortexVisualizerPage() {
       if (cancelled || !j) return;
       const aff = j.affective || {};
       const imp = j.speechImpulse || {};
+      const urgePct = typeof imp.score === 'number' && typeof imp.threshold === 'number' && imp.threshold > 0
+        ? Math.min(100, Math.round((imp.score / imp.threshold) * 100))
+        : undefined;
+      const honestyPct = typeof j.introspection?.fidelity === 'number'
+        ? Math.round(j.introspection.fidelity * 100)
+        : undefined;
+      setLiveAffectMeta((prev) => ({
+        valence: typeof aff.valence === 'number' ? aff.valence : prev.valence,
+        arousal: typeof aff.arousal === 'number' ? aff.arousal : prev.arousal,
+        stance: j.stance !== undefined ? j.stance : prev.stance,
+        urgePct: urgePct ?? prev.urgePct,
+        honestyPct: honestyPct ?? prev.honestyPct,
+      }));
       cortexSignalBus.publish({
         valence: typeof aff.valence === 'number' ? aff.valence : undefined,
         arousal: typeof aff.arousal === 'number' ? aff.arousal : undefined,
@@ -660,7 +707,6 @@ export default function CortexVisualizerPage() {
   const [chronoNowUi, setChronoNowUi] = useState<{ seq: number; type: string; agentId: string | null } | null>(null);
   const [holoCamActive, setHoloCamActive] = useState(false);
   const [headParallax, setHeadParallax] = useState<{ x: number; y: number } | null>(null);
-  const [handPinch, setHandPinch] = useState<HandPinchState | null>(null);
   // ?gaze=1 opts into WebGazer eye tracking — gaze drives camera parallax
   // when live, falling back to webcam head-pose parallax otherwise.
   const [gazeMode] = useState(() =>
@@ -700,7 +746,8 @@ export default function CortexVisualizerPage() {
   const [globeFailed, setGlobeFailed] = useState(false);
   const [globeRetry, setGlobeRetry] = useState(0);
   const focusMode = useSurfaceFocusMode();
-  const panelCount = useSurfacePanels().length;
+  const surfacePanels = useSurfacePanels();
+  const panelCount = surfacePanels.length;
   const focusModeRef = useRef(focusMode);
   focusModeRef.current = focusMode;
   const [reducedMotion, setReducedMotion] = useState(() =>
@@ -796,24 +843,23 @@ export default function CortexVisualizerPage() {
   const [orbMode] = useState(() =>
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('orb') === '1');
   const [initiativeCount, setInitiativeCount] = useState(0);
-  const initiativeAutoOpenedRef = useRef(false);
+  const [opsRailTab, setOpsRailTab] = useState<'initiatives' | 'inbox' | 'ops' | 'distro' | null>(null);
+  const toggleOpsRail = useCallback((tab: 'initiatives' | 'inbox' | 'ops' | 'distro') => {
+    setOpsRailTab((prev) => (prev === tab ? null : tab));
+  }, []);
+  const initiativePulsedRef = useRef(false);
   useEffect(() => {
     const engine = getCortexProactiveInitiative();
     const update = () => {
-      const active = engine.getPendingProposals().length
+      const pending = engine.getPendingProposals();
+      const active = pending.length
         + engine.getActiveProposals().filter(p => p.status === 'accepted').length;
       setInitiativeCount(active);
-      if (active > 0 && !initiativeAutoOpenedRef.current) {
-        initiativeAutoOpenedRef.current = true;
-        // Settle delay: the first sensor pass can emit a burst of proposals —
-        // wait for the count to stabilize before stealing focus with the panel.
-        setTimeout(() => {
-          const still = engine.getPendingProposals().length
-            + engine.getActiveProposals().filter(p => p.status === 'accepted').length;
-          if (still > 0) {
-            openSurfacePanel({ kind: 'initiative', title: 'Initiative Inbox', customSize: { w: 460, h: 480 }, pinned: true });
-          }
-        }, 3500);
+      setPendingInitiatives(pending.slice(0, 2).map(p => ({ id: p.id, title: p.title, urgency: p.urgency })));
+      // Ambient ingest pulse on the orb instead of stealing focus with a popup window.
+      if (active > 0 && !initiativePulsedRef.current) {
+        initiativePulsedRef.current = true;
+        cortexSignalBus.publish({ state: 'idle', agentName: 'INITIATIVE' });
       }
     };
     update();
@@ -834,31 +880,20 @@ export default function CortexVisualizerPage() {
     return () => { cancelled = true; stop?.(); };
   }, []);
 
-  // Distribution Deck: pin the live revenue-engine dashboard once per session
-  // so the Gumroad pipeline is always visible on the space. Dedup is handled
-  // by openSurfacePanel (same kind+title+url → repin, never duplicate).
-  const distDeckOpenedRef = useRef(false);
+  // Spatial-first HUD: clear legacy auto-pinned floating panels on boot so
+  // the 3D core stays unobstructed; all four operational surfaces live in
+  // the single right-edge rail + bottom telemetry pill dock.
+  const legacyCleanedRef = useRef(false);
   useEffect(() => {
-    if (distDeckOpenedRef.current) return;
-    distDeckOpenedRef.current = true;
-    // Two pinned dashboard iframes are heavy — let the core UI settle first.
-    onBootPhase('ambient', () => {
-      openSurfacePanel({
-        kind: 'web',
-        title: 'Distribution Deck',
-        web: { url: '/storefront/distribution-dashboard.html', slug: 'distribution-deck' },
-        pinned: true,
-        customSize: { w: 720, h: 580 },
-      });
-      openSurfacePanel({
-        kind: 'web',
-        title: "Today's Ops",
-        web: { url: '/storefront/today-checklist.html', slug: 'today-ops' },
-        pinned: true,
-        customSize: { w: 520, h: 460 },
-      });
-    });
-  }, []);
+    if (legacyCleanedRef.current) return;
+    legacyCleanedRef.current = true;
+    const legacySlugs = new Set(['distribution-deck', 'today-ops']);
+    for (const p of surfacePanels) {
+      if (p.kind === 'initiative' || p.kind === 'inbox' || (p.web?.slug && legacySlugs.has(p.web.slug))) {
+        closeSurfacePanel(p.id);
+      }
+    }
+  }, [surfacePanels]);
 
   // Bridge: agent.spawn_proposed runtime events → Initiative Inbox proposals.
   // Spawn approval is always tier-2 (typed ACCEPT) — the governor stays central.
@@ -1118,12 +1153,18 @@ export default function CortexVisualizerPage() {
   }, []);
 
   // Optical webcam head-tracking listener for holographic window cockpit parallax
+  // (deadbanded so micro-jitter never re-renders the 3,900-line page)
   useEffect(() => {
     const unsub = cortexWebcamParallax.subscribe((coords) => {
       if (coords.active) {
-        setHeadParallax({ x: coords.x, y: coords.y });
+        setHeadParallax((prev) => {
+          if (prev && Math.abs(coords.x - prev.x) < 0.02 && Math.abs(coords.y - prev.y) < 0.02) {
+            return prev;
+          }
+          return { x: coords.x, y: coords.y };
+        });
       } else {
-        setHeadParallax(null);
+        setHeadParallax((prev) => (prev === null ? prev : null));
       }
     });
     return () => {
@@ -1131,29 +1172,6 @@ export default function CortexVisualizerPage() {
       cortexWebcamParallax.stop();
     };
   }, []);
-
-  // Spatial hand pinch gesture tracking listener (+ Gaze-Pinch fusion when ?gaze=1)
-  useEffect(() => {
-    const unsub = cortexWebcamParallax.subscribeHand((hand) => {
-      if (!hand.detected) {
-        setHandPinch(null);
-        return;
-      }
-      const gaze = gazeMode ? cortexGaze.current() : null;
-      if (gaze && !hand.pinching) {
-        setHandPinch({
-          ...hand,
-          x: Math.round(gaze.x),
-          y: Math.round(gaze.y),
-          normX: gaze.nx,
-          normY: gaze.ny,
-        });
-      } else {
-        setHandPinch(hand);
-      }
-    });
-    return () => unsub();
-  }, [gazeMode]);
 
   // Gaze → parallax: same normalized mapping as webcam head tracking
   // (-(n*2-1) per axis). Fresh gaze wins; stale/absent falls back to head.
@@ -2472,9 +2490,9 @@ export default function CortexVisualizerPage() {
           <div
             onClick={() => {
               cortexSpeak('Opening your initiative inbox.');
-              openSurfacePanel({ kind: 'initiative', title: 'Initiative Inbox', customSize: { w: 460, h: 480 }, pinned: true });
+              setOpsRailTab('initiatives');
             }}
-            title="Proactive initiatives awaiting review — click to open the Initiative Inbox"
+            title="Proactive initiatives awaiting review — click to open in the side rail"
             style={{
               display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer',
               padding: '3px 10px', borderRadius: 12,
@@ -2887,7 +2905,11 @@ export default function CortexVisualizerPage() {
             onClick={() => { setFaceMode('agents'); try { localStorage.setItem('cortex_visualizer_face', 'agents'); } catch {} }}
             title="Agent crew active — open the Nexus Foundry"
             style={{
-              position: 'absolute', right: 64, top: '50%', transform: 'translateY(-50%)',
+              position: 'absolute',
+              right: (chatOpen || opsRailTab) ? 436 : 64,
+              top: '50%',
+              transform: 'translateY(-50%)',
+              transition: 'right 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
               zIndex: 20, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'flex-end',
               cursor: 'pointer',
             }} className="cx-hud-in">
@@ -2935,7 +2957,11 @@ export default function CortexVisualizerPage() {
         const tsr = agentTasks.length ? Math.round((agentTasks.filter(t => t.status === 'completed').length / agentTasks.length) * 100) : null;
         return (
           <div ref={agentCardRef} style={{
-            position: 'absolute', right: 64, top: '24%', zIndex: 25, width: 320,
+            position: 'absolute',
+            right: (chatOpen || opsRailTab) ? 436 : 64,
+            top: '24%',
+            transition: 'right 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+            zIndex: 25, width: 320,
             background: 'linear-gradient(165deg, rgba(8,14,24,0.92), rgba(5,8,15,0.88))',
             border: `1px solid ${col}59`, borderRadius: 3, padding: '12px 16px',
             backdropFilter: 'blur(14px)', boxShadow: `0 0 40px ${col}26`,
@@ -3532,12 +3558,12 @@ export default function CortexVisualizerPage() {
       )}
 
       {/* Holographic 21-Joint Hand Skeleton & Pinch Reticle */}
-      <HoloHandOverlay hand={handPinch} />
+      <HoloHandOverlay gazeMode={gazeMode} />
 
       {/* Bottom-center: live caption — suppressed on Foundry face to clear 1-Click Sprint Reel */}
       {faceMode !== 'agents' && (
       <div style={{
-        position: 'absolute', bottom: 40, left: '50%', transform: 'translate(-50%, 0)',
+        position: 'absolute', bottom: 54, left: '50%', transform: 'translate(-50%, 0)',
         width: 'min(640px, 72vw)', zIndex: 20, textAlign: 'center',
       }} className="cx-hud-center-in">
         <div style={{ fontSize: 9, letterSpacing: '0.4em', color: 'rgba(148,233,255,0.4)', marginBottom: 10 }}>
@@ -3551,6 +3577,341 @@ export default function CortexVisualizerPage() {
           <Typewriter text={payload.text ?? ''} accent={accent} />
         </div>
       </div>
+      )}
+
+      {/* Peripheral Mission Control Liquid-Glass Wings (zero orb occlusion) */}
+      {!narrow && faceMode !== 'agents' && missionHudOpen && (
+        <>
+          {/* Left Wing: Neural Consciousness + Initiatives + Today's Ops */}
+          <div
+            className="cx-hud-in"
+            style={{
+              position: 'absolute',
+              left: 64,
+              bottom: 76,
+              width: 276,
+              zIndex: 22,
+              padding: '11px 13px',
+              borderRadius: 12,
+              background: 'linear-gradient(155deg, rgba(8,15,34,0.68), rgba(4,8,20,0.56))',
+              backdropFilter: 'blur(24px) saturate(160%)',
+              border: '1px solid rgba(103,232,249,0.22)',
+              boxShadow: '0 14px 40px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.08)',
+              fontFamily: "'IBM Plex Mono', monospace",
+              color: '#e2e8f0',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <span style={{ fontSize: 8.5, letterSpacing: '0.26em', color: '#67e8f9', fontWeight: 700 }}>
+                ◈ MISSION PULSE
+              </span>
+              <span style={{
+                fontSize: 8, letterSpacing: '0.14em', padding: '1px 6px', borderRadius: 999,
+                background: liveAffectMeta.stance === 'guarded' ? 'rgba(251,191,36,0.16)' : 'rgba(52,211,153,0.14)',
+                color: liveAffectMeta.stance === 'guarded' ? '#fcd34d' : '#6ee7b7',
+                border: `1px solid ${liveAffectMeta.stance === 'guarded' ? 'rgba(251,191,36,0.35)' : 'rgba(52,211,153,0.3)'}`,
+              }}>
+                {liveAffectMeta.stance ? liveAffectMeta.stance.toUpperCase() : 'OPEN'}
+              </span>
+            </div>
+
+            {/* Consciousness micro-vitals */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 6, marginBottom: 9, fontSize: 8.5, fontVariantNumeric: 'tabular-nums' }}>
+              <div style={{ padding: '4px 6px', borderRadius: 6, background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(148,233,255,0.1)' }}>
+                <div style={{ color: 'rgba(148,233,255,0.5)', fontSize: 7.5 }}>VALENCE</div>
+                <div style={{ color: '#6ee7b7', fontWeight: 700 }}>{typeof liveAffectMeta.valence === 'number' ? `${liveAffectMeta.valence >= 0 ? '+' : ''}${liveAffectMeta.valence.toFixed(2)}` : '—'}</div>
+              </div>
+              <div style={{ padding: '4px 6px', borderRadius: 6, background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(148,233,255,0.1)' }}>
+                <div style={{ color: 'rgba(148,233,255,0.5)', fontSize: 7.5 }}>URGE</div>
+                <div style={{ color: '#fbbf24', fontWeight: 700 }}>{typeof liveAffectMeta.urgePct === 'number' ? `${liveAffectMeta.urgePct}%` : '—'}</div>
+              </div>
+              <div style={{ padding: '4px 6px', borderRadius: 6, background: 'rgba(15,23,42,0.5)', border: '1px solid rgba(148,233,255,0.1)' }}>
+                <div style={{ color: 'rgba(148,233,255,0.5)', fontSize: 7.5 }}>HONESTY</div>
+                <div style={{ color: '#67e8f9', fontWeight: 700 }}>{typeof liveAffectMeta.honestyPct === 'number' ? `${liveAffectMeta.honestyPct}%` : '—'}</div>
+              </div>
+            </div>
+
+            {/* Initiatives quick-action */}
+            <div style={{ paddingTop: 7, borderTop: '1px solid rgba(148,233,255,0.12)', marginBottom: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <span style={{ fontSize: 8, letterSpacing: '0.18em', color: '#fbbf24' }}>INITIATIVES · {initiativeCount}</span>
+                <button onClick={() => setOpsRailTab('initiatives')} style={{ background: 'none', border: 'none', color: '#67e8f9', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>OPEN →</button>
+              </div>
+              {pendingInitiatives.length > 0 ? (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, fontSize: 9.5, background: 'rgba(251,191,36,0.08)', border: '1px solid rgba(251,191,36,0.22)', borderRadius: 6, padding: '5px 7px' }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#fef3c7' }}>
+                    {pendingInitiatives[0].title}
+                  </span>
+                  <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                    <button
+                      onClick={() => getCortexProactiveInitiative().acceptProposal(pendingInitiatives[0].id)}
+                      title="Approve"
+                      style={{ background: 'rgba(52,211,153,0.2)', border: '1px solid rgba(52,211,153,0.45)', color: '#6ee7b7', borderRadius: 4, padding: '1px 5px', cursor: 'pointer', fontSize: 9 }}
+                    >✓</button>
+                    <button
+                      onClick={() => getCortexProactiveInitiative().dismissProposal(pendingInitiatives[0].id)}
+                      title="Dismiss"
+                      style={{ background: 'rgba(244,63,94,0.15)', border: '1px solid rgba(244,63,94,0.35)', color: '#fda4af', borderRadius: 4, padding: '1px 5px', cursor: 'pointer', fontSize: 9 }}
+                    >✕</button>
+                  </div>
+                </div>
+              ) : (
+                <div style={{ fontSize: 9, color: 'rgba(148,233,255,0.45)' }}>All clear — 0 awaiting review</div>
+              )}
+            </div>
+
+            {/* Today's Ops progress */}
+            <div style={{ paddingTop: 7, borderTop: '1px solid rgba(148,233,255,0.12)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <span style={{ fontSize: 8, letterSpacing: '0.18em', color: '#34d399' }}>TODAY'S OPS</span>
+                <button onClick={() => setOpsRailTab('ops')} style={{ background: 'none', border: 'none', color: '#67e8f9', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>
+                  {agentCrew.mission?.ops ? `${agentCrew.mission.ops.done}/${agentCrew.mission.ops.total} →` : 'OPEN →'}
+                </button>
+              </div>
+              {agentCrew.mission?.ops ? (
+                <div style={{ height: 4, borderRadius: 999, background: 'rgba(148,233,255,0.12)', overflow: 'hidden' }}>
+                  <div style={{
+                    width: `${Math.min(100, Math.round((agentCrew.mission.ops.done / Math.max(1, agentCrew.mission.ops.total)) * 100))}%`,
+                    height: '100%', background: 'linear-gradient(90deg, #34d399, #38bdf8)',
+                  }} />
+                </div>
+              ) : (
+                <div style={{ fontSize: 9, color: 'rgba(148,233,255,0.45)' }}>Checklist ready in rail</div>
+              )}
+            </div>
+          </div>
+
+          {/* Right Wing: Comms (Inbox) + Distro Deck — shifts left of Chat / Ops Rail */}
+          <div
+            className="cx-hud-in"
+            style={{
+              position: 'absolute',
+              right: (chatOpen || opsRailTab) ? 436 : 64,
+              bottom: 108,
+              width: 268,
+              transition: 'right 0.25s cubic-bezier(0.16, 1, 0.3, 1)',
+              zIndex: 22,
+              padding: '11px 13px',
+              borderRadius: 12,
+              background: 'linear-gradient(155deg, rgba(8,15,34,0.68), rgba(4,8,20,0.56))',
+              backdropFilter: 'blur(24px) saturate(160%)',
+              border: '1px solid rgba(167,139,250,0.24)',
+              boxShadow: '0 14px 40px rgba(0,0,0,0.5), inset 0 1px 0 rgba(255,255,255,0.08)',
+              fontFamily: "'IBM Plex Mono', monospace",
+              color: '#e2e8f0',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <span style={{ fontSize: 8.5, letterSpacing: '0.22em', color: '#38bdf8', fontWeight: 700 }}>✉ COMMS · INBOX</span>
+              <button onClick={() => setOpsRailTab('inbox')} style={{ background: 'none', border: 'none', color: '#67e8f9', fontSize: 8, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}>OPEN →</button>
+            </div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#f0f9ff', marginBottom: 2, fontVariantNumeric: 'tabular-nums' }}>
+              {liveInboxSummary?.formattedUnread ? `${liveInboxSummary.formattedUnread} UNREAD` : 'LIVE INBOX READY'}
+              {typeof liveInboxSummary?.primaryCount === 'number' && liveInboxSummary.primaryCount > 0 && (
+                <span style={{ marginLeft: 6, fontSize: 8.5, color: '#34d399' }}>+{liveInboxSummary.primaryCount} PRIMARY</span>
+              )}
+            </div>
+            {liveInboxSummary?.headline && (
+              <div style={{ fontSize: 8.5, color: 'rgba(203,213,225,0.7)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', marginBottom: 8 }}>
+                {liveInboxSummary.headline}
+              </div>
+            )}
+
+            <div style={{ paddingTop: 7, borderTop: '1px solid rgba(167,139,250,0.16)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: 8.5, letterSpacing: '0.2em', color: '#c4b5fd', fontWeight: 700 }}>✦ DISTRO DECK</div>
+                <div style={{ fontSize: 8.5, color: 'rgba(203,213,225,0.6)', marginTop: 2 }}>Revenue & launch pipeline</div>
+              </div>
+              <button
+                onClick={() => setOpsRailTab('distro')}
+                style={{
+                  padding: '4px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 8.5,
+                  border: '1px solid rgba(167,139,250,0.4)', background: 'rgba(167,139,250,0.14)',
+                  color: '#ddd6fe', fontFamily: 'inherit',
+                }}
+              >
+                LAUNCH
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Bottom-center compact telemetry pill dock (Spatial-First HUD) */}
+      {faceMode !== 'agents' && (
+        <div style={{
+          position: 'absolute', bottom: 12, left: '50%', transform: 'translate(-50%, 0)',
+          zIndex: 28, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'center',
+          padding: '4px 8px', borderRadius: 999,
+          background: 'rgba(6,10,24,0.78)', backdropFilter: 'blur(16px)',
+          border: '1px solid rgba(103,232,249,0.22)',
+          boxShadow: '0 8px 28px rgba(0,0,0,0.45)',
+          fontFamily: "'IBM Plex Mono', monospace",
+        }}>
+          {([
+            { id: 'initiatives' as const, label: 'INITIATIVES', icon: '◈', badge: initiativeCount > 0 ? String(initiativeCount) : null, pulse: initiativeCount > 0, color: '#fbbf24' },
+            { id: 'inbox' as const, label: 'INBOX', icon: '✉', badge: liveInboxSummary?.primaryCount ? String(liveInboxSummary.primaryCount) : null, pulse: false, color: '#38bdf8' },
+            { id: 'ops' as const, label: "TODAY'S OPS", icon: '✓', badge: agentCrew.mission?.ops ? `${agentCrew.mission.ops.done}/${agentCrew.mission.ops.total}` : null, pulse: false, color: '#34d399' },
+            { id: 'distro' as const, label: 'DISTRO DECK', icon: '✦', badge: null, pulse: false, color: '#a78bfa' },
+          ]).map((pill) => {
+            const active = opsRailTab === pill.id;
+            return (
+              <button
+                key={pill.id}
+                onClick={() => toggleOpsRail(pill.id)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer',
+                  padding: '4px 10px', borderRadius: 999, fontSize: 9.5, fontWeight: 600,
+                  letterSpacing: '0.12em', fontFamily: 'inherit', transition: 'all 0.15s ease',
+                  border: `1px solid ${active ? pill.color : 'rgba(148,233,255,0.14)'}`,
+                  background: active ? `${pill.color}22` : 'rgba(15,23,42,0.45)',
+                  color: active ? '#f8fafc' : 'rgba(203,213,225,0.85)',
+                }}
+              >
+                <span style={{ color: pill.color }}>{pill.icon}</span>
+                <span>{pill.label}</span>
+                {pill.badge && (
+                  <span style={{
+                    padding: '0 5px', borderRadius: 999, fontSize: 8.5, fontWeight: 700,
+                    background: `${pill.color}33`, color: pill.color,
+                    animation: pill.pulse && !reducedMotion ? 'cx-pulse-dot 1.4s ease-in-out infinite' : 'none',
+                  }}>
+                    {pill.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          <button
+            onClick={async () => {
+              if (holoCamActive) {
+                cortexWebcamParallax.stop();
+                setHoloCamActive(false);
+                cortexSpeak('Hand and head tracking disabled.');
+              } else {
+                const ok = await cortexWebcamParallax.start();
+                setHoloCamActive(ok);
+                cortexSpeak(ok ? 'Hand gestures active. Point with index, pinch to click or orbit.' : 'Camera permission needed for hand gestures.');
+              }
+            }}
+            title="Toggle webcam hand gestures & spatial parallax (index=point, pinch=click/orbit, fist=pause)"
+            style={{
+              display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer',
+              padding: '4px 10px', borderRadius: 999, fontSize: 9.5, fontWeight: 600,
+              letterSpacing: '0.12em', fontFamily: 'inherit',
+              border: `1px solid ${holoCamActive ? '#34d399' : 'rgba(148,233,255,0.14)'}`,
+              background: holoCamActive ? 'rgba(52,211,153,0.2)' : 'rgba(15,23,42,0.45)',
+              color: holoCamActive ? '#d1fae5' : 'rgba(203,213,225,0.85)',
+            }}
+          >
+            <span>✋</span>
+            <span>{holoCamActive ? 'GESTURES · ON' : 'GESTURES'}</span>
+          </button>
+          {!narrow && (
+            <button
+              onClick={() => setMissionHudOpen((v) => !v)}
+              title="Toggle peripheral Mission Control glass wings"
+              style={{
+                display: 'flex', alignItems: 'center', gap: 4, cursor: 'pointer',
+                padding: '4px 9px', borderRadius: 999, fontSize: 9, fontWeight: 600,
+                letterSpacing: '0.12em', fontFamily: 'inherit',
+                border: `1px solid ${missionHudOpen ? 'rgba(103,232,249,0.4)' : 'rgba(148,233,255,0.14)'}`,
+                background: missionHudOpen ? 'rgba(56,189,248,0.14)' : 'rgba(15,23,42,0.45)',
+                color: missionHudOpen ? '#e0f2fe' : 'rgba(148,233,255,0.6)',
+              }}
+            >
+              <span>{missionHudOpen ? 'HUD · ON' : 'HUD · OFF'}</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Single Docked Right-Edge Slide-Over Rail (replaces 4 floating windows) */}
+      {faceMode !== 'agents' && opsRailTab && (
+        <div
+          className="cx-hud-in"
+          style={{
+            position: 'absolute',
+            top: 64,
+            right: narrow ? 12 : 24,
+            bottom: 72,
+            width: narrow ? 'calc(100vw - 24px)' : 420,
+            zIndex: 55,
+            display: 'flex',
+            flexDirection: 'column',
+            borderRadius: 10,
+            overflow: 'hidden',
+            background: 'rgba(6,10,24,0.88)',
+            backdropFilter: 'blur(20px)',
+            border: '1px solid rgba(103,232,249,0.28)',
+            boxShadow: '0 16px 48px rgba(0,0,0,0.65), 0 0 24px rgba(56,189,248,0.08)',
+            fontFamily: "'IBM Plex Mono', monospace",
+          }}
+        >
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            padding: '8px 10px', borderBottom: '1px solid rgba(103,232,249,0.16)',
+            background: 'rgba(10,16,36,0.75)', gap: 4,
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, overflowX: 'auto' }}>
+              {([
+                { id: 'initiatives' as const, label: initiativeCount > 0 ? `INITIATIVES (${initiativeCount})` : 'INITIATIVES' },
+                { id: 'inbox' as const, label: 'INBOX' },
+                { id: 'ops' as const, label: 'OPS' },
+                { id: 'distro' as const, label: 'DISTRO' },
+              ]).map((tab) => {
+                const active = opsRailTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    onClick={() => setOpsRailTab(tab.id)}
+                    style={{
+                      padding: '4px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 9,
+                      fontWeight: active ? 700 : 500, letterSpacing: '0.12em', fontFamily: 'inherit',
+                      border: `1px solid ${active ? 'rgba(103,232,249,0.5)' : 'transparent'}`,
+                      background: active ? 'rgba(56,189,248,0.16)' : 'transparent',
+                      color: active ? '#e0f2fe' : 'rgba(148,233,255,0.55)',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              onClick={() => setOpsRailTab(null)}
+              title="Close rail"
+              style={{
+                background: 'none', border: '1px solid rgba(148,233,255,0.2)',
+                color: 'rgba(148,233,255,0.65)', borderRadius: 6,
+                padding: '2px 8px', cursor: 'pointer', fontSize: 10, fontFamily: 'inherit',
+              }}
+            >
+              ✕
+            </button>
+          </div>
+          <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: opsRailTab === 'ops' || opsRailTab === 'distro' ? 0 : 10 }}>
+            {opsRailTab === 'initiatives' && <CortexInitiativeInbox />}
+            {opsRailTab === 'inbox' && (
+              <InboxPanelBody panel={{ id: 'rail-inbox', kind: 'inbox', title: 'Inbox', createdAt: 0 } as any} />
+            )}
+            {opsRailTab === 'ops' && (
+              <iframe
+                src="/storefront/today-checklist.html"
+                title="Today's Ops"
+                style={{ width: '100%', height: '100%', border: 'none', background: '#040712' }}
+              />
+            )}
+            {opsRailTab === 'distro' && (
+              <iframe
+                src="/storefront/distribution-dashboard.html"
+                title="Distribution Deck"
+                style={{ width: '100%', height: '100%', border: 'none', background: '#040712' }}
+              />
+            )}
+          </div>
+        </div>
       )}
 
       {/* Screen-reader live region announcing cognitive state transitions & live captions */}

@@ -31,8 +31,13 @@ test('App wraps marketing route with NexusVoiceCallProvider + overlay', () => {
 });
 
 test('Vite dev proxy includes deterministic pricing for nexus-guest', () => {
-  const vite = read('vite.config.ts');
-  assert.match(vite, /PRICING_INTENT_RE_DEV/);
-  assert.match(vite, /buildDevPricingReply/);
-  assert.match(vite, /public-plans\.json/);
+  // Route handlers were extracted from vite.config.ts into src/server/*
+  // (ELITE_AUDIT_2026-12 Phase 3) — the nexus-guest pricing path now lives
+  // in cortex-nexus-routes.ts, with the reply builder + plans data in
+  // cortex-platform.ts.
+  const nexus = read('src/server/cortex-nexus-routes.ts');
+  const platform = read('src/server/cortex-platform.ts');
+  assert.match(nexus, /PRICING_INTENT_RE_DEV/);
+  assert.match(nexus, /buildDevPricingReply/);
+  assert.match(platform, /public-plans\.json/);
 });

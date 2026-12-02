@@ -1,12 +1,12 @@
 {
-  "ts": 1795987083549,
-  "iso": "2026-11-29T21:18:03Z",
-  "composite": 0.9261,
+  "ts": 1796125322206,
+  "iso": "2026-12-01T11:42:02Z",
+  "composite": 0.9429,
   "subscores": {
     "honesty": {
-      "score": 0.9767,
+      "score": 0.9545,
       "coverage": 60,
-      "motiveFidelity": 0.9534883720930233,
+      "motiveFidelity": 0.9090909090909091,
       "emotionFidelity": 1.0
     },
     "calibration": {
@@ -16,50 +16,74 @@
       "errorEma": null
     },
     "taskSuccess": {
-      "score": 0.9771,
+      "score": 0.9343,
       "coverage": 500,
-      "completed": 426,
-      "failed": 10,
+      "completed": 441,
+      "failed": 31,
       "byAgent": {
-        "trainer": {
-          "completed": 15,
+        "strategist": {
+          "completed": 18,
           "failed": 0
         },
-        "openclaw": {
-          "completed": 15,
-          "failed": 0
-        },
-        "hermes": {
-          "completed": 15,
-          "failed": 0
-        },
-        "runner": {
-          "completed": 16,
-          "failed": 0
-        },
-        "curator": {
-          "completed": 20,
-          "failed": 0
-        },
-        "librarian": {
-          "completed": 56,
-          "failed": 8
-        },
-        "sentinel": {
-          "completed": 25,
-          "failed": 0
-        },
-        "forecaster": {
-          "completed": 22,
+        "warden": {
+          "completed": 57,
           "failed": 0
         },
         "prep": {
-          "completed": 30,
+          "completed": 45,
           "failed": 0
         },
-        "reviewer": {
-          "completed": 16,
+        "devin": {
+          "completed": 9,
           "failed": 0
+        },
+        "brief": {
+          "completed": 10,
+          "failed": 0
+        },
+        "debrief": {
+          "completed": 9,
+          "failed": 0
+        },
+        "trainer": {
+          "completed": 10,
+          "failed": 0
+        },
+        "claudecode": {
+          "completed": 9,
+          "failed": 0
+        },
+        "openclaw": {
+          "completed": 9,
+          "failed": 0
+        },
+        "hermes": {
+          "completed": 9,
+          "failed": 0
+        },
+        "curator": {
+          "completed": 21,
+          "failed": 0
+        },
+        "librarian": {
+          "completed": 53,
+          "failed": 23
+        },
+        "distributor": {
+          "completed": 40,
+          "failed": 2
+        },
+        "scout": {
+          "completed": 30,
+          "failed": 1
+        },
+        "builder": {
+          "completed": 18,
+          "failed": 4
+        },
+        "antigravity": {
+          "completed": 23,
+          "failed": 1
         },
         "spawn-ledger-7-1": {
           "completed": 0,
@@ -77,65 +101,41 @@
           "completed": 0,
           "failed": 0
         },
-        "scout": {
-          "completed": 23,
-          "failed": 1
-        },
-        "antigravity": {
-          "completed": 17,
+        "sentinel": {
+          "completed": 25,
           "failed": 0
         },
-        "builder": {
-          "completed": 26,
+        "reviewer": {
+          "completed": 11,
           "failed": 0
         },
-        "distributor": {
-          "completed": 26,
-          "failed": 1
-        },
-        "debrief": {
-          "completed": 14,
+        "runner": {
+          "completed": 10,
           "failed": 0
         },
-        "devin": {
-          "completed": 15,
-          "failed": 0
-        },
-        "brief": {
-          "completed": 14,
-          "failed": 0
-        },
-        "claudecode": {
-          "completed": 14,
-          "failed": 0
-        },
-        "warden": {
-          "completed": 30,
-          "failed": 0
-        },
-        "strategist": {
-          "completed": 17,
+        "forecaster": {
+          "completed": 25,
           "failed": 0
         }
       }
     },
     "memoryHealth": {
-      "score": 0.9,
+      "score": 1.0,
       "coverage": 1,
       "beliefs": {
-        "active": 4,
+        "active": 60,
         "candidate": 0,
-        "total": 4
+        "total": 97
       },
-      "skills": 8,
-      "dreamCycles": 0,
-      "findings": 84
+      "skills": 16,
+      "dreamCycles": 24,
+      "findings": 94
     },
     "voiceActivity": {
-      "score": 0.7765,
-      "coverage": 358,
-      "herUtterances": 139,
-      "hisMessages": 219,
+      "score": 0.8259,
+      "coverage": 448,
+      "herUtterances": 185,
+      "hisMessages": 263,
       "emptyHer": 0
     }
   },

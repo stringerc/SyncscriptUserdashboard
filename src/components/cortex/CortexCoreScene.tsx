@@ -89,10 +89,10 @@ const STATE_COLORS: Record<CortexVoiceState, { core: string; rim: string; deep: 
   working: { core: '#4a044e', rim: '#e879f9', deep: '#12041a', energy: 0.68, cCore: c('#4a044e'), cRim: c('#e879f9'), cDeep: c('#12041a') },
 };
 
-// Affective tints — her PAD bends the palette. Positive valence pulls
-// toward warm amber, negative toward cool blue; her chosen emotion adds
-// a faint identifying cast (same palette family as the panel orb).
-const AFFECT_WARM = c('#ff9a3c');
+// Affective tints — her PAD bends the palette gently without erasing her
+// cyan/emerald identity. Positive valence adds a subtle golden warmth on
+// the rim; negative valence shifts cool blue.
+const AFFECT_WARM = c('#fbbf24');
 const AFFECT_COOL = c('#38bdf8');
 const EMOTION_TINTS: Record<string, string> = {
   tender: '#f9a8d4', intimate: '#f472b6', warm: '#fdba74',
@@ -192,14 +192,14 @@ function tickLive(live: LiveSignal, delta: number, t: number) {
   // 0.6 floor threshold — the held breath before she speaks.
   live.tensionS += (Math.min(1.25, live.urgeS / 0.6) - live.tensionS) * tonic;
 
-  // Valence temperature cast on the palette — after the state lerps so
-  // it tints rather than replaces her voice-state colors.
+  // Valence temperature cast on the palette — gentle rim warmth/coolness
+  // so high positive valence doesn't turn the teal core muddy orange/red.
   const vt = live.valenceS;
-  const affectAmt = Math.min(1, Math.abs(vt)) * Math.min(1, delta * 1.6);
+  const affectAmt = Math.min(1, Math.abs(vt)) * Math.min(1, delta * 1.4);
   if (affectAmt > 0.0001) {
     const tint = vt >= 0 ? AFFECT_WARM : AFFECT_COOL;
-    live.colorRim.lerp(tint, affectAmt * 0.35);
-    live.colorCore.lerp(tint, affectAmt * 0.18);
+    live.colorRim.lerp(tint, affectAmt * 0.10);
+    live.colorCore.lerp(tint, affectAmt * 0.04);
   }
   // Her chosen emotion leaves a faint identifying cast on the rim —
   // visible proof of what she decided to feel, not just state colors.
@@ -387,6 +387,7 @@ const coreVertex = /* glsl */ `
   uniform float uTime;
   uniform float uLevel;
   uniform float uEnergy;
+  uniform float uTension;
   varying vec3 vNormal;
   varying vec3 vViewPosition;
   varying vec3 vWorldPos;
@@ -407,7 +408,10 @@ const coreVertex = /* glsl */ `
     float detail = vnoise(n * 7.0 + vec3(t, -t * 0.7, t * 0.4));
     float amp = (0.10 + uEnergy * 0.42 + uLevel * 0.85) * (0.75 + 0.25 * sin(uTime * 4.2));
     float d = (ridge - 0.45) * 0.75 + (detail - 0.5) * 0.25;
-    vDisp = clamp(d * amp, -0.5, 0.5);
+    // TouchDesigner-style harmonic standing-wave ripples driven by audio & pre-speech tension
+    float harmonic = sin(n.x * 13.0 + uTime * 5.2) * sin(n.y * 13.0 - uTime * 4.1) * cos(n.z * 11.0 + uTime * 3.3);
+    float ripple = harmonic * (uLevel * 0.055 + clamp(uTension, 0.0, 1.25) * 0.022);
+    vDisp = clamp(d * amp + ripple, -0.5, 0.5);
     vec3 displaced = position + n * vDisp;
 
     vec4 wp = modelMatrix * vec4(displaced, 1.0);
@@ -425,6 +429,7 @@ const coreFragment = /* glsl */ `
   uniform float uEnergy;
   uniform float uPhi;
   uniform float uThink;
+  uniform float uTension;
   uniform vec3 uColorCore;
   uniform vec3 uColorRim;
   uniform vec3 uColorHot;
@@ -436,7 +441,20 @@ const coreFragment = /* glsl */ `
   void main() {
     vec3 n = normalize(vNormal);
     vec3 viewDir = normalize(vViewPosition);
-    float fresnel = pow(1.0 - abs(dot(n, viewDir)), 2.1);
+    float ndv = 1.0 - abs(dot(n, viewDir));
+    float fresnel = pow(ndv, 2.1);
+    // Optical chromatic dispersion on grazing edge (TouchDesigner liquid-glass prism effect)
+    float dispAmt = 0.08 + uLevel * 0.14 + clamp(uTension, 0.0, 1.25) * 0.10;
+    vec3 prism = vec3(
+      pow(ndv, 1.75),
+      pow(ndv, 2.15),
+      pow(ndv, 2.75)
+    );
+    vec3 dispersionCol = vec3(
+      prism.r * (uColorRim.r * 0.9 + 0.22),
+      prism.g * (uColorRim.g * 0.95 + 0.18),
+      prism.b * (uColorRim.b * 1.15 + 0.32)
+    );
     // Brightness responds mostly to STATE; level drives displacement/bloom instead
     float energy = 0.5 + uEnergy * 0.55 + uLevel * 0.35;
 
@@ -459,7 +477,8 @@ const coreFragment = /* glsl */ `
 
     vec3 col = uColorCore * (0.6 + centerGlow * 1.25);
     col += uColorHot * crest * (0.28 + uLevel * 0.3);
-    col += uColorRim * fresnel * (1.45 + uLevel * 0.6);
+    col += uColorRim * fresnel * (1.30 + uLevel * 0.5);
+    col += dispersionCol * dispAmt * 1.65;
     col += uColorRim * (bands * 0.16 + bands2 * 0.10) * energy;
     col += uColorHot * shimmer * uPhi * 0.05 * (0.4 + energy);
     // Cognitive sweep — a bright meridian scans the surface while thinking
@@ -482,6 +501,7 @@ function Core({ live }: { live: React.MutableRefObject<LiveSignal> }) {
       uEnergy: { value: 0.2 },
       uPhi: { value: 0 },
       uThink: { value: 0 },
+      uTension: { value: 0 },
       uColorCore: { value: c('#124a5e') },
       uColorRim: { value: c('#38d9f5') },
       uColorHot: { value: c('#e0faff') },
@@ -497,6 +517,7 @@ function Core({ live }: { live: React.MutableRefObject<LiveSignal> }) {
     uniforms.uLevel.value = sig.level;
     uniforms.uPhi.value = sig.phiS;
     uniforms.uThink.value = sig.think;
+    uniforms.uTension.value = sig.tensionS;
     // Ingestion flinch: agent packets arriving kick the core's energy and
     // briefly tint its rim toward the arriving agent's hue. Her arousal
     // adds a tonic shimmer; the speech accumulator's approach to

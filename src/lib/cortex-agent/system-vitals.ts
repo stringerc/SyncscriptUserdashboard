@@ -10,22 +10,29 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 
-const RUNTIME = path.resolve(process.cwd(), '.cortex-runtime');
+const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
+const runtimeDir = (): string =>
+  IS_NODE ? path.resolve(process.cwd(), '.cortex-runtime') : '.cortex-runtime';
 
-export const WORKSPACE_ROOTS = [
-  { path: process.cwd(), role: 'SyncScript repo root (Cortex source, vite.config.ts)' },
-  { path: '/Users/Apple/cortex-repos', role: 'Cortex packages + LAUNCH_PLAN.md + RELEASE_STRATEGY.md' },
-  { path: '/Users/Apple/openclaw-node', role: 'OpenClaw source' },
-  { path: '/Users/Apple/.openclaw', role: 'OpenClaw state, skills, config, gateway logs' },
-  { path: RUNTIME, role: 'Cortex runtime state (tenants.json, tenant1.key, health/capability/resilience JSONL)' },
-];
+function getWorkspaceRoots() {
+  const cwd = IS_NODE ? process.cwd() : '.';
+  return [
+    { path: cwd, role: 'SyncScript repo root (Cortex source, vite.config.ts)' },
+    { path: '/Users/Apple/cortex-repos', role: 'Cortex packages + LAUNCH_PLAN.md + RELEASE_STRATEGY.md' },
+    { path: '/Users/Apple/openclaw-node', role: 'OpenClaw source' },
+    { path: '/Users/Apple/.openclaw', role: 'OpenClaw state, skills, config, gateway logs' },
+    { path: runtimeDir(), role: 'Cortex runtime state (tenants.json, tenant1.key, health/capability/resilience JSONL)' },
+  ];
+}
+
+export const WORKSPACE_ROOTS = IS_NODE ? getWorkspaceRoots() : [];
 
 function gitVitals(): Record<string, unknown> {
   try {
-    const status = execFileSync('git', ['status', '--porcelain'], { cwd: process.cwd(), encoding: 'utf8', timeout: 4000 });
-    const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: process.cwd(), encoding: 'utf8', timeout: 3000 }).trim();
+    const status = childProcess.execFileSync('git', ['status', '--porcelain'], { cwd: process.cwd(), encoding: 'utf8', timeout: 4000 });
+    const branch = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: process.cwd(), encoding: 'utf8', timeout: 3000 }).trim();
     const dirty = status.split('\n').filter((l) => l.trim()).length;
     return { branch, dirtyFiles: dirty };
   } catch (e: any) {
@@ -35,7 +42,7 @@ function gitVitals(): Record<string, unknown> {
 
 function resilienceVitals(): Record<string, unknown> {
   try {
-    const r = JSON.parse(fs.readFileSync(path.join(RUNTIME, 'resilience-report.json'), 'utf8'));
+    const r = JSON.parse(fs.readFileSync(path.join(runtimeDir(), 'resilience-report.json'), 'utf8'));
     const slos = Array.isArray(r?.slos) ? r.slos : [];
     const ranAt = Number(r?.ranAt) || 0;
     return {
@@ -53,7 +60,7 @@ function resilienceVitals(): Record<string, unknown> {
 
 function modelVitals(): Record<string, unknown> {
   try {
-    const r = JSON.parse(fs.readFileSync(path.join(RUNTIME, 'model-registry.json'), 'utf8'));
+    const r = JSON.parse(fs.readFileSync(path.join(runtimeDir(), 'model-registry.json'), 'utf8'));
     const models = Array.isArray(r?.models) ? r.models : [];
     const by: Record<string, number> = {};
     // Honest split: catalog entries are probation-only (discovered, mostly
@@ -89,7 +96,7 @@ function memVitals(): Record<string, unknown> {
   // under normal pressure — misleading. memory_pressure's "free percentage"
   // includes purgeable/inactive and matches what Activity Monitor shows.
   try {
-    const out = execFileSync('memory_pressure', [], { encoding: 'utf8', timeout: 3000 });
+    const out = childProcess.execFileSync('memory_pressure', [], { encoding: 'utf8', timeout: 3000 });
     const m = out.match(/System-wide memory free percentage:\s*(\d+)%/);
     if (m) return { freePct: Number(m[1]), source: 'memory_pressure' };
   } catch {}
@@ -112,7 +119,7 @@ export function getSystemVitals(): Record<string, unknown> {
     git: gitVitals(),
     resilience: resilienceVitals(),
     models: modelVitals(),
-    workspaceRoots: WORKSPACE_ROOTS,
+    workspaceRoots: getWorkspaceRoots(),
     note: 'Live measured values — cite these instead of remembered numbers. For file existence checks use list_dir/read_file on the workspaceRoots paths.',
   };
 }

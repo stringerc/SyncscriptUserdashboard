@@ -88,6 +88,32 @@ export interface ToolCallParseResult extends ToolArgRepairResult {
 }
 
 /**
+ * Adapt OpenAI-style tool defs (`{type:'function', function:{name,
+ * parameters:{properties, required}}}` — the CORTEX_TOOLS shape) into the
+ * flat `{name, parameters: {param: 'type?'}}` view missingRequiredArgs
+ * expects. Without this, schema validation silently no-ops because
+ * `t.name` is undefined on the nested shape.
+ */
+export function openAiToolsToFlat(
+  tools: ReadonlyArray<{
+    function?: {
+      name: string;
+      parameters?: { properties?: Record<string, unknown>; required?: string[] };
+    };
+  }>,
+): Array<{ name: string; parameters?: Record<string, string> }> {
+  return tools.map((t) => {
+    const fn = t.function;
+    if (!fn?.name) return { name: '' };
+    const props = fn.parameters?.properties || {};
+    const required = new Set(fn.parameters?.required || []);
+    const parameters: Record<string, string> = {};
+    for (const key of Object.keys(props)) parameters[key] = required.has(key) ? 'any' : 'any?';
+    return { name: fn.name, parameters };
+  });
+}
+
+/**
  * Full pipeline: repair JSON → validate required params against the tool
  * schema. ok=false means the toolCall should carry an explicit error marker
  * rather than executing with silently-empty args.

@@ -599,8 +599,21 @@ export class CortexExecutionHost {
         return step;
       }
 
+      // ELITE_AUDIT_2026-12: a tool that REPORTS failure (ok:false / error
+      // payload) is a failure — not a success with fabricated confidence.
+      // Route it through the same honest failure path as a thrown error.
+      const toolReportedFailure = !!(toolResult && typeof toolResult === 'object' &&
+        ((toolResult as any).ok === false || ((toolResult as any).error && (toolResult as any).ok !== true)));
+      if (toolReportedFailure) {
+        throw new Error(String((toolResult as any).error || 'tool reported failure'));
+      }
+
       // ── 4. Sensorimotor Outcome & Active Inference Free Energy ──
-      const predictionError = Math.abs(step.expectedConfidence - 0.95);
+      // Confidence is outcome-grounded: the tool returned without reporting
+      // failure → actual outcome = success. predictionError now measures
+      // expected-vs-actual instead of |expected − magic 0.95|.
+      const actualConfidence = 1;
+      const predictionError = Math.abs(step.expectedConfidence - actualConfidence);
       step.predictionError = Number(predictionError.toFixed(3));
 
       this.sensorimotor.receiveOutcome({
@@ -608,7 +621,7 @@ export class CortexExecutionHost {
         actualOutcome: 'success',
         feedbackModality,
         feedbackContent: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult).slice(0, 500),
-        actualConfidence: 0.95,
+        actualConfidence,
         actualSideEffects: [],
         durationMs,
       });
@@ -691,7 +704,12 @@ export class CortexExecutionHost {
     const allSuccessful = completedSteps > 0 && failedSteps === 0;
     goal.status = allSuccessful ? 'completed' : failedSteps > 0 ? 'failed' : 'completed';
     goal.completedTime = Date.now();
-    goal.freeEnergyEnd = 0.08;
+    // ELITE_AUDIT_2026-12: freeEnergyEnd was hardcoded 0.08 — compute it from
+    // the actual mean prediction error across executed steps instead.
+    const scored = goal.steps.filter((s) => typeof s.predictionError === 'number');
+    goal.freeEnergyEnd = scored.length
+      ? Number((scored.reduce((a, s) => a + (s.predictionError || 0), 0) / scored.length).toFixed(3))
+      : undefined;
 
     const durationMs = goal.completedTime - goal.startTime;
     goal.summary = `Mission completed in ${durationMs}ms: ${completedSteps} succeeded, ${vetoedSteps} vetoed, ${failedSteps} failed.`;
