@@ -93,6 +93,7 @@ async function nexusGuestLLM(system: string, user: string): Promise<string> {
       internal: true,
       systemPrompt: system,
       messages: [{ role: 'user', content: user }],
+      maxTokens: 1200,
       stream: true,
     }),
     signal: AbortSignal.timeout(60_000),
@@ -158,19 +159,28 @@ async function gatherRecipientContext(
   const name = action.recipient.name || profile?.name || '';
   const queries = [name, action.recipient.ref].filter(Boolean).slice(0, 3);
 
-  for (const q of queries) {
-    try {
-      const mem = await deps.searchMemory(q);
-      if (mem && mem !== '[]' && mem !== '{}') {
-        sources.push({ kind: 'memory', ref: q.slice(0, 60), label: `memory: ${q}` });
-        blocks.push(`MEMORY (${q}):\n${mem.slice(0, 1200)}`);
-      }
-    } catch {}
+  // Memory recall + inbox scan in parallel — they were sequential and
+  // each is an independent bounded fetch; serializing them added seconds
+  // to every coached action for no reason.
+  const [memResults, inbox] = await Promise.all([
+    Promise.all(queries.map(async (q) => {
+      try {
+        const mem = await deps.searchMemory(q);
+        return { q, mem };
+      } catch { return { q, mem: '' }; }
+    })),
+    (async () => { try { return await deps.fetchInbox(); } catch { return null; } })(),
+  ]);
+
+  for (const { q, mem } of memResults) {
+    if (mem && mem !== '[]' && mem !== '{}') {
+      sources.push({ kind: 'memory', ref: q.slice(0, 60), label: `memory: ${q}` });
+      blocks.push(`MEMORY (${q}):\n${String(mem).slice(0, 1200)}`);
+    }
   }
 
   // Inbox threads involving this recipient — reply latency evidence.
   try {
-    const inbox = await deps.fetchInbox();
     const threads: any[] = Array.isArray(inbox?.threads) ? inbox.threads : [];
     const needle = [action.recipient.ref, name].filter(Boolean).map((s) => String(s).toLowerCase());
     let hits = 0;

@@ -46,6 +46,29 @@ export function registerCortexPagesMcpRoutes(server: any, deps: Deps): void {
               ref: e.id ? String(e.id).slice(0, 120) : undefined,
             })).filter((e: any) => e.title || e.text);
             const r = fireEventRoutines(agentRuntime, incoming);
+            // Execution-coach reply observation: inbound gmail-live events
+            // teach the recipient graph response latency + topics. The
+            // latency sample is time since our last outbound to that
+            // sender — the signal that makes reception forecasts predictive.
+            // Fire-and-forget; observation must never block event ingress.
+            try {
+              const gmailEvents = incoming.filter((e: any) => e.source === 'gmail-live' && e.from);
+              if (gmailEvents.length) {
+                import('../lib/cortex-agents/recipient-graph').then(({ recordInbound, getRecipient, extractRecipientRefs, normalizeRecipientRef }) => {
+                  for (const e of gmailEvents) {
+                    const refs = extractRecipientRefs(String(e.from));
+                    const ref = refs[0] || normalizeRecipientRef(String(e.from).replace(/<[^>]*>/g, '').trim());
+                    if (!ref) continue;
+                    const profile = getRecipient(ref);
+                    const latencyMs = profile?.lastOutboundAt ? Math.max(0, Date.now() - profile.lastOutboundAt) : undefined;
+                    recordInbound(ref, {
+                      latencyMs,
+                      topic: String(e.title || '').slice(0, 60) || undefined,
+                    });
+                  }
+                }).catch(() => {});
+              }
+            } catch {}
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true, events: incoming.length, ...r }));
           } catch (e: any) {

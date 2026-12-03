@@ -33,6 +33,8 @@ export interface RecipientProfile {
   aliases: string[];
   /** Epoch ms of most recent observed interaction (either direction). */
   lastContactAt?: number;
+  /** Epoch ms of most recent OUTBOUND action — reply-latency baseline. */
+  lastOutboundAt?: number;
   /** Observed inbound-reply latencies in ms (how long THEY take to reply). */
   responseLatencySamples: number[];
   /** Topics/keywords seen in threads with this person. */
@@ -177,6 +179,7 @@ export function recordOutbound(ref: string, meta?: { kind?: string; topic?: stri
   if (!p) return;
   p.outboundCount += 1;
   p.lastContactAt = Date.now();
+  p.lastOutboundAt = Date.now();
   if (meta?.topic) {
     const t = String(meta.topic).toLowerCase().slice(0, 60);
     if (t && !p.topics.includes(t)) pushCapped(p.topics, t, MAX_TOPICS);
