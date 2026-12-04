@@ -26,6 +26,7 @@ import { speakInner } from './inner-speech';
 
 const RUNTIME = path.resolve(process.cwd(), '.cortex-runtime');
 const LEDGER = path.join(RUNTIME, 'commitments.jsonl');
+const SPE_LOG = path.join(RUNTIME, 'commitment-spe.jsonl');
 const TRUST_FILE = path.join(RUNTIME, 'commitment-trust.json');
 
 export interface Commitment {
@@ -59,6 +60,17 @@ function append(c: Commitment) {
     fs.appendFileSync(LEDGER, JSON.stringify(c) + '\n');
   } catch {}
 }
+function appendSpe(c: Commitment) {
+  try {
+    fs.mkdirSync(RUNTIME, { recursive: true });
+    fs.appendFileSync(SPE_LOG, JSON.stringify(c) + '\n');
+  } catch {}
+}
+function resolvedIds(ledger: Commitment[]): Set<string> {
+  return new Set(
+    ledger.filter((c) => c.id.endsWith('-resolved')).map((c) => c.id.slice(0, -'-resolved'.length)),
+  );
+}
 function loadTrust(): TrustState {
   try { return { agents: {}, cortex: { kept: 0, missed: 0 }, ...JSON.parse(fs.readFileSync(TRUST_FILE, 'utf8')) }; }
   catch { return { agents: {}, cortex: { kept: 0, missed: 0 } }; }
@@ -83,12 +95,7 @@ export function recordCommitment(opts: {
   return c;
 }
 
-/** Resolve a commitment — kept/missed updates the promiser's trust
- *  prior (Beta update) AND emits a social-prediction-error record. */
-export function resolveCommitment(id: string, outcome: 'kept' | 'missed' | 'renegotiated', note?: string): Commitment | null {
-  const ledger = loadLedger();
-  const c = ledger.find((x) => x.id === id && x.status === 'open');
-  if (!c) return null;
+function applyResolution(c: Commitment, outcome: 'kept' | 'missed' | 'renegotiated', note?: string): Commitment {
   c.status = outcome === 'renegotiated' ? 'renegotiated' : outcome;
   c.resolvedAt = Date.now();
   c.note = note;
@@ -106,35 +113,52 @@ export function resolveCommitment(id: string, outcome: 'kept' | 'missed' | 'rene
         valence: outcome === 'kept' ? 0.4 : -0.5,
       });
     } catch {}
-    // Social prediction error record — the fleet learns who keeps word.
-    append({
-      ...c, id: `${c.id}-spe`, status: 'open',
+    // Social prediction error record — audit trail lives in its own file so
+    // it can never re-enter the sweep (an 'open' spe with a past dueAt used
+    // to self-feed: each sweep spawned another overdue spe, forever).
+    appendSpe({
+      ...c, id: `${c.id}-spe`,
       note: `social-prediction-error: ${c.promiser} ${outcome === 'kept' ? 'kept' : 'MISSED'} "${c.text.slice(0, 60)}" owed to ${c.promisee}`,
     } as Commitment);
   }
   return c;
 }
 
+/** Resolve a commitment — kept/missed updates the promiser's trust
+ *  prior (Beta update) AND emits a social-prediction-error record. */
+export function resolveCommitment(id: string, outcome: 'kept' | 'missed' | 'renegotiated', note?: string): Commitment | null {
+  const ledger = loadLedger();
+  const resolved = resolvedIds(ledger);
+  const c = ledger.find((x) => x.id === id && x.status === 'open');
+  if (!c || resolved.has(c.id)) return null;
+  return applyResolution(c, outcome, note);
+}
+
 /** Auto-resolve open commitments whose linked task finished. */
 export function reconcileCommitments(taskId: string, taskStatus: string): number {
   const ledger = loadLedger();
+  const resolved = resolvedIds(ledger);
   let n = 0;
   for (const c of ledger) {
-    if (c.taskId === taskId && c.status === 'open') {
-      if (taskStatus === 'completed' || taskStatus === 'done') { resolveCommitment(c.id, 'kept', `task ${taskId} completed`); n++; }
-      else if (taskStatus === 'failed' || taskStatus === 'cancelled') { resolveCommitment(c.id, 'missed', `task ${taskId} ${taskStatus}`); n++; }
+    if (c.taskId === taskId && c.status === 'open' && !resolved.has(c.id)) {
+      if (taskStatus === 'completed' || taskStatus === 'done') { applyResolution(c, 'kept', `task ${taskId} completed`); n++; }
+      else if (taskStatus === 'failed' || taskStatus === 'cancelled') { applyResolution(c, 'missed', `task ${taskId} ${taskStatus}`); n++; }
     }
   }
   return n;
 }
 
-/** Sweep for due-passed open commitments → missed. */
+/** Sweep for due-passed open commitments → missed. Single ledger load;
+ *  previously each resolveCommitment re-parsed the whole file, so a large
+ *  overdue backlog made one sweep effectively unbounded. */
 export function sweepOverdue(now = Date.now()): number {
   const ledger = loadLedger();
+  const resolved = resolvedIds(ledger);
   let n = 0;
   for (const c of ledger) {
-    if (c.status === 'open' && c.dueAt && c.dueAt < now) {
-      resolveCommitment(c.id, 'missed', 'due date passed without resolution');
+    if (c.status === 'open' && c.dueAt && c.dueAt < now && !resolved.has(c.id)) {
+      applyResolution(c, 'missed', 'due date passed without resolution');
+      resolved.add(c.id);
       n++;
     }
   }
@@ -142,9 +166,10 @@ export function sweepOverdue(now = Date.now()): number {
 }
 
 export function listCommitments(filter?: { status?: string; promiser?: string; promisee?: string }) {
-  let all = loadLedger().filter((c) => !c.id.endsWith('-resolved') && !c.id.endsWith('-spe'));
+  const ledger = loadLedger();
+  let all = ledger.filter((c) => !c.id.endsWith('-resolved') && !c.id.includes('-spe'));
   // dedupe: latest resolution wins
-  const resolved = new Set(loadLedger().filter((c) => c.id.endsWith('-resolved')).map((c) => c.id.replace(/-resolved$/, '')));
+  const resolved = resolvedIds(ledger);
   all = all.filter((c) => !resolved.has(c.id) || c.status === 'open');
   if (filter?.status) all = all.filter((c) => c.status === filter.status);
   if (filter?.promiser) all = all.filter((c) => c.promiser === filter.promiser);
