@@ -31,6 +31,8 @@ interface CoachVerdictRow {
   verdict?: string;
   reception?: string;
   confidence?: number;
+  score?: number | null;
+  deliberation?: { persona: string; position: string }[];
   findings?: { kind: string; severity: string; claim: string }[];
   durationMs?: number;
   goalId?: string;
@@ -145,6 +147,16 @@ export function CortexCoachReview() {
               <div style={{ fontSize: 9, color: C.dim, marginTop: 4 }}>
                 reception: <span style={{ color: C.cyan }}>{v.reception}</span>
                 {typeof v.confidence === 'number' ? ` (${Math.round(v.confidence * 100)}%)` : ''}
+                {typeof v.score === 'number' ? <> · score <span style={{ color: v.score >= 70 ? C.green : v.score >= 40 ? C.amber : C.red }}>{v.score}</span></> : null}
+              </div>
+            )}
+            {(v.deliberation || []).length > 0 && (
+              <div style={{ marginTop: 4 }}>
+                {v.deliberation!.slice(0, 3).map((d, j) => (
+                  <div key={j} style={{ fontSize: 8.5, color: C.dim }}>
+                    <span style={{ color: C.purple || C.cyan }}>{d.persona}</span>: {d.position}
+                  </div>
+                ))}
               </div>
             )}
             {(v.findings || []).slice(0, 3).map((f, j) => (

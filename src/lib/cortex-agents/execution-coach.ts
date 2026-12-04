@@ -66,7 +66,10 @@ export interface CoachVerdict {
   action: CoachActionKind;
   recipient: string;
   verdict: CoachVerdictKind;
-  reception: { stance: string; confidence: number; reasoning: string; personas: string[] };
+  reception: { stance: string; confidence: number; score?: number; reasoning: string; personas: string[] };
+  /** Panel rehearsal transcript — the 2-3 reception lenses and their
+   *  positions before the chairman synthesized the forecast. */
+  deliberation?: { persona: string; position: string }[];
   findings: CoachFinding[];
   profile?: RecipientProfile | null;
   durationMs: number;
@@ -105,7 +108,7 @@ async function nexusGuestLLM(system: string, user: string): Promise<string> {
       internal: true,
       systemPrompt: system,
       messages: [{ role: 'user', content: user }],
-      maxTokens: 1200,
+      maxTokens: 1600,
       stream: true,
     }),
     signal: AbortSignal.timeout(60_000),
@@ -234,12 +237,14 @@ function coachPrompt(action: CoachAction, profile: RecipientProfile | null, ctx:
     ``,
     `ARTIFACT UNDER REVIEW:\n"""\n${content}\n"""`,
     ``,
-    `TASK: Simulate this recipient's reception, then file findings.`,
+    `TASK: Rehearse this artifact before it is sent. First role-play a small reception panel — 2-3 distinct lenses on how THIS recipient will receive it (drawn from their profile: e.g. 'impatient-attorney', 'data-skeptic', 'relationship-first'). Each lens states its position in one sentence, including any disagreement between lenses. Then a chairman synthesizes the panel into a single reception forecast.`,
     ``,
     `Output JSON ONLY:`,
-    `{"reception":{"stance":"receptive|neutral|skeptical|hostile|unknown","confidence":0..1,"reasoning":"<max 300 chars>","personas":["<2-4 short labels of the reception lenses you simulated, e.g. 'impatient-attorney','data-skeptic'>"]},`,
+    `{"deliberation":[{"persona":"<lens label>","position":"<one-sentence stance>"}],`,
+    `"reception":{"stance":"receptive|neutral|skeptical|hostile|unknown","confidence":0..1,"score":0-100,"reasoning":"<max 300 chars, must reflect the panel's disagreement if any>","personas":["<the lens labels used>"]},`,
     `"findings":[{"kind":"recipient_fit|timing|goal_alignment|relationship_risk|missing_context","severity":"info|caution|block","claim":"<one sentence>","evidence":[{"kind":"<source kind>","ref":"<source ref or profile field>"}],"suggestedRevision":"<optional concrete fix>"}]}`,
     ``,
+    `"score" is the predicted reception quality 0-100: 80+ likely lands well, 40-79 mixed/needs work, <40 likely backfires. It is a forecast, not a guarantee — reflect low confidence in reasoning when the profile is thin.`,
     `Rules:`,
     `- evidence MUST reference a real source: profile fields (responseLatencySamples, stanceHistory, topics), gathered sources (memory:*, gmail:*), or the artifact text itself (kind:"artifact"). Never invent evidence.`,
     `- If the artifact ignores obvious recipient context (e.g. urgent framing to someone with 5-day median reply latency), that's a timing/recipient_fit finding.`,
@@ -574,12 +579,20 @@ export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Pr
     const text = await llm(COACH_SYSTEM, coachPrompt(action, profile, ctx));
     const parsed = extractJson(text);
     if (parsed?.reception) {
+      const rawScore = Number(parsed.reception.score);
       base.reception = {
         stance: String(parsed.reception.stance || 'unknown'),
         confidence: typeof parsed.reception.confidence === 'number' ? parsed.reception.confidence : 0,
+        score: Number.isFinite(rawScore) ? Math.max(0, Math.min(100, Math.round(rawScore))) : undefined,
         reasoning: String(parsed.reception.reasoning || '').slice(0, 400),
         personas: Array.isArray(parsed.reception.personas) ? parsed.reception.personas.map(String).slice(0, 4) : [],
       };
+    }
+    if (Array.isArray(parsed?.deliberation)) {
+      const delib = parsed.deliberation.slice(0, 3)
+        .map((d: any) => ({ persona: String(d?.persona || '').slice(0, 60), position: String(d?.position || '').slice(0, 200) }))
+        .filter((d: any) => d.persona && d.position);
+      if (delib.length) base.deliberation = delib;
     }
     if (Array.isArray(parsed?.findings)) {
       for (const f of parsed.findings.slice(0, 4)) {
@@ -647,6 +660,8 @@ export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Pr
     verdict: verdict.verdict,
     reception: verdict.reception.stance,
     confidence: verdict.reception.confidence,
+    score: verdict.reception.score ?? null,
+    deliberation: verdict.deliberation || [],
     revisionOf: action.revisionOf,
     revisionImproved: verdict.revision?.improved ?? null,
     findings: verdict.findings.map((f) => ({ kind: f.kind, severity: f.severity, claim: f.claim.slice(0, 160) })),

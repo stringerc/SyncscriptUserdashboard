@@ -197,6 +197,27 @@ describe('revise-and-recheck', () => {
     expect(v2.revision!.improved).toBe(true);
   });
 
+  it('parses panel deliberation and reception score from the LLM payload', async () => {
+    const v = await coach.coachAction(
+      { kind: 'email', content: 'panel test', recipient: { ref: 'panel@test.com' } },
+      {
+        llm: async () => JSON.stringify({
+          deliberation: [
+            { persona: 'impatient-reader', position: 'Too long, will skim.' },
+            { persona: 'data-skeptic', position: 'Claims need a source.' },
+          ],
+          reception: { stance: 'skeptical', confidence: 0.7, score: 42, reasoning: 'panel split', personas: ['impatient-reader', 'data-skeptic'] },
+          findings: [],
+        }),
+        searchMemory: async () => '', fetchInbox: async () => null,
+      },
+    );
+    expect(v.deliberation?.length).toBe(2);
+    expect(v.deliberation![0].persona).toBe('impatient-reader');
+    expect(v.reception.score).toBe(42);
+    expect(v.reception.stance).toBe('skeptical');
+  });
+
   it('revisionOf with unknown prior stance reports improved=null honestly', async () => {
     const v = await coach.coachAction(
       { kind: 'message', content: 'hi', recipient: { ref: 'ghost@test.com' }, revisionOf: 1 },

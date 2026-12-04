@@ -782,7 +782,7 @@ export const CORTEX_TOOLS = [
     type: 'function',
     function: {
       name: 'cortex_coach',
-      description: 'Execution coach — pre-dispatch review of an outbound artifact destined for a specific person. Simulates how THAT recipient will receive it (using their observed reply-latency, stance history, and topics from the recipient graph plus gathered gmail/memory context), then returns a verdict: proceed | revise | hold, with evidence-cited findings and concrete suggested revisions. Use BEFORE sending a message, email, or making a call to someone — especially when drafting on the user\'s behalf. On a revise verdict, apply the suggestedRevision and re-evaluate the revised draft with revisionOf=<prior verdict ts> to confirm the reception improved before dispatching. Advisory: it reviews, it does not send.',
+      description: 'Execution coach — pre-dispatch review of an outbound artifact destined for a specific person. Simulates a reception panel deliberating how THAT recipient will receive it (using their observed reply-latency, stance history, and topics from the recipient graph plus gathered gmail/memory context), then returns a verdict: proceed | revise | hold, a predicted reception score 0-100, the panel positions, and evidence-cited findings with concrete suggested revisions. Use BEFORE sending a message, email, or making a call to someone — especially when drafting on the user\'s behalf. On a revise verdict, apply the suggestedRevision and re-evaluate the revised draft with revisionOf=<prior verdict ts> to confirm the reception improved before dispatching. Advisory: it reviews, it does not send.',
       parameters: {
         type: 'object',
         properties: {
