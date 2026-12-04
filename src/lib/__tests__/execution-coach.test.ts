@@ -227,3 +227,61 @@ describe('revise-and-recheck', () => {
     expect(v.revision!.improved).toBeNull();
   });
 });
+
+describe('coachGate enforcement', () => {
+  const verdict = (v: string, score?: number) => ({
+    action: 'email' as const, recipient: 'x', verdict: v as any,
+    reception: { stance: 'neutral', confidence: 0.5, score, reasoning: '', personas: [] },
+    findings: [], durationMs: 1,
+  });
+
+  it('advisory modes never block', () => {
+    for (const mode of ['off', 'log', 'revise']) {
+      process.env.COACH_ENFORCE = mode;
+      expect(coach.coachGate(verdict('hold', 10)).blocked).toBe(false);
+    }
+    delete process.env.COACH_ENFORCE;
+  });
+
+  it('hold mode blocks hold verdicts and low scores, not high scores', () => {
+    process.env.COACH_ENFORCE = 'hold';
+    process.env.COACH_MIN_SCORE = '40';
+    expect(coach.coachGate(verdict('hold', 90)).blocked).toBe(true);
+    expect(coach.coachGate(verdict('proceed', 20)).blocked).toBe(true);
+    expect(coach.coachGate(verdict('proceed', 85)).blocked).toBe(false);
+    expect(coach.coachGate(verdict('revise', 55)).blocked).toBe(false);
+    // Missing score is unknown, not zero — never blocks alone.
+    expect(coach.coachGate(verdict('proceed')).blocked).toBe(false);
+    delete process.env.COACH_ENFORCE;
+    delete process.env.COACH_MIN_SCORE;
+  });
+
+  it('strict mode also blocks revise verdicts', () => {
+    process.env.COACH_ENFORCE = 'strict';
+    expect(coach.coachGate(verdict('revise', 90)).blocked).toBe(true);
+    expect(coach.coachGate(verdict('proceed', 90)).blocked).toBe(false);
+    delete process.env.COACH_ENFORCE;
+  });
+});
+
+describe('full deliberation mode', () => {
+  it('COACH_DELIBERATION=full runs positions pass then synthesis', async () => {
+    process.env.COACH_DELIBERATION = 'full';
+    const calls: string[] = [];
+    const llm = async (sys: string, user: string) => {
+      calls.push(sys.slice(0, 40));
+      if (sys.includes('reception-panel rehearsal')) {
+        return JSON.stringify({ deliberation: [{ persona: 'skeptic', position: 'Needs receipts.' }] });
+      }
+      return JSON.stringify({ reception: { stance: 'skeptical', confidence: 0.7, score: 45, reasoning: '', personas: ['skeptic'] }, findings: [] });
+    };
+    const v = await coach.coachAction(
+      { kind: 'email', content: 'full mode', recipient: { ref: 'full@test.com' } },
+      { llm, searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    expect(calls.length).toBe(2);
+    expect(v.deliberation?.[0].persona).toBe('skeptic');
+    expect(v.reception.score).toBe(45);
+    delete process.env.COACH_DELIBERATION;
+  });
+});

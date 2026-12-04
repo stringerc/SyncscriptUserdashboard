@@ -3827,8 +3827,8 @@ end tell`;
                 const talkingPoints = Array.isArray(args?.talkingPoints) ? args.talkingPoints.map(String) : undefined;
 
                 // Execution coach: pre-dispatch reception check on the
-                // talking points. Advisory by default; COACH_ENFORCE=hold
-                // blocks a 'hold' verdict, =revise attaches revision hints.
+                // talking points. Advisory by default; coachGate enforces
+                // COACH_ENFORCE (hold|strict) incl. COACH_MIN_SCORE gate.
                 let coach: any = null;
                 try {
                   const { coachAction } = await import('../lib/cortex-agents/execution-coach');
@@ -3838,11 +3838,12 @@ end tell`;
                     recipient: { ref: contactName || phoneNumber, name: contactName },
                   });
                 } catch {}
-                const enforce = String(process.env.COACH_ENFORCE || 'log').toLowerCase();
-                if (coach && enforce === 'hold' && coach.verdict === 'hold') {
+                const { coachGate } = await import('../lib/cortex-agents/execution-coach');
+                const gate = coachGate(coach);
+                if (gate.blocked) {
                   return res.end(JSON.stringify({
                     ok: false, tool, action: 'call', blocked: true,
-                    error: 'execution coach held this call — see coach.findings',
+                    error: `execution coach blocked this call — ${gate.reason}`,
                     coach, durationMs: Date.now() - startMs,
                   }));
                 }
@@ -3875,6 +3876,15 @@ end tell`;
                     recipient: { ref: String(args?.contactName || args?.recipientRef || 'call recipient'), name: args?.contactName ? String(args.contactName) : undefined },
                   });
                 } catch {}
+                const { coachGate } = await import('../lib/cortex-agents/execution-coach');
+                const gate = coachGate(coach);
+                if (gate.blocked) {
+                  return res.end(JSON.stringify({
+                    ok: false, tool, action: 'speech_buffer', blocked: true,
+                    error: `execution coach blocked this script — ${gate.reason}`,
+                    coach, durationMs: Date.now() - startMs,
+                  }));
+                }
                 const bufferRes = await phoneService.prepareAutonomousSpeechBuffer(scriptText);
                 return res.end(JSON.stringify({ tool, action: 'speech_buffer', ...bufferRes, ok: bufferRes.ok ?? true, coach: coach || undefined, durationMs: Date.now() - startMs }));
               }

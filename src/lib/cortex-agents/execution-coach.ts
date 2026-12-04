@@ -8,11 +8,15 @@
  *   recipient-graph   → persistent per-person reception model (this build)
  *
  * coachAction() runs PRE-DISPATCH on any outbound human-facing artifact
- * and returns a verdict: proceed | revise | hold. Advisory by default —
- * callers decide enforcement via COACH_ENFORCE (off|log|revise|hold).
+ * and returns a verdict: proceed | revise | hold, plus a predicted
+ * reception score 0-100 from a panel rehearsal. Advisory by default —
+ * callers decide enforcement via coachGate() (COACH_ENFORCE
+ * off|log|revise|hold|strict, COACH_MIN_SCORE, COACH_DELIBERATION
+ * simulated|full).
  *
  * Cost discipline: ONE nexus-guest call per coached action (tier 'fast'),
- * deterministic checks run free. Deps fully injectable for tests.
+ * two when COACH_DELIBERATION=full; deterministic checks run free.
+ * Deps fully injectable for tests.
  */
 
 import fs from 'node:fs';
@@ -225,8 +229,20 @@ const COACH_SYSTEM =
   'You are Cortex\'s execution coach. You simulate how a SPECIFIC RECIPIENT will receive a drafted outbound artifact, then file evidence-cited findings. ' +
   'You are not the recipient — you model their likely reaction from their observed history. JSON only.';
 
-function coachPrompt(action: CoachAction, profile: RecipientProfile | null, ctx: GatheredContext): string {
+function coachPrompt(action: CoachAction, profile: RecipientProfile | null, ctx: GatheredContext, preDeliberation?: { persona: string; position: string }[]): string {
   const content = action.content.slice(0, 6000);
+  const panelBlock = preDeliberation?.length
+    ? [`PANEL DELIBERATION (already held — synthesize, do not re-deliberate):`,
+       ...preDeliberation.map((d) => `- ${d.persona}: ${d.position}`),
+       ``].join('\n')
+    : '';
+  const taskBlock = preDeliberation?.length
+    ? `TASK: The reception panel has already deliberated (positions above, including any disagreement). As chairman, synthesize their positions into a single reception forecast, then file findings.`
+    : `TASK: Rehearse this artifact before it is sent. First role-play a small reception panel — 2-3 distinct lenses on how THIS recipient will receive it (drawn from their profile: e.g. 'impatient-attorney', 'data-skeptic', 'relationship-first'). Each lens states its position in one sentence, including any disagreement between lenses. Then a chairman synthesizes the panel into a single reception forecast.`;
+  const outputContract = preDeliberation?.length
+    ? `{"reception":{"stance":"receptive|neutral|skeptical|hostile|unknown","confidence":0..1,"score":0-100,"reasoning":"<max 300 chars, must reflect the panel's disagreement if any>","personas":["<the lens labels used>"]},`
+    : `{"deliberation":[{"persona":"<lens label>","position":"<one-sentence stance>"}],` + '\n' +
+      `"reception":{"stance":"receptive|neutral|skeptical|hostile|unknown","confidence":0..1,"score":0-100,"reasoning":"<max 300 chars, must reflect the panel's disagreement if any>","personas":["<the lens labels used>"]},`;
   return [
     `ACTION TYPE: ${action.kind}`,
     `RECIPIENT: ${action.recipient.name || action.recipient.ref} (ref=${action.recipient.ref}${action.recipient.relationship ? `, relationship=${action.recipient.relationship}` : ''})`,
@@ -234,14 +250,14 @@ function coachPrompt(action: CoachAction, profile: RecipientProfile | null, ctx:
     ctx.digest ? `RECIPIENT CONTEXT (PREP-style gathered sources):\n${ctx.digest}` : 'RECIPIENT CONTEXT: none gathered.',
     action.priorContext ? `PRIOR THREAD CONTEXT:\n${action.priorContext.slice(0, 1500)}` : '',
     action.goalId ? `GOAL THIS SERVES: ${action.goalId}` : '',
+    panelBlock,
     ``,
     `ARTIFACT UNDER REVIEW:\n"""\n${content}\n"""`,
     ``,
-    `TASK: Rehearse this artifact before it is sent. First role-play a small reception panel — 2-3 distinct lenses on how THIS recipient will receive it (drawn from their profile: e.g. 'impatient-attorney', 'data-skeptic', 'relationship-first'). Each lens states its position in one sentence, including any disagreement between lenses. Then a chairman synthesizes the panel into a single reception forecast.`,
+    taskBlock,
     ``,
     `Output JSON ONLY:`,
-    `{"deliberation":[{"persona":"<lens label>","position":"<one-sentence stance>"}],`,
-    `"reception":{"stance":"receptive|neutral|skeptical|hostile|unknown","confidence":0..1,"score":0-100,"reasoning":"<max 300 chars, must reflect the panel's disagreement if any>","personas":["<the lens labels used>"]},`,
+    outputContract,
     `"findings":[{"kind":"recipient_fit|timing|goal_alignment|relationship_risk|missing_context","severity":"info|caution|block","claim":"<one sentence>","evidence":[{"kind":"<source kind>","ref":"<source ref or profile field>"}],"suggestedRevision":"<optional concrete fix>"}]}`,
     ``,
     `"score" is the predicted reception quality 0-100: 80+ likely lands well, 40-79 mixed/needs work, <40 likely backfires. It is a forecast, not a guarantee — reflect low confidence in reasoning when the profile is thin.`,
@@ -251,6 +267,27 @@ function coachPrompt(action: CoachAction, profile: RecipientProfile | null, ctx:
     `- severity 'block' ONLY for genuinely harmful sends (wrong recipient facts, hostile content, legal exposure). 'caution' for suboptimal. 'info' for observations.`,
     `- Max 4 findings. Empty findings array is valid if the artifact is clean.`,
     `- suggestedRevision must be a concrete rewrite instruction, not vibes.`,
+  ].filter(Boolean).join('\n');
+}
+
+// Positions-only pass for COACH_DELIBERATION=full — the panel argues
+// before the chairman sees anything, so positions can't be reverse-
+// engineered from a foregone synthesis.
+const COACH_POSITIONS_SYSTEM =
+  'You are Cortex\'s execution coach running a reception-panel rehearsal. You generate ONLY the panel positions — independent lenses on how a specific recipient will receive a drafted artifact. JSON only.';
+
+function positionsPrompt(action: CoachAction, profile: RecipientProfile | null, ctx: GatheredContext): string {
+  const content = action.content.slice(0, 6000);
+  return [
+    `ACTION TYPE: ${action.kind}`,
+    `RECIPIENT: ${action.recipient.name || action.recipient.ref} (ref=${action.recipient.ref}${action.recipient.relationship ? `, relationship=${action.recipient.relationship}` : ''})`,
+    profile ? `RECIPIENT PROFILE (observed interaction history):\n${profileDigest(profile)}` : 'RECIPIENT PROFILE: cold — no observed interactions yet.',
+    ctx.digest ? `RECIPIENT CONTEXT (PREP-style gathered sources):\n${ctx.digest}` : 'RECIPIENT CONTEXT: none gathered.',
+    ``,
+    `ARTIFACT UNDER REVIEW:\n"""\n${content}\n"""`,
+    ``,
+    `TASK: Convene 2-3 reception lenses for THIS recipient (drawn from their profile: e.g. 'impatient-attorney', 'data-skeptic', 'relationship-first', 'deadline-driven'). Each lens independently states how it receives the artifact — one sentence each — including any disagreement between lenses.`,
+    `Output JSON ONLY: {"deliberation":[{"persona":"<lens label>","position":"<one-sentence stance>"}]}`,
   ].filter(Boolean).join('\n');
 }
 
@@ -376,10 +413,19 @@ function findLoggedVerdict(ts: number): any | null {
 
 // ── Audit log ────────────────────────────────────────────────────────────────
 
+// Monotonic ts — two coached actions in the same millisecond must not
+// share a verdictTs, or calibration's ref:ts dedupe collapses them.
+let lastLogTs = 0;
+function nextLogTs(): number {
+  const t = Date.now();
+  lastLogTs = t > lastLogTs ? t : lastLogTs + 1;
+  return lastLogTs;
+}
+
 function appendCoachLog(entry: Record<string, unknown>): void {
   try {
     fs.mkdirSync(RUNTIME, { recursive: true });
-    fs.appendFileSync(COACH_LOG, JSON.stringify({ ts: Date.now(), ...entry }) + '\n');
+    fs.appendFileSync(COACH_LOG, JSON.stringify({ ts: nextLogTs(), ...entry }) + '\n');
   } catch {}
 }
 
@@ -574,9 +620,30 @@ export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Pr
   const findings: CoachFinding[] = deterministicFindings(action, profile);
 
   // LLM reception sim — degradable: failure leaves deterministic findings only.
+  // COACH_DELIBERATION=full runs a real two-pass rehearsal: positions
+  // first (independent lenses), then chairman synthesis. Default
+  // 'simulated' keeps the single-call panel in one completion.
+  const deliberationMode = String(process.env.COACH_DELIBERATION || 'simulated').toLowerCase();
   try {
     const ctx = await gatherRecipientContext(action, profile, { searchMemory, fetchInbox });
-    const text = await llm(COACH_SYSTEM, coachPrompt(action, profile, ctx));
+    let preDeliberation: { persona: string; position: string }[] | undefined;
+    if (deliberationMode === 'full') {
+      try {
+        const posText = await llm(COACH_POSITIONS_SYSTEM, positionsPrompt(action, profile, ctx));
+        const posParsed = extractJson(posText);
+        const delib = Array.isArray(posParsed?.deliberation) ? posParsed.deliberation : [];
+        const positions = delib.slice(0, 3)
+          .map((d: any) => ({ persona: String(d?.persona || '').slice(0, 60), position: String(d?.position || '').slice(0, 200) }))
+          .filter((d: any) => d.persona && d.position);
+        if (positions.length) {
+          preDeliberation = positions;
+          base.deliberation = positions;
+        }
+      } catch {
+        preDeliberation = undefined; // positions pass failed — fall back to simulated panel
+      }
+    }
+    const text = await llm(COACH_SYSTEM, coachPrompt(action, profile, ctx, preDeliberation));
     const parsed = extractJson(text);
     if (parsed?.reception) {
       const rawScore = Number(parsed.reception.score);
@@ -671,4 +738,29 @@ export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Pr
   try { recordOutbound(ref, { kind: action.kind }); touchRecipient(ref, { name: action.recipient.name }); } catch {}
 
   return verdict;
+}
+
+// ── Enforcement gate ─────────────────────────────────────────────────────────
+//
+// COACH_ENFORCE modes:
+//   off | log | revise — advisory only, never blocks (default: log)
+//   hold   — blocks 'hold' verdicts AND any verdict whose predicted
+//            reception score falls below COACH_MIN_SCORE (default 40)
+//   strict — 'hold' behavior plus blocks 'revise' verdicts outright
+//
+// The score gate only fires when the panel produced a numeric score —
+// a missing score is unknown, not zero, and never blocks on its own.
+export function coachGate(verdict: CoachVerdict | null | undefined): { blocked: boolean; reason?: string } {
+  if (!verdict) return { blocked: false };
+  const mode = String(process.env.COACH_ENFORCE || 'log').toLowerCase();
+  if (mode === 'off' || mode === 'log' || mode === 'revise') return { blocked: false };
+  if (verdict.verdict === 'hold') return { blocked: true, reason: 'hold verdict' };
+  if (mode === 'strict' && verdict.verdict === 'revise') {
+    return { blocked: true, reason: 'revise verdict under strict enforcement' };
+  }
+  const minScore = Number(process.env.COACH_MIN_SCORE ?? 40);
+  if (typeof verdict.reception.score === 'number' && verdict.reception.score < minScore) {
+    return { blocked: true, reason: `predicted reception score ${verdict.reception.score} below minimum ${minScore}` };
+  }
+  return { blocked: false };
 }
