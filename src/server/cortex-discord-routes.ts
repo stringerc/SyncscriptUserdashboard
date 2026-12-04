@@ -357,7 +357,11 @@ export function registerCortexDiscordRoutes(server: any, deps: Deps): void {
         alerts: dval('DISCORD_CHANNEL_ALERTS') || dval('DISCORD_CHANNEL_ID'),
         briefs: dval('DISCORD_CHANNEL_BRIEFS') || dval('DISCORD_CHANNEL_ID'),
       };
-      if (discordReady() && discordChannels.default) {
+      // CORTEX_DISCORD_POLL=0 disables the REST poller suite (channel intake,
+      // thread sync, digest/forecast posting) so only ONE node polls — the
+      // relay drainer + interactions webhook stay live on every node.
+      const discordPollEnabled = dval('CORTEX_DISCORD_POLL') !== '0';
+      if (discordReady() && discordChannels.default && discordPollEnabled) {
         const token = dval('DISCORD_BOT_TOKEN');
         const post = (body: any, target: keyof typeof discordChannels = 'default') => {
           const cid = discordChannels[target] || discordChannels.default;
@@ -837,6 +841,8 @@ export function registerCortexDiscordRoutes(server: any, deps: Deps): void {
         }
         console.info('[cortex-discord] inner-voice inbox bridge enabled — 30s cadence, two-way with her self-expression');
         console.info('[cortex-discord] proactive poller enabled — 5m cadence, 5/day push budget');
+      } else if (discordReady() && discordChannels.default && !discordPollEnabled) {
+        console.info('[cortex-discord] REST pollers disabled via CORTEX_DISCORD_POLL=0 — relay drain + interactions still active');
       } else if (!discordReady()) {
         console.info('[cortex-discord] disabled — DISCORD_BOT_TOKEN/PUBLIC_KEY/OWNER_ID not all set');
       }
