@@ -65,6 +65,11 @@ export function registerCortexPagesMcpRoutes(server: any, deps: Deps): void {
                       latencyMs,
                       topic: String(e.title || '').slice(0, 60) || undefined,
                     });
+                    // Close the calibration loop: this reply resolves the
+                    // newest pending coach verdict for this recipient.
+                    import('../lib/cortex-agents/execution-coach')
+                      .then(({ markCoachOutcome }) => markCoachOutcome(ref, { latencyMs }))
+                      .catch(() => {});
                   }
                 }).catch(() => {});
               }

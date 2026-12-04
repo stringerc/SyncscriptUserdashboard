@@ -47,9 +47,17 @@ interface RecipientRow {
   updatedAt?: number;
 }
 
+interface CalibrationBand { n: number; replies: number; replyRate: number }
+interface CalibrationReport {
+  resolved: number; pending: number; uncalibrated: boolean;
+  bands: Record<string, CalibrationBand>;
+  meanConfidence: number | null; overallReplyRate: number | null;
+}
+
 export function CortexCoachReview() {
   const [verdicts, setVerdicts] = useState<CoachVerdictRow[]>([]);
   const [recipients, setRecipients] = useState<RecipientRow[]>([]);
+  const [calibration, setCalibration] = useState<CalibrationReport | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -59,7 +67,7 @@ export function CortexCoachReview() {
         const r = await fetch('/api/cortex/coach/verdicts', { cache: 'no-store' });
         const j = await r.json();
         if (!alive) return;
-        if (j.ok) { setVerdicts(j.verdicts || []); setRecipients(j.recipients || []); setError(null); }
+        if (j.ok) { setVerdicts(j.verdicts || []); setRecipients(j.recipients || []); setCalibration(j.calibration || null); setError(null); }
         else setError(j.error || 'coach feed unavailable');
       } catch (e: any) {
         if (alive) setError(String(e?.message || e));
@@ -86,6 +94,24 @@ export function CortexCoachReview() {
       <div style={{ fontSize: 9, color: C.dim, border: `1px solid ${C.border}`, borderRadius: 4, padding: '6px 8px' }}>
         Pre-dispatch reception checks on outbound calls, messages and documents — simulated through the recipient's observed history, evidence-cited, advisory by default.
       </div>
+
+      {/* Calibration strip — are the reception forecasts actually right? */}
+      {calibration && (
+        <div style={{ fontFamily: MONO, fontSize: 9, color: C.dim, border: `1px solid ${C.border}`, borderRadius: 4, padding: '6px 8px' }}>
+          <span style={{ color: C.cyan, letterSpacing: 1 }}>CALIBRATION </span>
+          {calibration.uncalibrated ? (
+            <span>uncalibrated — {calibration.resolved} resolved outcome{calibration.resolved === 1 ? '' : 's'}, {calibration.pending} pending (need ~5 to score)</span>
+          ) : (
+            <span>
+              {calibration.resolved} resolved · {calibration.pending} pending · reply rate {calibration.overallReplyRate != null ? `${Math.round(calibration.overallReplyRate * 100)}%` : '—'}
+              {calibration.meanConfidence != null ? ` · mean confidence ${Math.round(calibration.meanConfidence * 100)}%` : ''}
+              {Object.entries(calibration.bands).map(([band, b]) => (
+                <span key={band}> · {band}: pred→{Math.round(b.replyRate * 100)}% hit (n={b.n})</span>
+              ))}
+            </span>
+          )}
+        </div>
+      )}
 
       {verdicts.length === 0 && (
         <div style={{ fontSize: 10, color: C.dim }}>

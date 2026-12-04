@@ -29,6 +29,10 @@ import type { EvidenceRef } from './forecaster';
 
 const RUNTIME = process.env.CORTEX_AGENTS_STATE_DIR || path.resolve(process.cwd(), '.cortex-runtime');
 const COACH_LOG = path.join(RUNTIME, 'execution-coach.jsonl');
+const CALIBRATION_LOG = path.join(RUNTIME, 'execution-coach-calibration.jsonl');
+/** A coached action with no observed reply after this window counts as
+ *  'no-reply' in calibration — two weeks of silence is an outcome. */
+const NO_REPLY_WINDOW_MS = 14 * 86400_000;
 
 // ── Contracts (spec: 2026-12-02-cortex-execution-coach-design.md) ────────────
 
@@ -353,6 +357,155 @@ export function recentCoachVerdicts(limit = 50): any[] {
     }
     return out;
   } catch { return []; }
+}
+
+// ── Calibration: verdict → observed outcome ─────────────────────────────────
+//
+// The coach predicts reception; the recipient graph observes replies.
+// markCoachOutcome() resolves the newest unresolved eligible verdict for
+// a recipient when an inbound reply lands. coachCalibrationReport()
+// buckets predictions by stance band and scores them against outcomes —
+// the same honesty contract as the forecaster's calibrationReport:
+// unmeasured forecasts are labeled uncalibrated, never implied accurate.
+//
+// Honest caveat: the coach is advisory — we cannot prove the artifact
+// actually shipped. 'hold' verdicts are excluded (never dispatched);
+// proceed/revise verdicts assume the action went out. A reply arriving
+// after a coached action is attributed to it — correlation, not proof.
+
+interface CalibrationEntry {
+  /** ts of the verdict being resolved. */
+  verdictTs: number;
+  ref: string;
+  predictedStance: string;
+  confidence: number;
+  verdict: string;
+  outcome: 'replied' | 'no-reply';
+  latencyMs?: number;
+  resolvedAt: number;
+}
+
+function readCalibration(): CalibrationEntry[] {
+  try {
+    if (!fs.existsSync(CALIBRATION_LOG)) return [];
+    return fs.readFileSync(CALIBRATION_LOG, 'utf8').split('\n')
+      .map((l) => { try { return l.trim() ? JSON.parse(l) : null; } catch { return null; } })
+      .filter(Boolean) as CalibrationEntry[];
+  } catch { return []; }
+}
+
+function appendCalibration(entry: CalibrationEntry): void {
+  try {
+    fs.mkdirSync(RUNTIME, { recursive: true });
+    fs.appendFileSync(CALIBRATION_LOG, JSON.stringify(entry) + '\n');
+  } catch {}
+}
+
+const POSITIVE_STANCES = new Set(['receptive', 'warm', 'positive', 'engaged', 'neutral']);
+const NEGATIVE_STANCES = new Set(['skeptical', 'hostile', 'cold', 'negative', 'guarded']);
+
+/** Verdicts eligible for outcome tracking — 'hold' means the action was
+ *  never dispatched, so no reply is expected and none should be scored. */
+function outcomeEligible(v: any): boolean {
+  return (v?.verdict === 'proceed' || v?.verdict === 'revise') && v?.reception !== 'unknown';
+}
+
+/** Resolve the newest unresolved verdict for `ref` as 'replied'.
+ *  Called from the gmail-live event hook when an inbound message lands. */
+export function markCoachOutcome(ref: string, meta: { latencyMs?: number } = {}): { resolved: boolean; verdictTs?: number } {
+  const key = normalizeRecipientRef(ref);
+  if (!key) return { resolved: false };
+  const existing = new Set(readCalibration().map((c) => `${c.ref}:${c.verdictTs}`));
+  const candidates = recentCoachVerdicts(200)
+    .filter((v) => normalizeRecipientRef(String(v.ref || v.recipient || '')) === key && outcomeEligible(v))
+    .filter((v) => !existing.has(`${key}:${v.ts}`))
+    .sort((a, b) => Number(b.ts || 0) - Number(a.ts || 0));
+  const target = candidates[0];
+  if (!target) return { resolved: false };
+  appendCalibration({
+    verdictTs: Number(target.ts || 0),
+    ref: key,
+    predictedStance: String(target.reception || 'unknown'),
+    confidence: typeof target.confidence === 'number' ? target.confidence : 0,
+    verdict: String(target.verdict || ''),
+    outcome: 'replied',
+    latencyMs: typeof meta.latencyMs === 'number' ? meta.latencyMs : undefined,
+    resolvedAt: Date.now(),
+  });
+  return { resolved: true, verdictTs: target.ts };
+}
+
+export interface CoachCalibrationReport {
+  generatedAt: number;
+  resolved: number;
+  pending: number;
+  /** Stance-band → observed reply rate. Only bands with n>0 appear. */
+  bands: Record<string, { n: number; replies: number; replyRate: number }>;
+  /** Mean predicted confidence vs observed reply rate — calibration gap. */
+  meanConfidence: number | null;
+  overallReplyRate: number | null;
+  /** True when there are verdicts but too few resolved outcomes to score. */
+  uncalibrated: boolean;
+}
+
+export function coachCalibrationReport(nowMs: number = Date.now()): CoachCalibrationReport {
+  const calibration = readCalibration();
+  const resolvedKeys = new Set(calibration.map((c) => `${c.ref}:${c.verdictTs}`));
+
+  // Lazy no-reply resolution: eligible verdicts older than the window
+  // with no calibration entry count as misses. Computed on read — the
+  // log stays append-only truth, the report derives the rest.
+  const allVerdicts = recentCoachVerdicts(500);
+  const staleMisses = allVerdicts.filter((v) => {
+    const ts = Number(v?.ts || 0);
+    return outcomeEligible(v) && nowMs - ts > NO_REPLY_WINDOW_MS &&
+      !resolvedKeys.has(`${normalizeRecipientRef(String(v.ref || v.recipient || ''))}:${ts}`);
+  });
+
+  const entries: CalibrationEntry[] = [
+    ...calibration,
+    ...staleMisses.map((v) => ({
+      verdictTs: Number(v.ts || 0),
+      ref: normalizeRecipientRef(String(v.ref || v.recipient || '')),
+      predictedStance: String(v.reception || 'unknown'),
+      confidence: typeof v.confidence === 'number' ? v.confidence : 0,
+      verdict: String(v.verdict || ''),
+      outcome: 'no-reply' as const,
+      resolvedAt: nowMs,
+    })),
+  ];
+
+  const pending = allVerdicts.filter((v) => {
+    const ts = Number(v?.ts || 0);
+    return outcomeEligible(v) && nowMs - ts <= NO_REPLY_WINDOW_MS &&
+      !resolvedKeys.has(`${normalizeRecipientRef(String(v.ref || v.recipient || ''))}:${ts}`);
+  }).length;
+
+  const bands: CoachCalibrationReport['bands'] = {};
+  let confSum = 0, confN = 0, replies = 0;
+  for (const e of entries) {
+    const stance = String(e.predictedStance || 'unknown').toLowerCase();
+    const band = POSITIVE_STANCES.has(stance) ? 'positive-lean'
+      : NEGATIVE_STANCES.has(stance) ? 'negative-lean'
+      : null;
+    if (!band) continue;
+    const b = bands[band] || (bands[band] = { n: 0, replies: 0, replyRate: 0 });
+    b.n += 1;
+    if (e.outcome === 'replied') { b.replies += 1; replies += 1; }
+    confSum += e.confidence; confN += 1;
+  }
+  for (const b of Object.values(bands)) b.replyRate = b.n ? b.replies / b.n : 0;
+  const resolved = entries.filter((e) => POSITIVE_STANCES.has(String(e.predictedStance).toLowerCase()) || NEGATIVE_STANCES.has(String(e.predictedStance).toLowerCase())).length;
+
+  return {
+    generatedAt: nowMs,
+    resolved,
+    pending,
+    bands,
+    meanConfidence: confN ? confSum / confN : null,
+    overallReplyRate: resolved ? replies / resolved : null,
+    uncalibrated: resolved < 5,
+  };
 }
 
 // ── Main entry ───────────────────────────────────────────────────────────────

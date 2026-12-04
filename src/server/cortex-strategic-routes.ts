@@ -92,9 +92,9 @@ export function registerCortexStrategicRoutes(server: any, deps: Deps): void {
         if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
         if (req.method !== 'GET') return jsonRes(res, 405, { ok: false, error: 'method not allowed' });
         try {
-          const { recentCoachVerdicts } = await import('../lib/cortex-agents/execution-coach');
+          const { recentCoachVerdicts, coachCalibrationReport } = await import('../lib/cortex-agents/execution-coach');
           const { listRecipients } = await import('../lib/cortex-agents/recipient-graph');
-          return jsonRes(res, 200, { ok: true, verdicts: recentCoachVerdicts(50), recipients: listRecipients(50) });
+          return jsonRes(res, 200, { ok: true, verdicts: recentCoachVerdicts(50), recipients: listRecipients(50), calibration: coachCalibrationReport() });
         } catch (e: any) {
           return jsonRes(res, 500, { ok: false, error: String(e?.message || e) });
         }

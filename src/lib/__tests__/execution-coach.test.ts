@@ -133,3 +133,44 @@ describe('coachAction', () => {
     expect(recent[0].verdict).toBeDefined();
   });
 });
+
+describe('coach calibration', () => {
+  it('markCoachOutcome resolves the newest eligible verdict for a ref', async () => {
+    // Seed two verdicts for same recipient — older neutral, newer hostile.
+    await coach.coachAction(
+      { kind: 'email', content: 'first', recipient: { ref: 'cal@test.com' } },
+      { llm: async () => JSON.stringify({ reception: { stance: 'neutral', confidence: 0.6, reasoning: '', personas: [] }, findings: [] }), searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    await coach.coachAction(
+      { kind: 'email', content: 'second', recipient: { ref: 'cal@test.com' } },
+      { llm: async () => JSON.stringify({ reception: { stance: 'hostile', confidence: 0.9, reasoning: '', personas: [] }, findings: [] }), searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    const r = coach.markCoachOutcome('cal@test.com', { latencyMs: 3600_000 });
+    expect(r.resolved).toBe(true);
+    // Second call resolves nothing new — verdict already consumed.
+    const r2 = coach.markCoachOutcome('cal@test.com', {});
+    expect(r2.resolved).toBe(true); // resolves the older neutral verdict
+  });
+
+  it('hold verdicts are excluded from outcome tracking', async () => {
+    await coach.coachAction(
+      { kind: 'email', content: 'risky', recipient: { ref: 'hold@test.com' } },
+      { llm: async () => JSON.stringify({ reception: { stance: 'hostile', confidence: 0.9, reasoning: '', personas: [] }, findings: [{ kind: 'x', severity: 'block', claim: 'bad', evidence: [{ kind: 'a', ref: 'b' }] }] }), searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    // The only verdict is 'hold' → not eligible → nothing to resolve.
+    const before = coach.coachCalibrationReport().resolved;
+    const r = coach.markCoachOutcome('hold@test.com', {});
+    // No eligible verdict → resolved:false (or resolves an older eligible one — none exist for this ref)
+    expect(r.resolved).toBe(false);
+    expect(coach.coachCalibrationReport().resolved).toBe(before);
+  });
+
+  it('calibration report buckets stances and flags uncalibrated honestly', async () => {
+    const rep = coach.coachCalibrationReport();
+    expect(rep).toHaveProperty('bands');
+    expect(rep).toHaveProperty('uncalibrated');
+    expect(rep.pending).toBeGreaterThanOrEqual(0);
+    // With few resolved outcomes it must say uncalibrated, not imply accuracy.
+    if (rep.resolved < 5) expect(rep.uncalibrated).toBe(true);
+  });
+});
