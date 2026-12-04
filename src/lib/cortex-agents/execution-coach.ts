@@ -483,6 +483,7 @@ function appendCalibration(entry: CalibrationEntry): void {
   try {
     fs.mkdirSync(RUNTIME, { recursive: true });
     fs.appendFileSync(CALIBRATION_LOG, JSON.stringify(entry) + '\n');
+    calibrationCache = null; // new outcome → next gate check re-reads
   } catch {}
 }
 
@@ -744,15 +745,39 @@ export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Pr
 //
 // COACH_ENFORCE modes:
 //   off | log | revise — advisory only, never blocks (default: log)
+//   auto   — advisory until the calibration report has enough resolved
+//            outcomes (COACH_AUTO_MIN_RESOLVED, default 10), then behaves
+//            like 'hold'. This is the "earn trust, then enforce" path:
+//            the coach proves its forecasts on real replies before it is
+//            allowed to block anything.
 //   hold   — blocks 'hold' verdicts AND any verdict whose predicted
 //            reception score falls below COACH_MIN_SCORE (default 40)
 //   strict — 'hold' behavior plus blocks 'revise' verdicts outright
 //
 // The score gate only fires when the panel produced a numeric score —
 // a missing score is unknown, not zero, and never blocks on its own.
+
+// Calibration reads two small JSONL files; cache briefly so a burst of
+// coached actions doesn't re-parse them per call.
+let calibrationCache: { at: number; report: CoachCalibrationReport } | null = null;
+function cachedCalibration(): CoachCalibrationReport {
+  const now = Date.now();
+  if (calibrationCache && now - calibrationCache.at < 60_000) return calibrationCache.report;
+  const report = coachCalibrationReport(now);
+  calibrationCache = { at: now, report };
+  return report;
+}
+
 export function coachGate(verdict: CoachVerdict | null | undefined): { blocked: boolean; reason?: string } {
   if (!verdict) return { blocked: false };
-  const mode = String(process.env.COACH_ENFORCE || 'log').toLowerCase();
+  let mode = String(process.env.COACH_ENFORCE || 'log').toLowerCase();
+  if (mode === 'auto') {
+    const minResolved = Number(process.env.COACH_AUTO_MIN_RESOLVED ?? 10);
+    const cal = cachedCalibration();
+    // Stay advisory until the coach has earned enforcement: enough
+    // resolved outcomes AND the report no longer flags itself thin.
+    mode = cal.resolved >= minResolved && !cal.uncalibrated ? 'hold' : 'log';
+  }
   if (mode === 'off' || mode === 'log' || mode === 'revise') return { blocked: false };
   if (verdict.verdict === 'hold') return { blocked: true, reason: 'hold verdict' };
   if (mode === 'strict' && verdict.verdict === 'revise') {

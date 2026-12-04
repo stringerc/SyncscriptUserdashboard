@@ -262,6 +262,24 @@ describe('coachGate enforcement', () => {
     expect(coach.coachGate(verdict('proceed', 90)).blocked).toBe(false);
     delete process.env.COACH_ENFORCE;
   });
+
+  it('auto mode stays advisory until calibration earns enforcement, then activates', async () => {
+    process.env.COACH_ENFORCE = 'auto';
+    process.env.COACH_AUTO_MIN_RESOLVED = '3';
+    const deps = { llm: async () => JSON.stringify({ reception: { stance: 'neutral', confidence: 0.6, score: 80, reasoning: '', personas: [] }, findings: [] }), searchMemory: async () => '', fetchInbox: async () => null };
+    // Advisory while resolved outcomes are thin.
+    expect(coach.coachGate(verdict('hold', 10)).blocked).toBe(false);
+    // Seed resolved outcomes until the report clears the threshold.
+    for (const ref of ['auto1@t.com', 'auto2@t.com', 'auto3@t.com', 'auto4@t.com']) {
+      await coach.coachAction({ kind: 'email', content: 'seed', recipient: { ref } }, deps);
+      coach.markCoachOutcome(ref, {});
+    }
+    // Now enforcement should be live — a hold verdict blocks.
+    expect(coach.coachGate(verdict('hold', 10)).blocked).toBe(true);
+    expect(coach.coachGate(verdict('proceed', 90)).blocked).toBe(false);
+    delete process.env.COACH_ENFORCE;
+    delete process.env.COACH_AUTO_MIN_RESOLVED;
+  });
 });
 
 describe('full deliberation mode', () => {
