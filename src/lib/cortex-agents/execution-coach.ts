@@ -47,6 +47,10 @@ export interface CoachAction {
   recipient: { ref: string; name?: string; relationship?: string };
   goalId?: string;
   priorContext?: string;
+  /** ts of the prior verdict this draft revises — closes the
+   *  revise-and-recheck loop: the recheck verdict reports whether the
+   *  simulated reception actually improved. */
+  revisionOf?: number;
 }
 
 export interface CoachFinding {
@@ -67,6 +71,10 @@ export interface CoachVerdict {
   profile?: RecipientProfile | null;
   durationMs: number;
   error?: string;
+  /** Present when action.revisionOf was set — stance delta vs the
+   *  verdict being revised. improved=null means stances weren't
+   *  comparable (e.g. prior was 'unknown'). */
+  revision?: { of: number; stanceBefore: string; stanceAfter: string; improved: boolean | null };
 }
 
 // ── Injectable deps ─────────────────────────────────────────────────────────
@@ -335,6 +343,32 @@ function deriveVerdict(findings: CoachFinding[]): CoachVerdictKind {
   return 'proceed';
 }
 
+// Stance ordering for revise-and-recheck deltas — higher = better reception.
+const STANCE_RANK: Record<string, number> = {
+  hostile: 0, skeptical: 1, neutral: 2, unknown: -1, receptive: 3,
+};
+
+function stanceRank(stance: string): number {
+  return STANCE_RANK[String(stance || 'unknown').toLowerCase()] ?? -1;
+}
+
+/** Find a logged verdict by ts — used to score a revisionOf recheck. */
+function findLoggedVerdict(ts: number): any | null {
+  try {
+    if (!fs.existsSync(COACH_LOG)) return null;
+    const lines = fs.readFileSync(COACH_LOG, 'utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const l = lines[i].trim();
+      if (!l) continue;
+      try {
+        const j = JSON.parse(l);
+        if (Number(j?.ts) === ts) return j;
+      } catch {}
+    }
+  } catch {}
+  return null;
+}
+
 // ── Audit log ────────────────────────────────────────────────────────────────
 
 function appendCoachLog(entry: Record<string, unknown>): void {
@@ -588,6 +622,23 @@ export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Pr
     durationMs: now() - started,
   };
 
+  // Revise-and-recheck: when the caller supplies revisionOf, score the
+  // stance delta against the verdict being revised so the agent can see
+  // whether the revision actually landed before dispatching.
+  if (typeof action.revisionOf === 'number' && action.revisionOf > 0) {
+    const prior = findLoggedVerdict(action.revisionOf);
+    const before = String(prior?.reception || 'unknown');
+    const after = verdict.reception.stance || 'unknown';
+    const rb = stanceRank(before);
+    const ra = stanceRank(after);
+    verdict.revision = {
+      of: action.revisionOf,
+      stanceBefore: before,
+      stanceAfter: after,
+      improved: rb < 0 || ra < 0 ? null : ra > rb,
+    };
+  }
+
   // Persist: audit log + recipient graph outbound record.
   appendCoachLog({
     recipient: verdict.recipient,
@@ -596,6 +647,8 @@ export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Pr
     verdict: verdict.verdict,
     reception: verdict.reception.stance,
     confidence: verdict.reception.confidence,
+    revisionOf: action.revisionOf,
+    revisionImproved: verdict.revision?.improved ?? null,
     findings: verdict.findings.map((f) => ({ kind: f.kind, severity: f.severity, claim: f.claim.slice(0, 160) })),
     durationMs: verdict.durationMs,
     goalId: action.goalId,

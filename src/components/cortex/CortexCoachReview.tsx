@@ -34,6 +34,8 @@ interface CoachVerdictRow {
   findings?: { kind: string; severity: string; claim: string }[];
   durationMs?: number;
   goalId?: string;
+  revisionOf?: number;
+  revisionImproved?: boolean | null;
 }
 
 interface RecipientRow {
@@ -132,6 +134,13 @@ export function CortexCoachReview() {
               </span>
               <span style={{ fontSize: 8.5, color: C.dim }}>{v.ts ? timeAgo(v.ts) : ''}</span>
             </div>
+            {typeof v.revisionOf === 'number' && (
+              <div style={{ fontSize: 8.5, marginTop: 3 }}>
+                <span style={{ color: C.purple || C.cyan }}>↻ recheck</span>
+                {v.revisionImproved === true && <span style={{ color: C.green || C.cyan }}> — reception improved</span>}
+                {v.revisionImproved === false && <span style={{ color: C.amber }}> — no improvement</span>}
+              </div>
+            )}
             {v.reception && v.reception !== 'unknown' && (
               <div style={{ fontSize: 9, color: C.dim, marginTop: 4 }}>
                 reception: <span style={{ color: C.cyan }}>{v.reception}</span>

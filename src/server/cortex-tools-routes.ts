@@ -2115,6 +2115,7 @@ end tell`;
                   },
                   goalId: args?.goalId ? String(args.goalId) : undefined,
                   priorContext: args?.priorContext ? String(args.priorContext) : undefined,
+                  revisionOf: typeof args?.revisionOf === 'number' ? args.revisionOf : undefined,
                 });
                 return res.end(JSON.stringify({ ok: true, tool, action: 'evaluate', verdict, durationMs: Date.now() - startMs }));
               } catch (e: any) {

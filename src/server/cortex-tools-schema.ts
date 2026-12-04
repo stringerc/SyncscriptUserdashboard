@@ -782,7 +782,7 @@ export const CORTEX_TOOLS = [
     type: 'function',
     function: {
       name: 'cortex_coach',
-      description: 'Execution coach — pre-dispatch review of an outbound artifact destined for a specific person. Simulates how THAT recipient will receive it (using their observed reply-latency, stance history, and topics from the recipient graph plus gathered gmail/memory context), then returns a verdict: proceed | revise | hold, with evidence-cited findings and concrete suggested revisions. Use BEFORE sending a message, email, or making a call to someone — especially when drafting on the user\'s behalf. Advisory: it reviews, it does not send.',
+      description: 'Execution coach — pre-dispatch review of an outbound artifact destined for a specific person. Simulates how THAT recipient will receive it (using their observed reply-latency, stance history, and topics from the recipient graph plus gathered gmail/memory context), then returns a verdict: proceed | revise | hold, with evidence-cited findings and concrete suggested revisions. Use BEFORE sending a message, email, or making a call to someone — especially when drafting on the user\'s behalf. On a revise verdict, apply the suggestedRevision and re-evaluate the revised draft with revisionOf=<prior verdict ts> to confirm the reception improved before dispatching. Advisory: it reviews, it does not send.',
       parameters: {
         type: 'object',
         properties: {
@@ -793,7 +793,8 @@ export const CORTEX_TOOLS = [
           recipientName: { type: 'string', description: 'Optional display name for the recipient' },
           relationship: { type: 'string', description: 'Optional relationship context (e.g. "opposing counsel", "client", "daughter")' },
           goalId: { type: 'string', description: 'Optional life-goal id this action serves' },
-          priorContext: { type: 'string', description: 'Optional prior thread/conversation context' }
+          priorContext: { type: 'string', description: 'Optional prior thread/conversation context' },
+          revisionOf: { type: 'number', description: 'Optional ts of a prior coach verdict this draft revises — returns a stance-delta (improved?) so you can verify the revision landed before dispatching' }
         },
         required: ['action', 'kind', 'content', 'recipientRef']
       }

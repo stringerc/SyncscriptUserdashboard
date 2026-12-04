@@ -174,3 +174,35 @@ describe('coach calibration', () => {
     if (rep.resolved < 5) expect(rep.uncalibrated).toBe(true);
   });
 });
+
+describe('revise-and-recheck', () => {
+  it('revisionOf reports stance delta vs the prior logged verdict', async () => {
+    // First pass: hostile reception → revise verdict.
+    const v1 = await coach.coachAction(
+      { kind: 'email', content: 'draft one', recipient: { ref: 'recheck@test.com' } },
+      { llm: async () => JSON.stringify({ reception: { stance: 'hostile', confidence: 0.9, reasoning: '', personas: [] }, findings: [] }), searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    const priorTs = (coach.recentCoachVerdicts(50).find((v: any) => v.ref === 'recheck@test.com') as any)?.ts;
+    expect(priorTs).toBeDefined();
+
+    // Recheck with revised draft → receptive. Delta should show improvement.
+    const v2 = await coach.coachAction(
+      { kind: 'email', content: 'revised draft', recipient: { ref: 'recheck@test.com' }, revisionOf: priorTs },
+      { llm: async () => JSON.stringify({ reception: { stance: 'receptive', confidence: 0.8, reasoning: '', personas: [] }, findings: [] }), searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    expect(v2.revision).toBeDefined();
+    expect(v2.revision!.of).toBe(priorTs);
+    expect(v2.revision!.stanceBefore).toBe('hostile');
+    expect(v2.revision!.stanceAfter).toBe('receptive');
+    expect(v2.revision!.improved).toBe(true);
+  });
+
+  it('revisionOf with unknown prior stance reports improved=null honestly', async () => {
+    const v = await coach.coachAction(
+      { kind: 'message', content: 'hi', recipient: { ref: 'ghost@test.com' }, revisionOf: 1 },
+      { llm: async () => JSON.stringify({ reception: { stance: 'neutral', confidence: 0.5, reasoning: '', personas: [] }, findings: [] }), searchMemory: async () => '', fetchInbox: async () => null },
+    );
+    expect(v.revision).toBeDefined();
+    expect(v.revision!.improved).toBeNull();
+  });
+});
