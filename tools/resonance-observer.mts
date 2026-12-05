@@ -189,10 +189,17 @@ function computeMetrics() {
   const tailByNode: Record<string, { score: number; q99: number }> = {};
   for (const n of FLEET) {
     const lats = state.get(n.name)!.latencies;
-    // Per-node buffers cap at LAT_BUFFER=240; require ≥120 samples (~20 min
-    // uptime) so the 95th-pct exceedance pool stays meaningful.
-    if (lats.length < 120) continue;
+    // Per-node buffers cap at LAT_BUFFER=240 and fitGPD_PWM needs ≥10
+    // exceedances — at the 95th-pct threshold that means ≥200 samples
+    // (~33 min uptime) before a per-node fit is even possible.
+    if (lats.length < 200) continue;
     const t = computeTailHealth(lats);
+    // Per-node fits run on ~12 exceedances — PWM can explode (xi>3,
+    // q99~1e100) on outlier-dominated pools and pin score=0 for ~40min,
+    // which is alarm fatigue, not signal. A degenerate fit means "can't
+    // model this node's tail", not "node is dead" — exclude it rather
+    // than attribute falsely. Pooled fit keeps its data volume and stays.
+    if (t && (t.gpd.xi > 3 || t.quantiles.q99 > 1_000_000)) continue;
     if (t) tailByNode[n.name] = { score: +t.score.toFixed(4), q99: t.quantiles.q99 };
   }
 
@@ -281,18 +288,25 @@ function deriveRecommendations(snap: any): Recommendation[] {
   // worst per-node tail fit rather than the slowest node: a chronically slow
   // node (mlx-lm ~600ms baseline) dominates the pooled exceedances and would
   // absorb blame for another node's event-loop saturation.
-  if (r.tailHealthScore !== null && r.tailHealthScore < 0.5) {
-    const sev = r.tailHealthScore < 0.3 ? 'critical' : 'warn';
-    const perNode = (r.tailByNode ?? {}) as Record<string, { score: number; q99: number }>;
-    const worst = Object.entries(perNode).sort((a, b) => a[1].score - b[1].score)[0];
-    const tailTarget = worst && worst[1].score < 0.5 ? worst[0] : slowest;
-    const attribution = worst
-      ? `worst per-node tail: ${worst[0]} score=${worst[1].score} Q99=${worst[1].q99}ms`
+  const perNodeTails = (r.tailByNode ?? {}) as Record<string, { score: number; q99: number }>;
+  const worstNodeEntry = Object.entries(perNodeTails).sort((a, b) => a[1].score - b[1].score)[0];
+  // Fire on pooled degradation OR a single node's tail collapsing — pooled
+  // dilutes one bad node across ~2k samples, so per-node must be able to
+  // trigger on its own (harsher 0.4 bar to keep single-node noise quiet).
+  const pooledBad = r.tailHealthScore !== null && r.tailHealthScore < 0.5;
+  const nodeBad = !!worstNodeEntry && worstNodeEntry[1].score < 0.4;
+  if (pooledBad || nodeBad) {
+    const worstScore = worstNodeEntry?.[1].score ?? null;
+    const effScore = worstScore !== null ? Math.min(r.tailHealthScore ?? 1, worstScore) : (r.tailHealthScore ?? 0.5);
+    const sev = effScore < 0.3 ? 'critical' : 'warn';
+    const tailTarget = nodeBad ? worstNodeEntry![0] : (worstScore !== null && worstScore < 0.5 ? worstNodeEntry![0] : slowest);
+    const attribution = worstNodeEntry
+      ? `worst per-node tail: ${worstNodeEntry[0]} score=${worstNodeEntry[1].score} Q99=${worstNodeEntry[1].q99}ms`
       : 'no per-node attribution yet (nodes warming)';
     recs.push({
       id: 'tail-degraded', severity: sev, actuator: 'prewarm', target: tailTarget,
-      rationale: `tailHealth=${r.tailHealthScore} Q99=${r.tailQuantiles?.q99 ?? '?'}ms — extreme latencies rising above GPD model; ${attribution}`,
-      wouldDo: `pre-warm ${tailTarget ?? 'slowest node'} model weights; suggest +${Math.round((1 - r.tailHealthScore) * 60)}ms micro-delay budget on interactive path`,
+      rationale: `tailHealth=${r.tailHealthScore ?? 'warming'} Q99=${r.tailQuantiles?.q99 ?? '?'}ms — extreme latencies rising above GPD model; ${attribution}`,
+      wouldDo: `pre-warm ${tailTarget ?? 'slowest node'} model weights; suggest +${Math.round((1 - effScore) * 60)}ms micro-delay budget on interactive path`,
     });
   }
 
