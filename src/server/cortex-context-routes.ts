@@ -18,9 +18,11 @@ import {
   gmailContextProvider,
   eventlogContextProvider,
   hindsightContextProvider,
+  temporalContextProvider,
   signalsFieldProvider,
   recipientGraphFieldProvider,
   forecasterStateFieldProvider,
+  agentGraphFieldProvider,
   type ContextNeed,
   type ContextFieldNeed,
 } from '../lib/cortex-agents/context-aggregator';
@@ -69,12 +71,14 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
     gmailContextProvider(fetchLiveInbox),
     eventlogContextProvider((opts) => readEvents(opts)),
     hindsightContextProvider(),
+    temporalContextProvider(),
   ];
 
   const fieldProviders = [
     signalsFieldProvider(),
     recipientGraphFieldProvider(),
     forecasterStateFieldProvider(),
+    agentGraphFieldProvider(),
   ];
 
   // POST /api/cortex/context/gather — { needs: ContextNeed[], ttlMs? }
@@ -92,6 +96,7 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
       if (!valid.length) return sendJson(res, 400, { error: 'no valid needs' });
       const ttlMs = typeof parsed?.ttlMs === 'number' ? Math.max(0, Math.min(parsed.ttlMs, 300_000)) : undefined;
       const bundle = await gatherContextCached(valid as ContextNeed[], contextProviders, { ttlMs });
+      res.setHeader('X-Context-Cache', bundle.cacheHit ? 'hit' : 'miss');
       sendJson(res, 200, {
         digest: bundle.digest,
         sources: bundle.sources.map((s) => ({ kind: s.kind, ref: s.ref, label: s.label, text: s.text })),
@@ -118,6 +123,7 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
       if (!valid.length) return sendJson(res, 400, { error: 'no valid needs' });
       const ttlMs = typeof parsed?.ttlMs === 'number' ? Math.max(0, Math.min(parsed.ttlMs, 300_000)) : undefined;
       const bundle = await gatherFieldsCached(valid as ContextFieldNeed[], fieldProviders, { ttlMs });
+      res.setHeader('X-Context-Cache', bundle.cacheHit ? 'hit' : 'miss');
       sendJson(res, 200, {
         digest: bundle.digest,
         fields: bundle.fields.map((f) => ({ provider: f.provider, name: f.name, label: f.label, text: f.text })),

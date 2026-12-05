@@ -33,8 +33,10 @@ import {
   gatherContextCached as aggregateContext,
   memoryContextProvider,
   gmailContextProvider,
+  eventlogContextProvider,
   type ContextNeed,
 } from './context-aggregator';
+import { readEvents } from './eventlog';
 import type { EvidenceRef } from './forecaster';
 
 const RUNTIME = process.env.CORTEX_AGENTS_STATE_DIR || path.resolve(process.cwd(), '.cortex-runtime');
@@ -188,10 +190,16 @@ async function gatherRecipientContext(
     ...(name ? [{ kind: 'memory', query: name }] : []),
     ...(ref ? [{ kind: 'memory', query: ref }] : []),
     ...(name || ref ? [{ kind: 'gmail', query: name, ref }] : []),
+    // Recent agent/task lifecycle events — grounds the reception judgment
+    // in what the system actually did lately (failures, completions), and
+    // gives the revise-and-recheck loop a temporal anchor: the recheck
+    // sees events that landed between verdict and revision.
+    { kind: 'event', query: 'task.transition,agent.status', limit: 6 },
   ];
   const bundle = await aggregateContext(needs, [
     memoryContextProvider((q) => deps.searchMemory(q)),
     gmailContextProvider(deps.fetchInbox),
+    eventlogContextProvider((opts) => readEvents(opts)),
   ]);
   return {
     digest: bundle.digest.slice(0, 4000),

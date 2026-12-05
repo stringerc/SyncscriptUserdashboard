@@ -312,3 +312,78 @@ describe('gatherContextCached / gatherFieldsCached', () => {
     expect(calls).toBe(2);
   });
 });
+
+describe('temporalContextProvider', () => {
+  const now = Date.now();
+  const readers = {
+    readCommitments: async () => [
+      { id: 'c1', promiser: 'user', promisee: 'Schwab', text: 'Pay invoice', dueAt: now - 86400_000, status: 'open' },
+      { id: 'c2', promiser: 'cortex', promisee: 'user', text: 'Send recap', dueAt: now + 86400_000, status: 'open' },
+      { id: 'c3', promiser: 'x', promisee: 'y', text: 'Done thing', status: 'resolved' },
+    ],
+    readCalendar: async () => ({ events: [
+      { id: 'e1', title: 'Standup', start: now + 3600_000, attendees: 3 },
+      { id: 'e0', title: 'Past meeting', start: now - 7200_000 },
+    ] }),
+    readTasks: async () => [
+      { id: 't1', agentId: 'scout', title: 'Research X', status: 'completed', finishedAt: now - 1000, durationMs: 5000 },
+      { id: 't2', agentId: 'scout', title: 'Old task', status: 'completed', finishedAt: now - 10 * 86400_000 },
+    ],
+  };
+
+  it('surfaces open commitments ordered by due date with overdue flag', async () => {
+    const { temporalContextProvider } = await import('./context-aggregator');
+    const out = await temporalContextProvider(readers).fetchAll([{ kind: 'temporal', query: 'commitments', limit: 5 }]);
+    expect(out).toHaveLength(2); // resolved excluded
+    expect(out[0].ref).toBe('commitment:c1'); // earliest due first
+    expect(out[0].text).toContain('OVERDUE');
+    expect(out[0].text).toContain('Pay invoice');
+  });
+
+  it('filters past calendar events and recent tasks by window', async () => {
+    const { temporalContextProvider } = await import('./context-aggregator');
+    const p = temporalContextProvider(readers);
+    const cal = await p.fetchAll([{ kind: 'temporal', query: 'calendar', limit: 5 }]);
+    expect(cal).toHaveLength(1);
+    expect(cal[0].text).toContain('Standup');
+    const act = await p.fetchAll([{ kind: 'temporal', query: 'activity', limit: 5 }]);
+    expect(act).toHaveLength(1);
+    expect(act[0].text).toContain('Research X');
+  });
+});
+
+describe('agentGraphFieldProvider', () => {
+  const readers = {
+    readAgentsState: async () => ({ agents: [{ id: 'scout', name: 'SCOUT', role: 'Research' }, { id: 'librarian', name: 'LIB', role: 'Memory' }] }),
+    readFlux: async () => ({ research: { scout: { updates: 10, successes: 8, failures: 2, rewardSum: 8 } } }),
+    readPlans: async () => [{ id: 'p1', agentId: 'librarian', title: 'plan', items: [{ dependsOn: [] }, { dependsOn: ['item-0'] }, { status: 'failed' }] }],
+    readMessages: async () => [{ from: 'scout', to: 'librarian' }, { from: 'scout', to: 'librarian' }, { from: 'crew', to: 'scout' }],
+    readTasks: async () => [{ agentId: 'scout', status: 'completed' }, { agentId: 'scout', status: 'failed' }],
+  };
+
+  it('returns typed roster + digest text', async () => {
+    const { agentGraphFieldProvider, gatherFields } = await import('./context-aggregator');
+    const bundle = await gatherFields(
+      [{ kind: 'agent-graph', name: 'roster' }, { kind: 'agent-graph', name: 'flux' }, { kind: 'agent-graph', name: 'plans' }, { kind: 'agent-graph', name: 'traffic' }, { kind: 'agent-graph', name: 'tasks' }],
+      [agentGraphFieldProvider(readers)],
+    );
+    expect(bundle.fields).toHaveLength(5);
+    expect(bundle.byKey.get('agent-graph:roster')?.value).toHaveLength(2);
+    expect(bundle.byKey.get('agent-graph:plans')?.value[0].edges).toBe(1);
+    expect(bundle.byKey.get('agent-graph:traffic')?.value.pairs['scout→librarian']).toBe(2);
+    expect(bundle.digest).toContain('agent-graph:tasks');
+  });
+});
+
+describe('cacheHit flag', () => {
+  it('marks cached bundles without mutating the original', async () => {
+    const { gatherContextCached } = await import('./context-aggregator');
+    const p: ContextProvider = { kind: 'chit', async fetchAll() { return [src('chit', 'x')]; } };
+    const needs = [{ kind: 'chit', query: 'uniq-' + Math.random() }];
+    const b1 = await gatherContextCached(needs, [p], { ttlMs: 60_000 });
+    expect(b1.cacheHit).toBeUndefined();
+    const b2 = await gatherContextCached(needs, [p], { ttlMs: 60_000 });
+    expect(b2.cacheHit).toBe(true);
+    expect(b1.cacheHit).toBeUndefined(); // original untouched
+  });
+});

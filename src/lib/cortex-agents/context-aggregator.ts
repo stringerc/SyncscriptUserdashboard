@@ -66,6 +66,9 @@ export interface ContextBundle {
   /** Every need that produced no provider or failed — honest coverage. */
   errors: { kind: string; query?: string; error: string }[];
   elapsedMs: number;
+  /** Present only on gatherContextCached hits — true when served from the
+   *  short-TTL bundle cache instead of refetching upstreams. */
+  cacheHit?: boolean;
 }
 
 const DEFAULT_NEED_TIMEOUT_MS = 15_000;
@@ -382,6 +385,8 @@ export interface FieldBundle {
   /** Rendered "## provider:name\ntext" blocks for prompt context. */
   digest: string;
   elapsedMs: number;
+  /** True when served from the gatherFields cache rather than freshly gathered. */
+  cacheHit?: boolean;
 }
 
 /**
@@ -588,7 +593,9 @@ export function gatherContextCached(
   const kinds = (Array.isArray(providers) ? providers : Object.values(providers)).map((p) => p.kind);
   const key = cacheKey('ctx', needs, kinds);
   const hit = contextCache.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) return hit.promise;
+  if (hit && Date.now() - hit.at < ttlMs) {
+    return hit.promise.then((b) => ({ ...b, cacheHit: true }));
+  }
   const promise = gatherContext(needs, providers, opts);
   contextCache.set(key, { at: Date.now(), promise });
   evictOldest(contextCache);
@@ -605,9 +612,246 @@ export function gatherFieldsCached(
   const kinds = (Array.isArray(providers) ? providers : Object.values(providers)).map((p) => p.kind);
   const key = cacheKey('fld', needs, kinds);
   const hit = fieldCache.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) return hit.promise;
+  if (hit && Date.now() - hit.at < ttlMs) {
+    return hit.promise.then((b) => ({ ...b, cacheHit: true }));
+  }
   const promise = gatherFields(needs, providers, opts);
   fieldCache.set(key, { at: Date.now(), promise });
   evictOldest(fieldCache);
   return promise;
+}
+
+// ── Phase 3: temporal + agent-graph providers ──────────────────────────────
+
+export interface TemporalReaders {
+  readCommitments?: () => Promise<any[] | { commitments?: any[] }> | any[] | { commitments?: any[] };
+  readCalendar?: () => Promise<{ events?: any[] } | any[]> | { events?: any[] } | any[];
+  readTasks?: (limit?: number) => Promise<any[]> | any[];
+}
+
+function runtimeFile(name: string): string {
+  const dir = process.env.CORTEX_AGENTS_STATE_DIR || `${process.cwd()}/.cortex-runtime`;
+  return `${dir}/${name}`;
+}
+
+async function defaultTemporalReaders(): Promise<Required<TemporalReaders>> {
+  const fs = await import('node:fs');
+  const readJson = async (file: string, fallback: any) => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+  };
+  const readJsonl = async (file: string, limit: number) => {
+    try {
+      const lines = fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean);
+      return lines.slice(-limit).map((l: string) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    } catch { return []; }
+  };
+  return {
+    readCommitments: async () => {
+      const raw = await readJsonl(runtimeFile('commitments.jsonl'), 400);
+      return Array.isArray(raw) ? raw : [];
+    },
+    readCalendar: async () => {
+      const j = await readJson(runtimeFile('calendar-upcoming.json'), { events: [] });
+      return j;
+    },
+    readTasks: async (limit = 200) => readJsonl(runtimeFile('task-archive.jsonl'), limit),
+  };
+}
+
+/**
+ * Temporal context — time-relative state as citable sources: open/missed
+ * commitments ordered by due date, upcoming calendar events, and recent
+ * task completions inside a window. Agents ask "what is live NOW"
+ * instead of each parsing the same state files in their own dialect.
+ */
+export function temporalContextProvider(readers?: TemporalReaders): ContextProvider {
+  return {
+    kind: 'temporal',
+    async fetchAll(needs) {
+      const r = readers ?? await defaultTemporalReaders();
+      const now = Date.now();
+      const out: ContextSource[] = [];
+      await Promise.all(needs.map(async (need) => {
+        const topic = String(need.query || 'commitments').toLowerCase();
+        const limit = need.limit ?? 6;
+        try {
+          if (topic.includes('commit')) {
+            const raw: any = await r.readCommitments!();
+            const list = Array.isArray(raw) ? raw : (raw?.commitments || []);
+            const live = list
+              .filter((c: any) => c && (c.status === 'open' || c.status === 'missed'))
+              .sort((a: any, b: any) => (a.dueAt ?? a.madeAt ?? 0) - (b.dueAt ?? b.madeAt ?? 0))
+              .slice(0, limit);
+            for (const c of live) {
+              const due = c.dueAt ? new Date(c.dueAt).toISOString().slice(0, 10) : 'no-due';
+              const overdue = c.dueAt && c.dueAt < now ? ' OVERDUE' : '';
+              out.push({
+                kind: 'temporal',
+                ref: `commitment:${String(c.id || c.text || '').slice(0, 60)}`,
+                label: `commitment ${c.status}${overdue}`,
+                text: `${c.promiser || '?'} → ${c.promisee || '?'}: ${String(c.text || '').slice(0, 140)} (due ${due}${overdue ? ', OVERDUE' : ''})`,
+                __needQuery: topic.slice(0, 60), __needLimit: limit,
+              });
+            }
+          } else if (topic.includes('calendar') || topic.includes('event') || topic.includes('schedule')) {
+            const raw: any = await r.readCalendar!();
+            const events = Array.isArray(raw) ? raw : (raw?.events || []);
+            const upcoming = events
+              .filter((e: any) => {
+                const t = Number(e?.start ?? e?.startTime ?? 0);
+                return t > now - 3600_000;
+              })
+              .sort((a: any, b: any) => Number(a?.start ?? a?.startTime ?? 0) - Number(b?.start ?? b?.startTime ?? 0))
+              .slice(0, limit);
+            for (const e of upcoming) {
+              const t = Number(e?.start ?? e?.startTime ?? 0);
+              out.push({
+                kind: 'temporal',
+                ref: `event:${String(e?.id || e?.title || '').slice(0, 60)}`,
+                label: 'calendar event',
+                text: `${e?.title || e?.summary || 'event'} @ ${new Date(t).toISOString()} (${e?.attendees ?? e?.attendeeCount ?? 0} attendees)`,
+                __needQuery: topic.slice(0, 60), __needLimit: limit,
+              });
+            }
+          } else {
+            // activity: recent task completions/failures inside the window
+            const windowMs = /week|7d/i.test(topic) ? 7 * 86400_000 : 86400_000;
+            const tasks: any[] = await r.readTasks!(limit * 4) ?? [];
+            const recent = tasks
+              .filter((t: any) => (t.finishedAt ?? t.createdAt ?? 0) > now - windowMs)
+              .slice(-limit);
+            for (const t of recent) {
+              out.push({
+                kind: 'temporal',
+                ref: `task:${String(t.id || '').slice(0, 60)}`,
+                label: `task ${t.status || '?'}`,
+                text: `${t.agentId || '?'}: ${String(t.title || t.kind || 'task').slice(0, 100)} → ${t.status}${t.durationMs ? ` (${Math.round(t.durationMs / 1000)}s)` : ''}`,
+                __needQuery: topic.slice(0, 60), __needLimit: limit,
+              });
+            }
+          }
+        } catch { /* honest-empty per need */ }
+      }));
+      return out;
+    },
+  };
+}
+
+export interface AgentGraphReaders {
+  readAgentsState?: () => Promise<any> | any;
+  readFlux?: () => Promise<any> | any;
+  readPlans?: () => Promise<any[]> | any[];
+  readMessages?: () => Promise<any[]> | any[];
+  readTasks?: (limit?: number) => Promise<any[]> | any[];
+}
+
+async function defaultAgentGraphReaders(): Promise<Required<AgentGraphReaders>> {
+  const base = await defaultTemporalReaders();
+  const fs = await import('node:fs');
+  const readJson = async (file: string, fallback: any) => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+  };
+  const readJsonSafe = async (file: string, fallback: any) => {
+    try { const j = JSON.parse(fs.readFileSync(file, 'utf8')); return Array.isArray(j) ? j : (j?.messages || j?.items || []); } catch { return fallback; }
+  };
+  return {
+    readAgentsState: async () => readJson(runtimeFile('agents-state.json'), { agents: [] }),
+    readFlux: async () => readJson(runtimeFile('agent-flux.json'), {}),
+    readPlans: async () => readJsonSafe(runtimeFile('agent-plans.json'), []),
+    readMessages: async () => readJsonSafe(runtimeFile('messages.json'), []),
+    readTasks: base.readTasks,
+  };
+}
+
+/**
+ * Agent-graph fields — the cross-agent dependency/traffic picture as
+ * typed state: roster, per-kind flux performance, plan dependency edges
+ * (items[].dependsOn), recent inter-agent messages, per-agent task
+ * throughput. This is the "which agents depend on whom and how are they
+ * doing" view no single agent previously had.
+ */
+export function agentGraphFieldProvider(readers?: AgentGraphReaders): ContextFieldProvider {
+  return {
+    kind: 'agent-graph',
+    async fetchAll(needs) {
+      const r = readers ?? await defaultAgentGraphReaders();
+      const out: ContextField[] = [];
+      for (const need of needs) {
+        try {
+          if (need.name === 'roster') {
+            const j: any = await r.readAgentsState();
+            const agents = Array.isArray(j?.agents) ? j.agents : [];
+            out.push({
+              provider: 'agent-graph', name: 'roster', label: `${agents.length} registered agents`,
+              value: agents.map((a: any) => ({ id: a.id, name: a.name, role: a.role })),
+              text: agents.slice(0, 12).map((a: any) => `${a.id}: ${String(a.role || '').slice(0, 60)}`).join('\n'),
+            });
+          } else if (need.name === 'flux') {
+            const j: any = await r.readFlux();
+            const kinds = Object.entries(j || {}).slice(0, 20).map(([kind, perAgent]: any) => ({
+              kind,
+              agents: Object.entries(perAgent || {}).map(([agentId, s]: any) => ({
+                agentId,
+                updates: s?.updates ?? 0, successes: s?.successes ?? 0,
+                failures: s?.failures ?? 0, reward: s?.rewardSum ?? 0,
+              })),
+            }));
+            out.push({
+              provider: 'agent-graph', name: 'flux', label: 'per-kind agent performance',
+              value: kinds,
+              text: kinds.slice(0, 8).map((k: any) =>
+                `${k.kind}: ${k.agents.map((a: any) => `${a.agentId}(${a.successes}✓/${a.failures}✗)`).join(', ')}`,
+              ).join('\n'),
+            });
+          } else if (need.name === 'plans') {
+            const plans: any[] = await r.readPlans() ?? [];
+            const withEdges = plans.map((p: any) => ({
+              id: p.id, agentId: p.agentId, title: String(p.title || '').slice(0, 80),
+              items: (p.items || []).length,
+              edges: (p.items || []).reduce((n: number, it: any) => n + (it?.dependsOn?.length || 0), 0),
+              failed: (p.items || []).filter((it: any) => it?.status === 'failed').length,
+            }));
+            out.push({
+              provider: 'agent-graph', name: 'plans', label: `${withEdges.length} agent plans`,
+              value: withEdges,
+              text: withEdges.slice(0, 10).map((p: any) =>
+                `${p.agentId}: "${p.title}" — ${p.items} items, ${p.edges} deps, ${p.failed} failed`,
+              ).join('\n'),
+            });
+          } else if (need.name === 'traffic') {
+            const msgs: any[] = await r.readMessages() ?? [];
+            const recent = msgs.slice(-30);
+            const byPair = new Map<string, number>();
+            for (const m of recent) {
+              const k = `${m?.from || '?'}→${m?.to || '?'}`;
+              byPair.set(k, (byPair.get(k) || 0) + 1);
+            }
+            out.push({
+              provider: 'agent-graph', name: 'traffic', label: `${recent.length} recent agent messages`,
+              value: { total: msgs.length, pairs: Object.fromEntries(byPair) },
+              text: [...byPair.entries()].map(([k, n]) => `${k}: ${n}`).join('\n'),
+            });
+          } else if (need.name === 'tasks') {
+            const limit = typeof need.args?.limit === 'number' ? need.args.limit : 100;
+            const tasks: any[] = await r.readTasks!(limit) ?? [];
+            const byAgent = new Map<string, { total: number; completed: number; failed: number }>();
+            for (const t of tasks) {
+              const id = String(t?.agentId || '?');
+              const cur = byAgent.get(id) || { total: 0, completed: 0, failed: 0 };
+              cur.total += 1;
+              if (t?.status === 'completed') cur.completed += 1;
+              if (t?.status === 'failed') cur.failed += 1;
+              byAgent.set(id, cur);
+            }
+            out.push({
+              provider: 'agent-graph', name: 'tasks', label: `task throughput (${tasks.length} recent)`,
+              value: Object.fromEntries(byAgent),
+              text: [...byAgent.entries()].map(([id, s]) => `${id}: ${s.completed}✓/${s.failed}✗ of ${s.total}`).join('\n'),
+            });
+          }
+        } catch { /* honest-empty per need */ }
+      }
+      return out;
+    },
+  };
 }
