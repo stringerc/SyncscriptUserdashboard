@@ -47,6 +47,8 @@ async function post(url: string, body: any) {
 
 export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const [data, setData] = useState<TowerData | null>(null);
+  const [fabricTel, setFabricTel] = useState<any>(null);
+  const [depFields, setDepFields] = useState<any[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [question, setQuestion] = useState('');
   const [lane, setLane] = useState<'contained' | 'reversible' | 'hard'>('reversible');
@@ -54,10 +56,20 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
 
   const refresh = async () => {
     try {
-      const res = await fetch('/api/cortex/tower', { cache: 'no-store' });
-      const j = await res.json();
-      if (j.ok) { setData(j); setError(null); }
-      else setError(j.error || 'tower read failed');
+      const [towerRes, telRes, depRes] = await Promise.all([
+        fetch('/api/cortex/tower', { cache: 'no-store' }).then((r) => r.json()),
+        fetch('/api/cortex/context/telemetry', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        post('/api/cortex/context/fields', {
+          needs: [
+            { kind: 'agent-dependencies', name: 'edges' },
+            { kind: 'agent-dependencies', name: 'cascade-risks' },
+          ],
+        }).catch(() => null),
+      ]);
+      if (towerRes.ok) { setData(towerRes); setError(null); }
+      else setError(towerRes.error || 'tower read failed');
+      if (telRes) setFabricTel(telRes);
+      if (Array.isArray(depRes?.fields)) setDepFields(depRes.fields);
     } catch (e: any) {
       setError(e?.message || 'tower unreachable');
     }
@@ -220,6 +232,28 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
             <div key={p.id} style={{ fontSize: 8, color: DIM, padding: '3px 0', display: 'flex', justifyContent: 'space-between', gap: 8 }}>
               <span style={{ color: 'rgba(203,213,225,0.85)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</span>
               <span style={{ whiteSpace: 'nowrap', color: p.waitMinutes > 120 ? 'var(--ss-danger)' : DIM }}>WAITING {p.waitMinutes}m</span>
+            </div>
+          ))}
+        </Section>
+
+        {/* Context Fabric & Cross-Agent Dependencies */}
+        <Section
+          title="CONTEXT FABRIC & DEPENDENCY GRAPH"
+          right={<span style={{ fontSize: 7, color: DIM }}>
+            {fabricTel?.passport?.totals
+              ? `${Math.round((fabricTel.passport.totals.hitRate || 0) * 100)}% REUSE · ${fabricTel.cache?.adaptiveEntries?.length ?? 0} ADAPTIVE KEYS`
+              : 'TELEMETRY PENDING'}
+          </span>}
+        >
+          <div style={{ display: 'flex', gap: 16, fontSize: 8, color: DIM, flexWrap: 'wrap', marginBottom: 6 }}>
+            <span>PASSPORTS ISSUED — <span style={{ color: INK }}>{fabricTel?.passport?.totals?.issued ?? 0}</span></span>
+            <span>NEEDS SKIPPED — <span style={{ color: 'var(--ss-success)' }}>{fabricTel?.passport?.totals?.needsSkipped ?? 0}</span></span>
+            <span>DRIFT EVENTS — <span style={{ color: (fabricTel?.cache?.driftEvents?.length ?? 0) > 0 ? 'var(--ss-warning)' : INK }}>{fabricTel?.cache?.driftEvents?.length ?? 0}</span></span>
+          </div>
+          {(depFields || []).map((f: any) => (
+            <div key={`${f.provider}:${f.name}`} style={{ fontSize: 8, color: 'rgba(203,213,225,0.85)', marginTop: 3 }}>
+              <span style={{ color: 'rgba(165,243,252,0.85)', fontWeight: 700 }}>{f.label}:</span>{' '}
+              <span style={{ color: DIM }}>{f.text}</span>
             </div>
           ))}
         </Section>

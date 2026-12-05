@@ -109,6 +109,20 @@ export function getProprioception(nowMs: number = Date.now()): ProprioceptionSna
     detail: `${pending} dispatch intent${pending === 1 ? '' : 's'} in veto window`,
   });
 
+  // ── SENSE: context fabric (passports, adaptive/predictive TTL, dependency graph) ──
+  const fabricDir = process.env.CORTEX_AGENTS_STATE_DIR || RUNTIME;
+  const ctxTelemetry = readJson(path.join(fabricDir, 'context-telemetry.json'));
+  const ctxAge = ctxTelemetry?.updatedAt ? nowMs - Number(ctxTelemetry.updatedAt) : Infinity;
+  const ctxHitRate = ctxTelemetry?.passport?.totals?.hitRate;
+  const ctxAdaptive = Array.isArray(ctxTelemetry?.cache?.adaptiveEntries) ? ctxTelemetry.cache.adaptiveEntries.length : 0;
+  add({
+    id: 'sense.context_fabric', name: 'Context fabric & passports', class: 'sense',
+    state: ctxTelemetry ? (ctxAge < 3_600_000 ? 'ready' : 'degraded') : 'unknown',
+    detail: ctxTelemetry
+      ? `${ctxAdaptive} adaptive cache keys, passport hitRate=${Math.round((ctxHitRate || 0) * 100)}% (${Math.round(ctxAge / 1000)}s ago)`
+      : 'no context-telemetry.json snapshot persisted yet',
+  });
+
   const readyCount = limbs.filter((l) => l.state === 'ready').length;
   return { computedAt: nowMs, limbs, readyCount, totalCount: limbs.length };
 }

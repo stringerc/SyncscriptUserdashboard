@@ -11,14 +11,17 @@
  */
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { readEvents } from './eventlog';
-import type {
-  ContextBundle,
-  ContextField,
-  ContextFieldNeed,
-  ContextNeed,
-  ContextSource,
-  FieldBundle,
+import {
+  getContextCacheStats,
+  type ContextBundle,
+  type ContextField,
+  type ContextFieldNeed,
+  type ContextNeed,
+  type ContextSource,
+  type FieldBundle,
 } from './context-aggregator';
 
 export interface PassportSource {
@@ -98,8 +101,87 @@ const passportStats = {
 };
 
 const boundaryStats = new Map<string, BoundaryPassportStats>();
+let passportTelemetryLoaded = false;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function telemetryFilePath(): string {
+  const dir = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+  return path.join(dir, 'context-telemetry.json');
+}
+
+function ensurePassportTelemetryLoaded(): void {
+  if (passportTelemetryLoaded) return;
+  passportTelemetryLoaded = true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(telemetryFilePath(), 'utf8'));
+    const t = raw?.passport?.totals;
+    if (t && typeof t.issued === 'number') {
+      passportStats.issued = Number(t.issued || 0);
+      passportStats.hits = Number(t.hits || 0);
+      passportStats.misses = Number(t.misses || 0);
+      passportStats.expired = Number(t.expired || 0);
+      passportStats.sourcesReused = Number(t.sourcesReused || 0);
+      passportStats.fieldsReused = Number(t.fieldsReused || 0);
+      passportStats.needsSkipped = Number(t.needsSkipped || 0);
+      passportStats.estimatedCharsSaved = Number(t.estimatedCharsSaved || 0);
+    }
+    const boundaries = Array.isArray(raw?.passport?.byBoundary) ? raw.passport.byBoundary : [];
+    for (const b of boundaries) {
+      if (b?.boundary && !boundaryStats.has(b.boundary)) {
+        boundaryStats.set(String(b.boundary), {
+          boundary: String(b.boundary),
+          fromAgent: String(b.fromAgent || 'unknown'),
+          toAgent: String(b.toAgent || 'unknown'),
+          hits: Number(b.hits || 0),
+          misses: Number(b.misses || 0),
+          expired: Number(b.expired || 0),
+          sourcesReused: Number(b.sourcesReused || 0),
+          fieldsReused: Number(b.fieldsReused || 0),
+          needsSkipped: Number(b.needsSkipped || 0),
+          estimatedCharsSaved: Number(b.estimatedCharsSaved || 0),
+          lastSeenAtMs: Number(b.lastSeenAtMs || Date.now()),
+        });
+      }
+    }
+  } catch { /* no persisted snapshot yet */ }
+}
+
+export function flushContextTelemetry(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  try {
+    const file = telemetryFilePath();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const payload = {
+      updatedAt: Date.now(),
+      cache: getContextCacheStats(),
+      passport: getPassportTelemetry(),
+    };
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 1));
+    fs.renameSync(tmp, file);
+  } catch { /* telemetry persistence is best-effort */ }
+}
+
+function scheduleTelemetryFlush(): void {
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushContextTelemetry();
+  }, 1500);
+  flushTimer.unref?.();
+}
+
+export function resetPassportTelemetryDiskLoadForTests(): void {
+  passportTelemetryLoaded = false;
+  clearPassportTelemetry();
+  passportTelemetryLoaded = false;
+}
 
 function getOrCreateBoundary(fromAgent: string, toAgent: string): BoundaryPassportStats {
+  ensurePassportTelemetryLoaded();
   const from = fromAgent || 'unknown';
   const to = toAgent || 'unknown';
   const boundary = `${from}->${to}`;
@@ -124,6 +206,10 @@ function getOrCreateBoundary(fromAgent: string, toAgent: string): BoundaryPasspo
 }
 
 export function clearPassportTelemetry(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
   passportStats.issued = 0;
   passportStats.hits = 0;
   passportStats.misses = 0;
@@ -133,9 +219,11 @@ export function clearPassportTelemetry(): void {
   passportStats.needsSkipped = 0;
   passportStats.estimatedCharsSaved = 0;
   boundaryStats.clear();
+  passportTelemetryLoaded = true;
 }
 
 export function getPassportTelemetry() {
+  ensurePassportTelemetryLoaded();
   const attempts = passportStats.hits + passportStats.misses + passportStats.expired;
   return {
     totals: {
@@ -363,7 +451,9 @@ export function createContextPassport(opts: {
   const merkleRoot = computeMerkleRoot(chain.map((h) => h.leafHash));
   const signature = signPassportRoot(passportId, digestHash, merkleRoot);
 
+  ensurePassportTelemetryLoaded();
   passportStats.issued += 1;
+  scheduleTelemetryFlush();
 
   return {
     version: 1,
@@ -487,7 +577,9 @@ export function forwardContextPassport(opts: {
     coveredFieldMap.set(`${n.kind}:${n.name}`, { kind: n.kind, name: n.name });
   }
 
+  ensurePassportTelemetryLoaded();
   passportStats.issued += 1;
+  scheduleTelemetryFlush();
 
   return {
     version: 1,
@@ -511,27 +603,13 @@ export function forwardContextPassport(opts: {
   };
 }
 
-/**
- * Emergency Context Recovery — reconstructs a bounded ContextPassport from
- * recent eventlog snapshots when cached/upstream context has expired during a
- * critical operation. Returns honest-empty sources if eventlog has no records.
- */
-export async function recoverEmergencyContext(opts: {
-  agent: string;
-  query?: string;
-  limit?: number;
-  readEventsFn?: (o?: { limit?: number }) => Promise<any[]>;
-}): Promise<{ recovered: boolean; passport: ContextPassport; eventCount: number }> {
-  const limit = Math.max(1, Math.min(opts.limit ?? 10, 30));
-  const reader = opts.readEventsFn ?? ((o?: { limit?: number }) => readEvents(o as any));
-  let events: any[] = [];
-  try {
-    events = await reader({ limit });
-  } catch {
-    events = [];
-  }
-
-  const needle = (opts.query || '').toLowerCase();
+function buildEmergencyPassport(
+  events: any[],
+  agent: string,
+  query?: string,
+  limit = 10,
+): { recovered: boolean; passport: ContextPassport; eventCount: number } {
+  const needle = (query || '').toLowerCase();
   const filtered = needle
     ? events.filter((e) => JSON.stringify(e).toLowerCase().includes(needle))
     : events;
@@ -539,7 +617,7 @@ export async function recoverEmergencyContext(opts: {
 
   const sources: ContextSource[] = selected.map((e, i) => ({
     kind: 'event',
-    ref: `emergency-${e?.id || e?.ts || i}`,
+    ref: `emergency-${e?.id || e?.seq || e?.ts || i}`,
     label: String(e?.type || e?.kind || 'event-snapshot'),
     text: String(e?.summary || e?.message || JSON.stringify(e)).slice(0, 400),
   }));
@@ -560,9 +638,9 @@ export async function recoverEmergencyContext(opts: {
 
   const passport = createContextPassport({
     fromAgent: 'emergency-recovery',
-    toAgent: opts.agent,
+    toAgent: agent,
     contextBundle: bundle,
-    needs: [{ kind: 'event', query: opts.query || 'emergency-snapshot' }],
+    needs: [{ kind: 'event', query: query || 'emergency-snapshot' }],
     ttlMs: 30_000,
   });
 
@@ -571,6 +649,46 @@ export async function recoverEmergencyContext(opts: {
     passport,
     eventCount: sources.length,
   };
+}
+
+/**
+ * Synchronous Emergency Context Recovery for tick loops (e.g. plan.ts).
+ */
+export function recoverEmergencyContextSync(opts: {
+  agent: string;
+  query?: string;
+  limit?: number;
+}): { recovered: boolean; passport: ContextPassport; eventCount: number } {
+  const limit = Math.max(1, Math.min(opts.limit ?? 10, 30));
+  let events: any[] = [];
+  try {
+    events = readEvents({ limit });
+  } catch {
+    events = [];
+  }
+  return buildEmergencyPassport(events, opts.agent, opts.query, limit);
+}
+
+/**
+ * Emergency Context Recovery — reconstructs a bounded ContextPassport from
+ * recent eventlog snapshots when cached/upstream context has expired during a
+ * critical operation. Returns honest-empty sources if eventlog has no records.
+ */
+export async function recoverEmergencyContext(opts: {
+  agent: string;
+  query?: string;
+  limit?: number;
+  readEventsFn?: (o?: { limit?: number }) => Promise<any[]> | any[];
+}): Promise<{ recovered: boolean; passport: ContextPassport; eventCount: number }> {
+  const limit = Math.max(1, Math.min(opts.limit ?? 10, 30));
+  const reader = opts.readEventsFn ?? ((o?: { limit?: number }) => readEvents(o as any));
+  let events: any[] = [];
+  try {
+    events = await reader({ limit });
+  } catch {
+    events = [];
+  }
+  return buildEmergencyPassport(events, opts.agent, opts.query, limit);
 }
 
 export function attachContextPassport(
@@ -656,6 +774,7 @@ export function hydrateContextPassport(
   b.fieldsReused += raw.fields.length;
   b.estimatedCharsSaved += raw.digest.length;
   b.lastSeenAtMs = now;
+  scheduleTelemetryFlush();
 
   return {
     fresh: true,

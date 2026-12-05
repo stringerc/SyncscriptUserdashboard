@@ -25,6 +25,8 @@ import { getCortexEnergySpineBridge } from '../cortex-energy-spine';
 import { ensureMorningFleetStandup } from './standup';
 import { readJsonlTail } from '../jsonl-tail';
 import { planCoherence } from '../cortex-agent/plan-coherence';
+import { gatherFieldsCached, agentDependencyProvider, type ContextBundle, type ContextSource } from './context-aggregator';
+import { createContextPassport, hydrateContextPassport } from './context-passport';
 
 const RUNTIME_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const BRIEFS_DIR = path.join(RUNTIME_DIR, 'briefs');
@@ -339,7 +341,19 @@ export function makeBriefWorker(deps: {
   return async (ctx) => {
     const now = deps.now?.() ?? Date.now();
     ctx.progress(0.15);
-    const { data, raw } = await gatherBriefData(now);
+    const incomingPassport = hydrateContextPassport(ctx.task?.input, now, { agent: 'brief' });
+    const [{ data, raw }, depFieldBundle] = await Promise.all([
+      gatherBriefData(now),
+      gatherFieldsCached([{ kind: 'agent-dependencies', name: 'edges' }], [agentDependencyProvider()]).catch(() => null),
+    ]);
+    const depEdge = depFieldBundle?.byKey.get('agent-dependencies:edges');
+    const depGraph = depEdge?.value as any;
+    if (depGraph && (depGraph.blockedItems > 0 || depGraph.cascadeRisks?.length > 0)) {
+      data.watchItems.unshift({
+        text: `Plan dependency graph: ${depGraph.blockedItems} blocked step(s), ${depGraph.cascadeRisks?.length || 0} cascade risk(s)`,
+        severity: depGraph.cascadeRisks?.length > 0 ? 'warn' : 'info',
+      });
+    }
     ctx.progress(0.55);
 
     const brief = composeBrief(data);
@@ -385,6 +399,27 @@ export function makeBriefWorker(deps: {
     } else {
       discordError = 'DISCORD_BOT_TOKEN or DISCORD_CHANNEL_ID not set';
     }
+    const briefSources: ContextSource[] = [
+      ...incomingPassport.sources.map((s) => ({ kind: s.kind, ref: s.ref, label: s.label, text: s.text })),
+      { kind: 'brief', ref: dayKey, label: `Morning Brief ${dayKey}`, text: brief.phoneText.slice(0, 500) },
+    ];
+    const briefBundle: ContextBundle = {
+      sources: briefSources,
+      known: new Map(briefSources.map((s) => [`${s.kind}:${s.ref}`, s])),
+      byKind: {},
+      errors: [],
+      digest: brief.phoneText.slice(0, 4000),
+      elapsedMs: 0,
+    };
+    const contextPassport = createContextPassport({
+      fromAgent: 'brief',
+      toAgent: 'debrief',
+      contextBundle: briefBundle,
+      fieldBundle: depFieldBundle,
+      needs: [{ kind: 'brief', query: dayKey }],
+      fieldNeeds: [{ kind: 'agent-dependencies', name: 'edges' }],
+    });
+
     ctx.progress(1);
 
     return {
@@ -400,6 +435,7 @@ export function makeBriefWorker(deps: {
       discordSent,
       ...(discordError ? { discordError } : {}),
       inputs: raw,
+      contextPassport,
       note: 'iMessage + print delivery runs Mac-side via scripts/cortex-morning-deliver.mjs — check delivery-status.json',
     };
   };

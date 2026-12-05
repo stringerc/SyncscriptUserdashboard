@@ -4,8 +4,16 @@ import { registerCortexContextRoutes } from '../../server/cortex-context-routes'
 import {
   clearContextCache,
   gatherFieldsCached,
+  getContextCacheStats,
   type ContextFieldProvider,
 } from './context-aggregator';
+import {
+  clearPassportTelemetry,
+  createContextPassport,
+  forwardContextPassport,
+  verifyPassportChain,
+  MAX_DIGEST_CHARS,
+} from './context-passport';
 
 let server: http.Server;
 let baseUrl = '';
@@ -141,5 +149,102 @@ describe('/api/cortex/context/fields concurrent load & cache stress', () => {
     const res2 = await gatherFieldsCached([{ kind: 'flaky_test', name: 'ok' }], [flakyProvider]);
     expect(res2.fields).toHaveLength(1);
     expect(res2.fields[0].text).toBe('recovered');
+  });
+
+  it('handles 120 concurrent mixed HTTP requests across /fields, /gather, /invalidate, /recover, and /telemetry', async () => {
+    clearContextCache();
+    clearPassportTelemetry();
+
+    const getJson = (url: string): Promise<{ status: number; data: any }> =>
+      new Promise((resolve, reject) => {
+        const req = http.get(url, (res) => {
+          let raw = '';
+          res.on('data', (c) => (raw += c));
+          res.on('end', () => resolve({ status: res.statusCode || 0, data: JSON.parse(raw || '{}') }));
+        });
+        req.on('error', reject);
+      });
+
+    const batch: Promise<{ status: number; data: any }>[] = [];
+    for (let i = 0; i < 40; i++) {
+      batch.push(postJson(`${baseUrl}/api/cortex/context/fields`, {
+        needs: [
+          { kind: 'agent-dependencies', name: 'edges' },
+          { kind: 'signals', name: 'ambient' },
+        ],
+      }));
+    }
+    for (let i = 0; i < 40; i++) {
+      batch.push(postJson(`${baseUrl}/api/cortex/context/gather`, {
+        needs: [{ kind: 'temporal', query: 'now' }],
+      }));
+    }
+    for (let i = 0; i < 10; i++) {
+      batch.push(postJson(`${baseUrl}/api/cortex/context/invalidate`, {
+        kind: 'temporal',
+        reason: `stress-drift-${i}`,
+      }));
+    }
+    for (let i = 0; i < 15; i++) {
+      batch.push(postJson(`${baseUrl}/api/cortex/context/recover`, {
+        agent: `agent-${i % 3}`,
+        limit: 4,
+      }));
+    }
+    for (let i = 0; i < 15; i++) {
+      batch.push(getJson(`${baseUrl}/api/cortex/context/telemetry`));
+    }
+
+    const res = await Promise.all(batch);
+    expect(res).toHaveLength(120);
+    expect(res.every((r) => r.status === 200)).toBe(true);
+    const telemetry = getContextCacheStats();
+    expect(telemetry.driftEvents.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('sustains 150 concurrent 10-hop forwardContextPassport + Merkle chain verifications within MAX_DIGEST_CHARS', async () => {
+    const start = performance.now();
+    const chains = await Promise.all(
+      Array.from({ length: 15 }, (_, c) => {
+        let cur = createContextPassport({
+          fromAgent: `origin-${c}`,
+          toAgent: 'agent-1',
+          contextBundle: {
+            sources: [{ kind: 'memory', ref: `m-${c}`, label: 'Seed', text: 'S'.repeat(300) }],
+            known: new Map(),
+            byKind: {},
+            errors: [],
+            digest: 'S'.repeat(300),
+            elapsedMs: 1,
+          },
+        });
+        for (let hop = 2; hop <= 10; hop++) {
+          cur = forwardContextPassport({
+            parent: cur,
+            toAgent: `agent-${hop}`,
+            contextBundle: {
+              sources: [
+                { kind: 'memory', ref: `m-${c}`, label: 'Seed', text: 'S'.repeat(300) },
+                { kind: 'event', ref: `e-${c}-${hop}`, label: `E${hop}`, text: 'E'.repeat(280) },
+              ],
+              known: new Map(),
+              byKind: {},
+              errors: [],
+              digest: 'E'.repeat(280),
+              elapsedMs: 1,
+            },
+          });
+        }
+        return cur;
+      }),
+    );
+    const elapsedMs = performance.now() - start;
+
+    for (const p of chains) {
+      expect(p.hopCount).toBe(10);
+      expect(p.digest.length).toBeLessThanOrEqual(MAX_DIGEST_CHARS);
+      expect(verifyPassportChain(p)).toEqual({ valid: true, hops: 10 });
+    }
+    expect(elapsedMs).toBeLessThan(1500);
   });
 });

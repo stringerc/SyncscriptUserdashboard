@@ -16,6 +16,8 @@ import {
   filterMissingNeeds,
   getPassportTelemetry,
   clearPassportTelemetry,
+  flushContextTelemetry,
+  resetPassportTelemetryDiskLoadForTests,
   forwardContextPassport,
   verifyPassportChain,
   recoverEmergencyContext,
@@ -25,6 +27,9 @@ import {
 const { coachAction } = await import('./execution-coach');
 const { conveneCounsel } = await import('../cortex-counsel');
 const { runCounselPersonas } = await import('./counsel-personas');
+const { createPlan, tickPlans, getPlan, resetPlansCacheForTests } = await import('./plan');
+const { fireEventRoutines } = await import('./event-routines');
+const { getProprioception } = await import('../cortex-agent/proprioception');
 
 afterAll(() => {
   try {
@@ -39,6 +44,7 @@ import {
   gatherContextCached,
   gatherFields,
   getContextCacheStats,
+  resetContextCacheDiskLoadForTests,
   agentDependencyProvider,
   agentGraphFieldProvider,
   buildAgentDependencyGraph,
@@ -616,5 +622,124 @@ describe('Temporal Drift, Predictive TTL, Chain Validation, Compression & Emerge
     expect(empty.recovered).toBe(false);
     expect(empty.eventCount).toBe(0);
     expect(empty.passport.sources).toEqual([]);
+  });
+
+  it('relays and recovers ContextPassports across multi-step plan items and skips cascade failures', () => {
+    resetPlansCacheForTests();
+    const submitted: any[] = [];
+    const tasksById = new Map<string, any>();
+    let seq = 0;
+    const mockRuntime: any = {
+      listAgents: () => [{ id: 'scout', status: 'idle' }, { id: 'librarian', status: 'idle' }, { id: 'builder', status: 'idle' }],
+      getAgent: (id: string) => ({ id, status: 'idle' }),
+      getTask: (id: string) => tasksById.get(id),
+      submitTask: (agentId: string, kind: string, title: string, input: any) => {
+        const id = `t-${++seq}`;
+        const t = { id, agentId, kind, title, input, status: 'running', progress: 0, createdAt: Date.now() };
+        tasksById.set(id, t);
+        submitted.push(t);
+        return { ok: true, task: t };
+      },
+    };
+
+    const pRes = createPlan('scout', '3-step chain', [
+      { id: 's0', agentId: 'scout', kind: 'radar_sweep', title: 'Step 0 research' },
+      { id: 's1', agentId: 'librarian', kind: 'distill', title: 'Step 1 distill', dependsOn: ['s0'] },
+      { id: 's2', agentId: 'builder', kind: 'verify_gate', title: 'Step 2 verify', dependsOn: ['s1'] },
+    ]);
+    expect(pRes.ok).toBe(true);
+    const planId = pRes.plan!.id;
+
+    // Tick 1: dispatches s0
+    tickPlans(mockRuntime);
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0].agentId).toBe('scout');
+
+    // Complete s0 and advance tick -> captures s0 resultPassport & forwards hop-2 passport to s1
+    tasksById.get(submitted[0].id).status = 'completed';
+    tasksById.get(submitted[0].id).result = 'Found 3 key signals';
+    tickPlans(mockRuntime);
+    expect(submitted).toHaveLength(2);
+    expect(submitted[1].agentId).toBe('librarian');
+    const p1 = submitted[1].input.contextPassport;
+    expect(p1).toBeDefined();
+    expect(p1.hopCount).toBe(2);
+    expect(verifyPassportChain(p1).valid).toBe(true);
+
+    // Expire s1's stored resultPassport scenario after s1 completes -> s2 uses emergency recovery
+    tasksById.get(submitted[1].id).status = 'completed';
+    tasksById.get(submitted[1].id).result = 'Distilled rule';
+    tickPlans(mockRuntime);
+    expect(submitted).toHaveLength(3);
+    expect(submitted[2].agentId).toBe('builder');
+    const p2 = submitted[2].input.contextPassport;
+    expect(p2).toBeDefined();
+    expect(p2.hopCount).toBeGreaterThanOrEqual(3);
+    expect(verifyPassportChain(p2).valid).toBe(true);
+
+    // Cross-plan failure cascade skips dependent item cleanly
+    const failPlan = createPlan('scout', 'failing root', [{ id: 'root-fail', kind: 'radar_sweep', title: 'Fail' }]);
+    tickPlans(mockRuntime);
+    const failedTask = submitted[submitted.length - 1];
+    tasksById.get(failedTask.id).status = 'failed';
+    tasksById.get(failedTask.id).error = 'upstream boom';
+    const downstreamPlan = createPlan('prep', 'waiting on fail', [
+      { id: 'dep-wait', kind: 'brief', title: 'Wait', dependsOn: [] },
+    ]);
+    // Inject cross-plan dependency to test buildAgentDependencyGraph cascade check
+    getPlan(downstreamPlan.plan!.id)!.items[0].dependsOn = ['root-fail'];
+    tickPlans(mockRuntime);
+    expect(getPlan(downstreamPlan.plan!.id)!.items[0].status).toBe('skipped');
+    expect(getPlan(downstreamPlan.plan!.id)!.items[0].note).toContain('cascade risk');
+    expect(getPlan(planId)!.items[2].status).toBe('running');
+  });
+
+  it('triggers automatic temporal drift invalidation inside fireEventRoutines', async () => {
+    let temporalFetches = 0;
+    let memoryFetches = 0;
+    const tp: ContextProvider = {
+      kind: 'temporal',
+      async fetchAll() { temporalFetches += 1; return [{ kind: 'temporal', ref: 't', label: 'T', text: `v${temporalFetches}` }]; },
+    };
+    const mp: ContextProvider = {
+      kind: 'memory',
+      async fetchAll() { memoryFetches += 1; return [{ kind: 'memory', ref: 'm', label: 'M', text: 'memo' }]; },
+    };
+    await gatherContextCached([{ kind: 'temporal', query: 'calendar' }], [tp]);
+    await gatherContextCached([{ kind: 'memory', query: 'notes' }], [mp]);
+
+    const mockRt: any = { submitTask: () => ({ ok: true, task: { id: 'er-1' } }) };
+    const firstDrift = fireEventRoutines(mockRt, [{ source: 'gcal', type: 'calendar.updated', title: 'Board sync moved to 3pm', ref: 'evt-1' }]);
+    expect(firstDrift.driftInvalidated).toBeGreaterThanOrEqual(1);
+
+    await gatherContextCached([{ kind: 'temporal', query: 'calendar' }], [tp]);
+    const secondDrift = fireEventRoutines(mockRt, [{ source: 'gcal', type: 'calendar.updated', title: 'Board sync moved to 4pm', ref: 'evt-2' }]);
+    expect(secondDrift.driftInvalidated).toBeGreaterThanOrEqual(1);
+
+    await gatherContextCached([{ kind: 'temporal', query: 'calendar' }], [tp]);
+    await gatherContextCached([{ kind: 'memory', query: 'notes' }], [mp]);
+    expect(temporalFetches).toBe(3);
+    expect(memoryFetches).toBe(1);
+  });
+
+  it('persists TTL and passport telemetry to disk and exposes sense.context_fabric in proprioception', () => {
+    computeAdaptiveTtl('ctx|persist|key', 'digest-a');
+    createContextPassport({ fromAgent: 'brief', toAgent: 'debrief' });
+    flushContextTelemetry();
+
+    // Simulate process restart by resetting in-memory flags and caches
+    resetPassportTelemetryDiskLoadForTests();
+    resetContextCacheDiskLoadForTests();
+
+    const restoredTel = getPassportTelemetry();
+    const restoredCache = getContextCacheStats();
+    expect(restoredTel.totals.issued).toBeGreaterThanOrEqual(1);
+    expect(restoredCache.adaptiveEntries.some((e) => e.key === 'ctx|persist|key')).toBe(true);
+
+    const prop = getProprioception();
+    const limb = prop.limbs.find((l) => l.id === 'sense.context_fabric');
+    expect(limb).toBeDefined();
+    expect(limb?.state).toBe('ready');
+    expect(limb?.detail).toContain('adaptive cache keys');
   });
 });

@@ -22,6 +22,8 @@ import { discordApi } from '../cortex-discord';
 import { listStrategyProposals } from './strategy-proposals';
 import { runEveningFleetDebrief } from './standup';
 import { readJsonlTail } from '../jsonl-tail';
+import { gatherFieldsCached, agentDependencyProvider, type ContextBundle, type ContextSource } from './context-aggregator';
+import { createContextPassport, hydrateContextPassport } from './context-passport';
 
 const RUNTIME_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const DEBRIEFS_DIR = path.join(RUNTIME_DIR, 'debriefs');
@@ -215,7 +217,18 @@ export function makeDebriefWorker(deps: {
   return async (ctx) => {
     const now = deps.now?.() ?? Date.now();
     ctx.progress(0.15);
-    const { data, raw } = await gatherDebriefData(now);
+    const incomingPassport = hydrateContextPassport(ctx.task?.input, now, { agent: 'debrief' });
+    const [{ data, raw }, depFieldBundle] = await Promise.all([
+      gatherDebriefData(now),
+      gatherFieldsCached([{ kind: 'agent-dependencies', name: 'edges' }], [agentDependencyProvider()]).catch(() => null),
+    ]);
+    const depEdge = depFieldBundle?.byKey.get('agent-dependencies:edges');
+    const depGraph = depEdge?.value as any;
+    if (depGraph?.cascadeRisks?.length > 0) {
+      for (const risk of depGraph.cascadeRisks.slice(0, 2)) {
+        data.openLoops.push(`cascade: ${risk.upstreamAgentId}:${risk.upstreamId} blocks ${risk.impactedItems.length}`);
+      }
+    }
     ctx.progress(0.6);
 
     const debrief = composeDebrief(data);
@@ -268,6 +281,27 @@ export function makeDebriefWorker(deps: {
         imessage = { ok: false, error: `queue write failed: ${String(e?.message || e).slice(0, 80)}` };
       }
     }
+    const debriefSources: ContextSource[] = [
+      ...incomingPassport.sources.map((s) => ({ kind: s.kind, ref: s.ref, label: s.label, text: s.text })),
+      { kind: 'debrief', ref: dayKey, label: `Evening Debrief ${dayKey}`, text: debrief.phoneText.slice(0, 500) },
+    ];
+    const debriefBundle: ContextBundle = {
+      sources: debriefSources,
+      known: new Map(debriefSources.map((s) => [`${s.kind}:${s.ref}`, s])),
+      byKind: {},
+      errors: [],
+      digest: debrief.phoneText.slice(0, 4000),
+      elapsedMs: 0,
+    };
+    const contextPassport = createContextPassport({
+      fromAgent: 'debrief',
+      toAgent: 'brief',
+      contextBundle: debriefBundle,
+      fieldBundle: depFieldBundle,
+      needs: [{ kind: 'debrief', query: dayKey }],
+      fieldNeeds: [{ kind: 'agent-dependencies', name: 'edges' }],
+    });
+
     ctx.progress(1);
 
     return {
@@ -284,6 +318,7 @@ export function makeDebriefWorker(deps: {
       imessage,
       degradedSources: data.degradedSources,
       inputs: raw,
+      contextPassport,
     };
   };
 }

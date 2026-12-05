@@ -35,6 +35,14 @@ import {
 import { getWorldState, formatWorldStateHeader } from '../cortex-world-state';
 import { runCounselPersonas, runPersonaPosition, runPersonaPositionsBatch } from './counsel-personas';
 import { runCounselPosition } from './counsel-position';
+import {
+  gatherContextCached,
+  gatherFieldsCached,
+  eventlogContextProvider,
+  agentDependencyProvider,
+} from './context-aggregator';
+import { readEvents } from './eventlog';
+import { hydrateContextPassport } from './context-passport';
 
 const STATE_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const STRATEGY_DIR = '05 - Strategy';
@@ -113,8 +121,16 @@ async function clusterWorker(ctx: AgentContext) {
   const since = Date.now() - days * 86_400_000;
   const records = readArchive({ since, limit: 500 });
   const clusters = clusterArchive(records);
+  const depBundle = await gatherFieldsCached(
+    [{ kind: 'agent-dependencies', name: 'edges' }],
+    [agentDependencyProvider()],
+  ).catch(() => null);
+  const depEdge = depBundle?.byKey.get('agent-dependencies:edges')?.value as any;
   return {
     window: { days, records: records.length },
+    dependencySummary: depEdge
+      ? { edges: depEdge.edges?.length ?? 0, blockedItems: depEdge.blockedItems ?? 0, cascadeRisks: depEdge.cascadeRisks?.length ?? 0 }
+      : null,
     clusters: clusters.map((c) => ({
       key: c.key, type: c.type, agentId: c.agentId, failureClass: c.failureClass,
       count: c.count, taskIds: c.taskIds, sampleTitles: c.sampleTitles,
@@ -157,6 +173,18 @@ async function planWorker(ctx: AgentContext) {
     count: c.count, taskIds: c.taskIds.slice(0, 4), sampleTitles: c.sampleTitles.slice(0, 2), sampleErrors: c.sampleErrors.slice(0, 2),
   }));
 
+  const incomingPassport = hydrateContextPassport(ctx.task?.input, Date.now(), { agent: 'strategist' });
+  const [evBundle, depFieldBundle] = await Promise.all([
+    gatherContextCached(
+      [{ kind: 'event', query: 'task.transition,agent.status', limit: 8 }],
+      [eventlogContextProvider((opts) => readEvents(opts))],
+    ).catch(() => null),
+    gatherFieldsCached(
+      [{ kind: 'agent-dependencies', name: 'edges' }],
+      [agentDependencyProvider()],
+    ).catch(() => null),
+  ]);
+
   const prompt = [
     `You are STRATEGIST, the synthesis layer of the Cortex agent fleet.`,
     `Consume the evidence below and emit a RANKED ACTION PLAN. Rules:`,
@@ -168,6 +196,9 @@ async function planWorker(ctx: AgentContext) {
     `- If evidence is thin, say so explicitly rather than inventing certainty.`,
     focus ? `\nHUMAN FOCUS: ${focus}` : '',
     specExcerpt ? `\nSPEC CONTEXT (file: ${specPath}):\n${specExcerpt}` : '',
+    incomingPassport.fresh && incomingPassport.digest ? `\nWARM CONTEXT PASSPORT:\n${incomingPassport.digest.slice(0, 1200)}` : '',
+    depFieldBundle?.digest ? `\nCROSS-AGENT DEPENDENCY GRAPH:\n${depFieldBundle.digest.slice(0, 1000)}` : '',
+    evBundle?.digest ? `\nRECENT EVENTLOG TRANSITIONS:\n${evBundle.digest.slice(0, 1000)}` : '',
     `\nEVIDENCE WINDOW: last ${days} days, ${records.length} archived tasks, ${learningsCount} outcome notes, ${rules.length} distilled rules.`,
     `\nFAILURE/PATTERN CLUSTERS (ranked):\n${JSON.stringify(clusterDigest, null, 1)}`,
     `\nRULES INVENTORY:\n${JSON.stringify(rules.slice(0, 30), null, 1)}`,

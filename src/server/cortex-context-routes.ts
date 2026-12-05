@@ -30,7 +30,7 @@ import {
   type ContextNeed,
   type ContextFieldNeed,
 } from '../lib/cortex-agents/context-aggregator';
-import { getPassportTelemetry, recoverEmergencyContext } from '../lib/cortex-agents/context-passport';
+import { getPassportTelemetry, recoverEmergencyContext, flushContextTelemetry } from '../lib/cortex-agents/context-passport';
 import { readEvents } from '../lib/cortex-agents/eventlog';
 import { recallCortexMemory } from '../lib/cortex-memory';
 
@@ -147,6 +147,7 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
     if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
     if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
     if (req.method !== 'GET') return sendJson(res, 405, { error: 'GET only' });
+    flushContextTelemetry();
     sendJson(res, 200, {
       cache: getContextCacheStats(),
       passport: getPassportTelemetry(),

@@ -23,9 +23,23 @@ import path from 'node:path';
 import type { AgentRuntime } from './runtime';
 import type { AgentId, AgentTask } from './types';
 import { fluxPick, fluxRank } from './flux';
+import { buildAgentDependencyGraph, type ContextBundle, type ContextSource } from './context-aggregator';
+import {
+  attachContextPassport,
+  createContextPassport,
+  forwardContextPassport,
+  hydrateContextPassport,
+  isPassportFresh,
+  recoverEmergencyContextSync,
+  type ContextPassport,
+} from './context-passport';
 
-const STATE_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
-const PLANS_PATH = path.join(STATE_DIR, 'agent-plans.json');
+function getStateDir(): string {
+  return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+}
+function getPlansPath(): string {
+  return path.join(getStateDir(), 'agent-plans.json');
+}
 const MAX_ITEMS = 12;
 /** Items in 'running' state older than this are presumed dead — the
  *  linked task vanished without a terminal record (shouldn't happen,
@@ -52,6 +66,10 @@ export interface PlanItem {
   status: PlanItemStatus;
   taskId?: string;
   note?: string;
+  /** Brief output summary captured when a step completes. */
+  resultSummary?: string;
+  /** ContextPassport produced by this step for downstream dependants. */
+  resultPassport?: ContextPassport;
 }
 
 export interface AgentPlan {
@@ -64,10 +82,14 @@ export interface AgentPlan {
 
 let plans: AgentPlan[] | null = null;
 
+export function resetPlansCacheForTests(): void {
+  plans = null;
+}
+
 function load(): AgentPlan[] {
   if (plans) return plans;
   try {
-    const j = JSON.parse(fs.readFileSync(PLANS_PATH, 'utf8'));
+    const j = JSON.parse(fs.readFileSync(getPlansPath(), 'utf8'));
     plans = Array.isArray(j) ? j : [];
   } catch { plans = []; }
   return plans!;
@@ -75,10 +97,11 @@ function load(): AgentPlan[] {
 
 function save(): void {
   try {
-    fs.mkdirSync(STATE_DIR, { recursive: true });
-    const tmp = PLANS_PATH + '.tmp';
+    fs.mkdirSync(getStateDir(), { recursive: true });
+    const plansPath = getPlansPath();
+    const tmp = plansPath + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(load().slice(-100)));
-    fs.renameSync(tmp, PLANS_PATH);
+    fs.renameSync(tmp, plansPath);
   } catch { /* plans are best-effort durable */ }
 }
 
@@ -174,6 +197,56 @@ export function cancelPlan(id: string): boolean {
   return true;
 }
 
+function buildCompletedStepPassport(
+  plan: AgentPlan,
+  item: PlanItem,
+  task: AgentTask,
+  now: number,
+): { summary: string; passport: ContextPassport } {
+  const stepAgent = String(item.agentId ?? plan.agentId);
+  const rawResult = task.result as any;
+  const summary = typeof rawResult === 'string'
+    ? rawResult.slice(0, 400)
+    : JSON.stringify(rawResult ?? { ok: true }).slice(0, 400);
+
+  if (rawResult && typeof rawResult === 'object' && isPassportFresh(rawResult.contextPassport, now)) {
+    return { summary, passport: rawResult.contextPassport };
+  }
+
+  const src: ContextSource = {
+    kind: 'plan',
+    ref: `${plan.id}:${item.id}`,
+    label: `${stepAgent}:${item.kind}`,
+    text: summary || item.title,
+  };
+  const stepBundle: ContextBundle = {
+    sources: [src],
+    known: new Map([[`${src.kind}:${src.ref}`, src]]),
+    byKind: { plan: [src] },
+    errors: [],
+    digest: `[plan:${src.ref}] ${src.label}: ${src.text}`,
+    elapsedMs: 0,
+  };
+
+  const incomingInput = (task.input as any)?.contextPassport ? task.input : item.input;
+  const incoming = hydrateContextPassport(incomingInput, now, { agent: stepAgent });
+  const passport = incoming.fresh && incoming.passport
+    ? forwardContextPassport({
+        parent: incoming.passport,
+        toAgent: stepAgent,
+        contextBundle: stepBundle,
+        needs: [{ kind: 'plan', query: src.ref }],
+      })
+    : createContextPassport({
+        fromAgent: stepAgent,
+        toAgent: stepAgent,
+        contextBundle: stepBundle,
+        needs: [{ kind: 'plan', query: src.ref }],
+      });
+
+  return { summary, passport };
+}
+
 /** Advance every plan one tick. Called from the runtime sweep. */
 export function tickPlans(runtime: AgentRuntime): void {
   const all = load();
@@ -193,8 +266,14 @@ export function tickPlans(runtime: AgentRuntime): void {
         if (now - plan.createdAt > RUNNING_STALE_MS) { item.status = 'failed'; item.note = 'linked task record lost'; dirty = true; }
         continue;
       }
-      if (task.status === 'completed') { item.status = 'completed'; item.taskId = undefined; dirty = true; }
-      else if (['failed', 'vetoed', 'cancelled'].includes(task.status)) {
+      if (task.status === 'completed') {
+        item.status = 'completed';
+        const captured = buildCompletedStepPassport(plan, item, task, now);
+        item.resultSummary = captured.summary;
+        item.resultPassport = captured.passport;
+        item.taskId = undefined;
+        dirty = true;
+      } else if (['failed', 'vetoed', 'cancelled'].includes(task.status)) {
         item.status = task.status === 'failed' ? 'failed' : 'skipped';
         item.note = task.error ? String(task.error).slice(0, 160) : task.status;
         item.taskId = undefined;
@@ -202,13 +281,21 @@ export function tickPlans(runtime: AgentRuntime): void {
       }
     }
 
-    // 2. Cascade: a failed/skipped item blocks its dependents honestly.
+    // 2. Cascade: a failed/skipped item blocks its dependents honestly (both intra- and cross-plan).
+    const depGraph = buildAgentDependencyGraph(all);
+    const cascadedItems = new Map<string, string>();
+    for (const risk of depGraph.cascadeRisks) {
+      for (const imp of risk.impactedItems) {
+        if (!cascadedItems.has(imp)) cascadedItems.set(imp, `${risk.upstreamAgentId}:${risk.upstreamId}`);
+      }
+    }
     for (const item of plan.items) {
       if (item.status !== 'pending' && item.status !== 'ready') continue;
       const deadDep = item.dependsOn.find((d) => ['failed', 'skipped'].includes(byId.get(d)?.status || ''));
-      if (deadDep) {
+      const crossCascade = cascadedItems.get(item.id);
+      if (deadDep || crossCascade) {
         item.status = 'skipped';
-        item.note = `dependency ${deadDep} did not complete`;
+        item.note = deadDep ? `dependency ${deadDep} did not complete` : `cascade risk from failed ${crossCascade}`;
         dirty = true;
         continue;
       }
@@ -248,11 +335,71 @@ export function tickPlans(runtime: AgentRuntime): void {
           dirty = true;
           continue;
         }
-        const r = runtime.submitTask(target, next.kind, next.title, {
+
+        // Relay ContextPassport across plan steps: forward fresh upstream passport,
+        // or trigger emergency eventlog recovery if upstream passports expired.
+        let submitInput: Record<string, unknown> = {
           ...next.input,
           planId: plan.id,
           __planItem: next.id,
-        });
+        };
+        if (next.dependsOn.length > 0) {
+          let relayedPassport: ContextPassport | null = null;
+          let hadExpiredUpstream = false;
+          const upstreamSources: ContextSource[] = [];
+
+          for (const depId of next.dependsOn) {
+            const dep = byId.get(depId);
+            if (dep?.resultSummary) {
+              upstreamSources.push({
+                kind: 'plan',
+                ref: `${plan.id}:${dep.id}`,
+                label: `${String(dep.agentId ?? plan.agentId)}:${dep.kind}`,
+                text: dep.resultSummary,
+              });
+            }
+            if (dep?.resultPassport) {
+              const check = hydrateContextPassport({ contextPassport: dep.resultPassport }, now, { agent: String(target) });
+              if (check.fresh && check.passport) {
+                relayedPassport = relayedPassport
+                  ? forwardContextPassport({ parent: relayedPassport, toAgent: String(target) })
+                  : forwardContextPassport({ parent: check.passport, toAgent: String(target) });
+              } else {
+                hadExpiredUpstream = true;
+              }
+            }
+          }
+
+          if (!relayedPassport && hadExpiredUpstream) {
+            const recovered = recoverEmergencyContextSync({
+              agent: String(target),
+              query: next.title.slice(0, 120),
+              limit: 6,
+            });
+            relayedPassport = recovered.passport;
+          } else if (!relayedPassport && upstreamSources.length > 0) {
+            const bundle: ContextBundle = {
+              sources: upstreamSources,
+              known: new Map(upstreamSources.map((s) => [`${s.kind}:${s.ref}`, s])),
+              byKind: { plan: upstreamSources },
+              errors: [],
+              digest: upstreamSources.map((s) => `[plan:${s.ref}] ${s.label}: ${s.text}`).join('\n'),
+              elapsedMs: 0,
+            };
+            relayedPassport = createContextPassport({
+              fromAgent: String(plan.agentId),
+              toAgent: String(target),
+              contextBundle: bundle,
+              needs: [{ kind: 'plan', query: `${plan.id}:${next.id}` }],
+            });
+          }
+
+          if (relayedPassport) {
+            submitInput = attachContextPassport(submitInput, relayedPassport);
+          }
+        }
+
+        const r = runtime.submitTask(target, next.kind, next.title, submitInput);
         if (r.ok && r.task) {
           next.status = 'running';
           next.taskId = r.task.id;

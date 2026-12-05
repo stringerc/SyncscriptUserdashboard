@@ -18,6 +18,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentRuntime } from './runtime';
+import {
+  detectTemporalDrift,
+  invalidateContextCache,
+  type ContextBundle,
+  type ContextSource,
+} from './context-aggregator';
+import { attachContextPassport, createContextPassport } from './context-passport';
 
 const STATE_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const FILE = path.join(STATE_DIR, 'event-routines.json');
@@ -135,10 +142,35 @@ function matches(rule: EventRoutine, ev: IncomingEvent): boolean {
   return true;
 }
 
+const TEMPORAL_DRIFT_RE = /(calendar|gcal|meeting|schedule|commitment|deadline|temporal)/i;
+
 /** Fire matching rules for a batch of events. Returns dispatch results —
  *  submitTask dedupes/budgets, so a flood can't hurt the fleet. */
-export function fireEventRoutines(runtime: AgentRuntime, events: IncomingEvent[]): { fired: number; tasks: { rule: string; agentId: string; taskId?: string; error?: string }[] } {
-  if (!events.length) return { fired: 0, tasks: [] };
+export function fireEventRoutines(runtime: AgentRuntime, events: IncomingEvent[]): { fired: number; driftInvalidated: number; tasks: { rule: string; agentId: string; taskId?: string; error?: string }[] } {
+  if (!events.length) return { fired: 0, driftInvalidated: 0, tasks: [] };
+
+  // Automatic Temporal Drift Detection: purge stale temporal cache entries
+  // whenever calendar, commitment, or schedule changes arrive via radar/webhook.
+  let driftInvalidated = 0;
+  for (const ev of events) {
+    const sig = `${ev.source || ''} ${ev.type || ''} ${ev.title || ''}`;
+    if (TEMPORAL_DRIFT_RE.test(sig)) {
+      const marker = ev.ref || `${ev.source}:${ev.type || 'evt'}:${(ev.title || '').slice(0, 60)}`;
+      const drift = detectTemporalDrift({
+        currentMarker: marker,
+        reason: `event-routine:${ev.source || 'webhook'}`,
+      });
+      if (drift.drifted) {
+        driftInvalidated += drift.invalidated;
+      } else if (ev.type && TEMPORAL_DRIFT_RE.test(ev.type)) {
+        driftInvalidated += invalidateContextCache({
+          kind: 'temporal',
+          reason: `webhook:${ev.source}:${ev.type}`,
+        }).invalidated;
+      }
+    }
+  }
+
   const f = load();
   const now = Date.now();
   const tasks: { rule: string; agentId: string; taskId?: string; error?: string }[] = [];
@@ -166,14 +198,37 @@ export function fireEventRoutines(runtime: AgentRuntime, events: IncomingEvent[]
       if (input.instruction == null && eventBody) input.instruction = eventBody;
       if (input.prompt == null && eventBody) input.prompt = eventBody;
 
-      const t = runtime.submitTask(rule.agentId as any, rule.kind, rule.title, {
+      const src: ContextSource = {
+        kind: 'event',
+        ref: eventKey,
+        label: `event:${ev.source}${ev.type ? `:${ev.type}` : ''}`,
+        text: eventBody || String(ev.title || ev.source),
+      };
+      const evBundle: ContextBundle = {
+        sources: [src],
+        known: new Map([[`${src.kind}:${src.ref}`, src]]),
+        byKind: { event: [src] },
+        errors: [],
+        digest: `[event:${src.ref}] ${src.label}: ${src.text}`,
+        elapsedMs: 0,
+      };
+      const passport = createContextPassport({
+        fromAgent: 'event-routine',
+        toAgent: rule.agentId,
+        contextBundle: evBundle,
+        needs: [{ kind: 'event', query: eventKey }],
+      });
+
+      const taskInput = attachContextPassport({
         ...input,
         eventSource: ev.source,
         eventTitle: ev.title,
         eventText: String(ev.text || '').slice(0, 1500),
         eventFrom: ev.from,
         eventType: ev.type,
-      });
+      }, passport);
+
+      const t = runtime.submitTask(rule.agentId as any, rule.kind, rule.title, taskInput);
       f.firedKeys.push(fireKey);
       rule.lastFiredAt = now;
       rule.fireCount++;
@@ -183,7 +238,7 @@ export function fireEventRoutines(runtime: AgentRuntime, events: IncomingEvent[]
     }
   }
   if (dirty) save(f);
-  return { fired: tasks.filter((t) => t.taskId).length, tasks };
+  return { fired: tasks.filter((t) => t.taskId).length, driftInvalidated, tasks };
 }
 
 /** Map radar LifeEvents into the generic event shape. LifeEvent fields:

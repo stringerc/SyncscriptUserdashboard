@@ -22,6 +22,9 @@
  *     never command it (same rule as ambient signals).
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 export interface ContextNeed {
   /** Provider kind — 'memory' | 'gmail' | 'calendar' | 'recipient-graph' | … */
   kind: string;
@@ -608,6 +611,38 @@ export interface DriftEvent {
 const ttlTelemetry = new Map<string, TtlTelemetry>();
 const driftEvents: DriftEvent[] = [];
 let lastTemporalMarker: string | null = null;
+let ttlLoadedFromDisk = false;
+
+function telemetryFilePath(): string {
+  const dir = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+  return path.join(dir, 'context-telemetry.json');
+}
+
+function ensureTtlLoaded(): void {
+  if (ttlLoadedFromDisk) return;
+  ttlLoadedFromDisk = true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(telemetryFilePath(), 'utf8'));
+    const entries = Array.isArray(raw?.cache?.adaptiveEntries) ? raw.cache.adaptiveEntries : [];
+    for (const e of entries) {
+      if (e?.key && typeof e.ttlMs === 'number' && !ttlTelemetry.has(e.key)) {
+        ttlTelemetry.set(String(e.key), {
+          lastHash: String(e.lastHash || ''),
+          volatility: Number(e.volatility || 0),
+          ttlMs: Number(e.ttlMs),
+          predictedTtlMs: Number(e.predictedTtlMs ?? e.ttlMs),
+          avgChangeIntervalMs: typeof e.avgChangeIntervalMs === 'number' ? e.avgChangeIntervalMs : null,
+          lastChangeAt: Number(e.lastChangeAt || Date.now()),
+          updates: Number(e.updates || 1),
+          lastUpdatedAt: Number(e.lastUpdatedAt || Date.now()),
+        });
+      }
+    }
+    if (Array.isArray(raw?.cache?.driftEvents) && driftEvents.length === 0) {
+      driftEvents.push(...raw.cache.driftEvents.slice(-20));
+    }
+  } catch { /* cold start — no snapshot on disk yet */ }
+}
 
 function fastHash(input: string): string {
   let hash = 2166136261;
@@ -634,6 +669,7 @@ function evictOldestTelemetry() {
  * TTL proactively as the expected change boundary approaches.
  */
 export function predictOptimalTtl(key: string, now = Date.now()): number {
+  ensureTtlLoaded();
   const t = ttlTelemetry.get(key);
   if (!t) return DEFAULT_CACHE_TTL_MS;
   if (!t.avgChangeIntervalMs || t.avgChangeIntervalMs <= 0) {
@@ -655,6 +691,7 @@ export function predictOptimalTtl(key: string, now = Date.now()): number {
  * - Unchanged payload: volatility decays, TTL expands toward MAX_ADAPTIVE_TTL_MS (120s).
  */
 export function computeAdaptiveTtl(key: string, digest: string): number {
+  ensureTtlLoaded();
   const hash = fastHash(digest);
   const prev = ttlTelemetry.get(key);
   const now = Date.now();
@@ -786,9 +823,17 @@ export function clearContextCache(): void {
   ttlTelemetry.clear();
   driftEvents.length = 0;
   lastTemporalMarker = null;
+  ttlLoadedFromDisk = true; // prevent re-hydrating cleared test cache
+}
+
+export function resetContextCacheDiskLoadForTests(): void {
+  ttlLoadedFromDisk = false;
+  ttlTelemetry.clear();
+  driftEvents.length = 0;
 }
 
 export function getContextCacheStats() {
+  ensureTtlLoaded();
   return {
     contextEntries: contextCache.size,
     fieldEntries: fieldCache.size,
