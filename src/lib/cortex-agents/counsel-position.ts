@@ -13,6 +13,7 @@
 
 import type { AgentContext } from './runtime';
 import { getCounselSession, filePosition, type CounselSession } from '../cortex-counsel';
+import { hydrateContextPassport } from './context-passport';
 
 const MAX_POSITIONS_PER_TASK = 1;
 
@@ -76,11 +77,16 @@ export async function runCounselPosition(ctx: AgentContext, memberId: string, ro
 
   ctx.progress(0.2);
   const isRebuttal = round === 2;
+  const hydrated = hydrateContextPassport(ctx.task?.input, Date.now(), { agent: memberId });
+  const warmBlock = hydrated.fresh && hydrated.digest
+    ? `WARM HANDOFF CONTEXT:\n${hydrated.digest.slice(0, 1200)}`
+    : '';
 
   const prompt = [
     `You are ${memberId.toUpperCase()} — ${roleNote} — sitting on a Go/No-Go counsel poll.`,
     `Decision under deliberation: "${s.question}"`,
     s.context ? `BRIEF (auto-assembled evidence):\n${s.context.slice(0, 2000)}` : '',
+    warmBlock,
     `Lane: ${s.lane}.`,
     isRebuttal
       ? `REBUTTAL ROUND: anonymized round-1 positions are below. You may revise your stance ONLY if new evidence warrants it; otherwise hold. Duplicating the majority without new evidence is a failure.\n\n${anonymizedRound1(s)}`

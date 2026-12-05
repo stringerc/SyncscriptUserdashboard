@@ -27,9 +27,15 @@ import {
   eventlogContextProvider,
   signalsFieldProvider,
   agentGraphFieldProvider,
+  agentDependencyProvider,
 } from './context-aggregator';
 import { readEvents } from './eventlog';
-import { createContextPassport, attachContextPassport } from './context-passport';
+import {
+  createContextPassport,
+  forwardContextPassport,
+  hydrateContextPassport,
+  attachContextPassport,
+} from './context-passport';
 import { makeBriefWorker } from './brief';
 import { makeDebriefWorker } from './debrief';
 import { makeStrategistWorker } from './strategist';
@@ -724,13 +730,15 @@ const forecasterWorker = (runtime: AgentRuntime): WorkerHandler => async (ctx) =
   ];
   const passportFieldNeeds = [
     { kind: 'signals', name: 'ambient' },
-    { kind: 'agent_graph', name: 'roster' },
+    { kind: 'agent-graph', name: 'roster' },
+    { kind: 'agent-dependencies', name: 'edges' },
   ];
+  const incomingPassport = hydrateContextPassport(ctx.task?.input, Date.now(), { agent: 'forecaster' });
   if (hasHandoffs) {
     try {
       [sharedCtxBundle, sharedFldBundle] = await Promise.all([
         gatherContextCached(passportNeeds, [temporalContextProvider(), eventlogContextProvider((opts) => readEvents(opts))]),
-        gatherFieldsCached(passportFieldNeeds, [signalsFieldProvider(), agentGraphFieldProvider()]),
+        gatherFieldsCached(passportFieldNeeds, [signalsFieldProvider(), agentGraphFieldProvider(), agentDependencyProvider()]),
       ]);
     } catch { /* best-effort passport; handoff still dispatches */ }
   }
@@ -738,14 +746,23 @@ const forecasterWorker = (runtime: AgentRuntime): WorkerHandler => async (ctx) =
     if (!r.handoff) continue;
     try {
       const passport = (sharedCtxBundle || sharedFldBundle)
-        ? createContextPassport({
-            fromAgent: 'forecaster',
-            toAgent: r.handoff.agent,
-            contextBundle: sharedCtxBundle,
-            fieldBundle: sharedFldBundle,
-            needs: passportNeeds,
-            fieldNeeds: passportFieldNeeds,
-          })
+        ? (incomingPassport.fresh && incomingPassport.passport
+            ? forwardContextPassport({
+                parent: incomingPassport.passport,
+                toAgent: r.handoff.agent,
+                contextBundle: sharedCtxBundle,
+                fieldBundle: sharedFldBundle,
+                needs: passportNeeds,
+                fieldNeeds: passportFieldNeeds,
+              })
+            : createContextPassport({
+                fromAgent: 'forecaster',
+                toAgent: r.handoff.agent,
+                contextBundle: sharedCtxBundle,
+                fieldBundle: sharedFldBundle,
+                needs: passportNeeds,
+                fieldNeeds: passportFieldNeeds,
+              }))
         : null;
       const payload = passport ? attachContextPassport(r.handoff.input, passport) : r.handoff.input;
       const sub = runtime.submitTask(r.handoff.agent as AgentId, r.handoff.kind, r.handoff.title, payload);

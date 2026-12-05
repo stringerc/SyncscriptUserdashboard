@@ -101,14 +101,14 @@ async function gatherContext(
     fetchInbox: () => Promise<{ threads?: any[] } | null>;
   },
 ): Promise<ReturnType<typeof sourcesFromContext>> {
-  const hydrated = hydrateContextPassport({ contextPassport: meeting.contextPassport });
+  const hydrated = hydrateContextPassport({ contextPassport: meeting.contextPassport }, Date.now(), { agent: 'prep' });
   const attendees = meeting.attendees.slice(0, 4).filter(Boolean);
   const allNeeds: ContextNeed[] = [
     ...attendees.map((a) => ({ kind: 'memory', query: a })),
     ...(meeting.title ? [{ kind: 'memory', query: meeting.title }] : []),
     ...attendees.map((a) => ({ kind: 'gmail', query: a })),
   ];
-  const needs = filterMissingNeeds(allNeeds, hydrated.passport);
+  const needs = filterMissingNeeds(allNeeds, hydrated.passport, { agent: 'prep' });
 
   const bundle = needs.length > 0
     ? await aggregateContext(needs, [

@@ -14,6 +14,7 @@ import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { BASE, toolExecute, designBlock, specBlock, expandTaskSpec, str, retryNote } from './workers-shared';
 import { relevantRules } from './rules';
 import { readSessionHandoff, writeSessionHandoff, markHandoffClaimed } from './handoff';
+import { createContextPassport, hydrateContextPassport } from './context-passport';
 
 const DEVIN_SYSTEM = `You are DEVIN, Cortex's principal architect — the deepest reasoning agent in the fleet. You pair-program with the operator on real engineering work: debugging, refactors, features, research synthesis, architecture.
 
@@ -98,7 +99,15 @@ export const devinWorker: WorkerHandler = async (ctx) => {
   const pendingHandoff = readSessionHandoff();
   let handoffContext = '';
   if (pendingHandoff && (ctx.task.kind === 'pickup' || ctx.task.input?.pickup || ctx.task.input?.handoff)) {
-    handoffContext = `\n\n[ANTIGRAVITY SESSION HANDOFF BATON (INGESTED)]\nMission: ${pendingHandoff.mission}\nPhase: ${pendingHandoff.currentPhase}\nFiles Modified: ${pendingHandoff.filesModified.join(', ')}\nPassing Tests: ${pendingHandoff.verifiedTests.join(', ')}\nImmediate Next Step: ${pendingHandoff.immediateNextStep}\nBlockers: ${pendingHandoff.knownBlockers || 'none'}\n`;
+    const hydratedHandoff = hydrateContextPassport(
+      pendingHandoff.contextPassport ? { contextPassport: pendingHandoff.contextPassport } : undefined,
+      Date.now(),
+      { agent: 'devin' },
+    );
+    const warmSuffix = hydratedHandoff.fresh && hydratedHandoff.digest
+      ? `Warm Context Passport (${hydratedHandoff.passport?.hopCount || 1} hop):\n${hydratedHandoff.digest.slice(0, 1500)}\n`
+      : '';
+    handoffContext = `\n\n[ANTIGRAVITY SESSION HANDOFF BATON (INGESTED)]\nMission: ${pendingHandoff.mission}\nPhase: ${pendingHandoff.currentPhase}\nFiles Modified: ${pendingHandoff.filesModified.join(', ')}\nPassing Tests: ${pendingHandoff.verifiedTests.join(', ')}\nImmediate Next Step: ${pendingHandoff.immediateNextStep}\nBlockers: ${pendingHandoff.knownBlockers || 'none'}\n${warmSuffix}`;
     markHandoffClaimed('devin');
   }
 
@@ -281,6 +290,23 @@ export const antigravityWorker: WorkerHandler = async (ctx) => {
   // 1b. Handoff to Devin (The Relay Baton Protocol)
   if (ctx.task.kind === 'handoff' || ctx.task.input.handoff) {
     const mission = str(ctx.task.input.mission || instruction);
+    const contextSummary = str(ctx.task.input.contextSummary || instruction);
+    const existingPassport = hydrateContextPassport(ctx.task?.input, Date.now(), { agent: 'antigravity' });
+    const sessionPassport = existingPassport.fresh && existingPassport.passport
+      ? existingPassport.passport
+      : createContextPassport({
+          fromAgent: 'antigravity',
+          toAgent: 'devin',
+          contextBundle: {
+            sources: [{ kind: 'handoff', ref: `session:${Date.now()}`, label: 'Session handoff', text: contextSummary.slice(0, 500) }],
+            known: new Map(),
+            byKind: {},
+            errors: [],
+            digest: contextSummary.slice(0, 4000),
+            elapsedMs: 0,
+          },
+          needs: [{ kind: 'handoff', query: mission.slice(0, 200) }],
+        });
     const handoff = writeSessionHandoff({
       fromAgent: 'antigravity',
       toAgent: 'devin',
@@ -291,7 +317,8 @@ export const antigravityWorker: WorkerHandler = async (ctx) => {
       immediateNextStep: str(ctx.task.input.immediateNextStep || ctx.task.input.nextStep || 'Execute next unit according to DEVIN_PLAYBOOK.md'),
       knownBlockers: str(ctx.task.input.blockers || ''),
       verifyCommand: str(ctx.task.input.verifyCommand || 'npm run verify:cortex'),
-      contextSummary: str(ctx.task.input.contextSummary || instruction),
+      contextSummary,
+      contextPassport: sessionPassport,
     });
 
     ctx.emit({
