@@ -308,6 +308,11 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   const streamSentenceQueueRef = useRef<StreamSentenceItem[]>([]);
   const lastStreamItemRef = useRef<StreamSentenceItem | null>(null);
   const isDrainingStreamRef = useRef(false);
+  // Drain hang watchdog: an await inside the drain loop that never
+  // resolves (stalled <audio> element, dead stream) leaves the flag
+  // stuck true = same permanent-silence wedge as a thrown error. The
+  // interval below force-resets drains older than 3 minutes.
+  const drainStartedAtRef = useRef(0);
   const streamEpochRef = useRef<number>(0);
   const streamTtsAbortRef = useRef<AbortController | null>(null);
   const streamFetchesActiveRef = useRef(0);
@@ -1343,6 +1348,15 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       if (!ctx || ctx.state === 'closed') {
         ctx = new AC();
         gaplessCtxRef.current = ctx;
+        // New context = currentTime restarts at ~0 while
+        // gaplessNextStartRef still holds the OLD context's timeline
+        // position (can be thousands of seconds in). Every subsequent
+        // src.start(when) would schedule minutes/hours ahead = permanent
+        // silence with isSpeaking stuck true. Reset the timeline with
+        // the context.
+        gaplessNextStartRef.current = 0;
+        gaplessPlaybackRateRef.current = 1;
+        gaplessSourcesRef.current.clear();
       }
       await ctx.resume().catch(() => {});
       // Suspended/interrupted contexts never advance currentTime — scheduled
@@ -1379,6 +1393,14 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
       src.connect(analyser);
+      // Sanitize the timeline cursor: it must be finite and near the
+      // playback clock. Legitimate buffer-ahead is seconds-to-tens-of-
+      // seconds; a cursor minutes/hours out (ctx recreated, runaway
+      // accumulation) means corruption — restart it at now instead of
+      // scheduling into silence or overlapping chunks.
+      if (!isFinite(gaplessNextStartRef.current) || gaplessNextStartRef.current > ctx.currentTime + 300 || gaplessNextStartRef.current < ctx.currentTime - 30) {
+        gaplessNextStartRef.current = ctx.currentTime + 0.015;
+      }
       const when = Math.max(ctx.currentTime + 0.015, gaplessNextStartRef.current);
       src.start(when);
       // 72ms tail trim — same as the landing player, kills inter-chunk echo.
@@ -1498,6 +1520,10 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       // Log the first few per sentence so choppy-onset reports carry
       // real gap sizes/timing instead of guesses.
       const gap = gaplessNextStartRef.current - ctx.currentTime;
+      // Same timeline-cursor sanitize as scheduleStreamBlob — see there.
+      if (!isFinite(gaplessNextStartRef.current) || gaplessNextStartRef.current > ctx.currentTime + 300 || gaplessNextStartRef.current < ctx.currentTime - 30) {
+        gaplessNextStartRef.current = ctx.currentTime + 0.015;
+      }
       const when = Math.max(ctx.currentTime + 0.015, gaplessNextStartRef.current);
       if (gap < -0.04 && gapEvents < 6) {
         gapEvents += 1;
@@ -1592,8 +1618,14 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   const drainStreamQueue = useCallback(async () => {
     if (isDrainingStreamRef.current) return;
     isDrainingStreamRef.current = true;
+    drainStartedAtRef.current = Date.now();
     const currentEpoch = streamEpochRef.current;
 
+    // try/finally: ANY throw or early exit must release the drain flag —
+    // previously an exception inside the loop skipped the reset, leaving
+    // isDrainingStreamRef stuck true forever = permanent silence (every
+    // later drainStreamQueue() early-returned) until a full reload.
+    try {
     while (streamSentenceQueueRef.current.length > 0) {
       if (streamEpochRef.current !== currentEpoch) break;
       if (speechArbiter.heartbeat() === 'stolen') {
@@ -1686,9 +1718,12 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         } catch {}
       }
     }
-
-    isDrainingStreamRef.current = false;
-    finalizeStreamSpeech();
+    } catch (err) {
+      console.warn('[tts-drain] drain aborted by unexpected error:', err);
+    } finally {
+      isDrainingStreamRef.current = false;
+      finalizeStreamSpeech();
+    }
   }, [playAudioBlob, scheduleStreamBlob, schedulePcmQueue, speakBrowserFallback, finalizeStreamSpeech, prefetchStreamTts, startStreamFetch, speechArbiter, logSpokenSentence]);
 
   /** Progressive streaming sentence playback: queues sentence chunks and starts playing in sub-600ms */
@@ -1908,7 +1943,16 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
 
   useEffect(() => {
     warmTtsEngine();
+    const drainWatchdog = setInterval(() => {
+      if (isDrainingStreamRef.current && drainStartedAtRef.current > 0
+          && Date.now() - drainStartedAtRef.current > 180_000) {
+        console.warn('[tts-drain] watchdog reset — drain stuck >3min, force-releasing');
+        isDrainingStreamRef.current = false;
+        finalizeStreamSpeech();
+      }
+    }, 15_000);
     return () => {
+      clearInterval(drainWatchdog);
       const ctx = ttsAudioCtxRef.current;
       ttsAudioCtxRef.current = null;
       const gctx = gaplessCtxRef.current;
@@ -1928,7 +1972,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         /* Some browsers reject close() promise if already closed */
       });
     };
-  }, []);
+  }, [finalizeStreamSpeech]);
 
   // ==========================================================================
   // RETURN
