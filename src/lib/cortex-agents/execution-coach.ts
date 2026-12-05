@@ -29,6 +29,12 @@ import {
   touchRecipient,
   type RecipientProfile,
 } from './recipient-graph';
+import {
+  gatherContext as aggregateContext,
+  memoryContextProvider,
+  gmailContextProvider,
+  type ContextNeed,
+} from './context-aggregator';
 import type { EvidenceRef } from './forecaster';
 
 const RUNTIME = process.env.CORTEX_AGENTS_STATE_DIR || path.resolve(process.cwd(), '.cortex-runtime');
@@ -173,49 +179,24 @@ async function gatherRecipientContext(
   profile: RecipientProfile | null,
   deps: Required<Pick<CoachDeps, 'searchMemory' | 'fetchInbox'>>,
 ): Promise<GatheredContext> {
-  const sources: GatheredContext['sources'] = [];
-  const blocks: string[] = [];
   const name = action.recipient.name || profile?.name || '';
-  const queries = [name, action.recipient.ref].filter(Boolean).slice(0, 3);
-
-  // Memory recall + inbox scan in parallel — they were sequential and
-  // each is an independent bounded fetch; serializing them added seconds
-  // to every coached action for no reason.
-  const [memResults, inbox] = await Promise.all([
-    Promise.all(queries.map(async (q) => {
-      try {
-        const mem = await deps.searchMemory(q);
-        return { q, mem };
-      } catch { return { q, mem: '' }; }
-    })),
-    (async () => { try { return await deps.fetchInbox(); } catch { return null; } })(),
+  const ref = String(action.recipient.ref || '');
+  // Memory recall + inbox scan run in parallel inside the aggregator —
+  // memory and gmail providers fetch concurrently, and the inbox is
+  // fetched ONCE for all gmail needs instead of per query.
+  const needs: ContextNeed[] = [
+    ...(name ? [{ kind: 'memory', query: name }] : []),
+    ...(ref ? [{ kind: 'memory', query: ref }] : []),
+    ...(name || ref ? [{ kind: 'gmail', query: name, ref }] : []),
+  ];
+  const bundle = await aggregateContext(needs, [
+    memoryContextProvider((q) => deps.searchMemory(q)),
+    gmailContextProvider(deps.fetchInbox),
   ]);
-
-  for (const { q, mem } of memResults) {
-    if (mem && mem !== '[]' && mem !== '{}') {
-      sources.push({ kind: 'memory', ref: q.slice(0, 60), label: `memory: ${q}` });
-      blocks.push(`MEMORY (${q}):\n${String(mem).slice(0, 1200)}`);
-    }
-  }
-
-  // Inbox threads involving this recipient — reply latency evidence.
-  try {
-    const threads: any[] = Array.isArray(inbox?.threads) ? inbox.threads : [];
-    const needle = [action.recipient.ref, name].filter(Boolean).map((s) => String(s).toLowerCase());
-    let hits = 0;
-    for (const t of threads.slice(0, 40)) {
-      const hay = `${t?.sender || t?.from || ''} ${t?.to || ''} ${t?.subject || ''}`.toLowerCase();
-      if (needle.some((n) => n && hay.includes(n))) {
-        hits++;
-        if (hits <= 4) {
-          sources.push({ kind: 'gmail', ref: String(t?.id || t?.threadId || t?.subject || 'thread').slice(0, 80), label: `gmail: ${t?.subject || 'thread'}` });
-          blocks.push(`GMAIL THREAD: ${t?.sender || t?.from || ''} — ${t?.subject || ''} (${t?.date || 'unknown'})`);
-        }
-      }
-    }
-  } catch {}
-
-  return { digest: blocks.join('\n\n').slice(0, 4000), sources };
+  return {
+    digest: bundle.digest.slice(0, 4000),
+    sources: bundle.sources.map((s) => ({ kind: s.kind, ref: s.ref, label: s.label })),
+  };
 }
 
 // ── Reception simulation — the novel step ────────────────────────────────────

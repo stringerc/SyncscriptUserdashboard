@@ -14,6 +14,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
+import {
+  gatherContext as aggregateContext,
+  memoryContextProvider,
+  gmailContextProvider,
+  type ContextNeed,
+} from './context-aggregator';
 import { rulesBlock } from './rules';
 import { drainSafePending, listProposals, isSafeAutoProposal } from '../cortex-initiative-ledger';
 import { autoApproveSafeStrategyProposals } from './strategy-proposals';
@@ -84,8 +90,9 @@ function sourcesFromContext(contexts: { kind: PrepSource['kind']; ref: string; l
   return { sources, digest: digestParts.join('\n\n---\n\n'), known };
 }
 
-/** Gather attendee context from real channels only. Each channel returns
- *  PrepSource entries; empty channels contribute nothing (honest silence). */
+/** Gather attendee context from real channels only, via the shared
+ *  context aggregator. Each channel returns PrepSource entries; empty
+ *  channels contribute nothing (honest silence). */
 async function gatherContext(
   meeting: { title: string; attendees: string[]; start?: number },
   deps: {
@@ -93,38 +100,20 @@ async function gatherContext(
     fetchInbox: () => Promise<{ threads?: any[] } | null>;
   },
 ): Promise<ReturnType<typeof sourcesFromContext>> {
-  const contexts: { kind: PrepSource['kind']; ref: string; label: string; text: string }[] = [];
+  const attendees = meeting.attendees.slice(0, 4).filter(Boolean);
+  const needs: ContextNeed[] = [
+    ...attendees.map((a) => ({ kind: 'memory', query: a })),
+    ...(meeting.title ? [{ kind: 'memory', query: meeting.title }] : []),
+    ...attendees.map((a) => ({ kind: 'gmail', query: a })),
+  ];
 
-  // Memory recall per attendee + meeting title.
-  const queries = [...meeting.attendees.slice(0, 4), meeting.title].filter(Boolean);
-  for (const q of queries) {
-    try {
-      const mem: any = await deps.searchMemory(q);
-      const items = Array.isArray(mem) ? mem : Array.isArray(mem?.results) ? mem.results : mem?.memories || [];
-      const text = JSON.stringify(items).slice(0, 2000);
-      if (text && text !== '[]' && text !== '{}') {
-        contexts.push({ kind: 'memory', ref: q.slice(0, 60), label: `memory: ${q}`, text });
-      }
-    } catch {}
-  }
+  const bundle = await aggregateContext(needs, [
+    memoryContextProvider((q) => deps.searchMemory(q)),
+    gmailContextProvider(deps.fetchInbox),
+  ]);
 
-  // Gmail threads mentioning attendee names.
-  try {
-    const inbox = await deps.fetchInbox();
-    const threads: any[] = Array.isArray(inbox?.threads) ? inbox.threads : [];
-    for (const t of threads.slice(0, 30)) {
-      const hay = `${t?.sender || t?.from || ''} ${t?.subject || ''}`.toLowerCase();
-      const hit = meeting.attendees.find((a) => a && hay.includes(String(a).toLowerCase().split(' ')[0] || ''));
-      if (hit) {
-        contexts.push({
-          kind: 'gmail',
-          ref: String(t?.id || t?.threadId || t?.subject || 'thread').slice(0, 80),
-          label: `gmail: ${t?.subject || 'thread'}`,
-          text: `${t?.sender || t?.from || ''} — ${t?.subject || ''} (${t?.date || 'unknown date'})`,
-        });
-      }
-    }
-  } catch {}
+  const contexts: { kind: PrepSource['kind']; ref: string; label: string; text: string }[] =
+    bundle.sources.map((s) => ({ kind: s.kind as PrepSource['kind'], ref: s.ref, label: s.label, text: s.text }));
 
   if (meeting.start) {
     contexts.push({
