@@ -253,16 +253,23 @@ export function makeDebriefWorker(deps: {
     fs.writeFileSync(path.join(debriefsDir, 'latest.json'), JSON.stringify({ dayKey, jsonPath, mdPath, generatedAt: now }));
     ctx.progress(0.9);
 
+    // Delivery body: append 6:30 PM interactive presentation link when compiled
+    const deckUrl = process.env.CORTEX_EVENING_DECK_URL || 'http://127.0.0.1:5173/cortex/visualizer?panel=evening-deck';
+    const deckLine = presentation
+      ? `\n\n6:30 PM Presentation (${presentation.slides.length} slides · ${presentation.scoreboard.gitCommits} commit(s) · ${presentation.scoreboard.tasksCompleted} tasks):\n${deckUrl}`
+      : '';
+    const deliveryText = `${debrief.phoneText}${deckLine}`;
+
     // Discord push
     let discordSent = false; let discordError: string | undefined;
     const token = process.env.DISCORD_BOT_TOKEN;
     const channelId = process.env.DISCORD_CHANNEL_BRIEFS || process.env.DISCORD_CHANNEL_ID;
     if (deps.sendDiscord) {
-      discordSent = await deps.sendDiscord(debrief.phoneText.slice(0, 1900)).catch(() => false);
+      discordSent = await deps.sendDiscord(deliveryText.slice(0, 1900)).catch(() => false);
     } else if (token && channelId) {
       try {
         const chunks: string[] = [];
-        let rest = debrief.phoneText;
+        let rest = deliveryText;
         while (rest.length > 1900) { chunks.push(rest.slice(0, 1900)); rest = rest.slice(1900); }
         chunks.push(rest);
         for (const c of chunks.slice(0, 2)) {
@@ -281,11 +288,11 @@ export function makeDebriefWorker(deps: {
     // same architecture as the morning brief. Status is 'queued', never 'sent'.
     let imessage: { ok: boolean; status?: string; error?: string } = { ok: false, status: 'queued' };
     if (deps.sendIMessage) {
-      const r = await deps.sendIMessage(debrief.phoneText).catch((e: any) => ({ ok: false, error: String(e?.message || e).slice(0, 120) }));
+      const r = await deps.sendIMessage(deliveryText).catch((e: any) => ({ ok: false, error: String(e?.message || e).slice(0, 120) }));
       imessage = { ok: r.ok, ...(r.ok ? {} : { error: r.error }) };
     } else {
       try {
-        fs.writeFileSync(path.join(debriefsDir, 'imessage-pending.txt'), debrief.phoneText);
+        fs.writeFileSync(path.join(debriefsDir, 'imessage-pending.txt'), deliveryText);
       } catch (e: any) {
         imessage = { ok: false, error: `queue write failed: ${String(e?.message || e).slice(0, 80)}` };
       }

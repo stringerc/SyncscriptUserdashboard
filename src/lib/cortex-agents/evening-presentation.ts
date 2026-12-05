@@ -24,6 +24,7 @@ import { listPlans, type AgentPlan } from './plan';
 import { listStrategyProposals, type StrategyProposal } from './strategy-proposals';
 import { getPassportTelemetry } from './context-passport';
 import type { TaskArchiveRecord } from './archive';
+import { inspectRepoWorktree, type WorktreeStatus } from './repo-worktrees';
 
 const execFileAsync = promisify(execFile);
 
@@ -48,6 +49,7 @@ export interface RepoProofOfWork {
   totalFilesChanged: number;
   totalInsertions: number;
   totalDeletions: number;
+  worktree?: WorktreeStatus;
 }
 
 export interface DeliverableSummary {
@@ -125,7 +127,7 @@ function getGitBin(): string {
   return fs.existsSync('/opt/homebrew/bin/git') ? '/opt/homebrew/bin/git' : 'git';
 }
 
-async function inspectGitRepo(repoPath: string, sinceIso: string, maxCommits = 20): Promise<RepoProofOfWork | null> {
+async function inspectGitRepo(repoPath: string, sinceIso: string, dayKey: string, maxCommits = 20): Promise<RepoProofOfWork | null> {
   const resolved = path.resolve(repoPath);
   if (!fs.existsSync(path.join(resolved, '.git'))) return null;
   const gitBin = getGitBin();
@@ -192,6 +194,12 @@ async function inspectGitRepo(repoPath: string, sinceIso: string, maxCommits = 2
     if (cur) commits.push(cur);
   } catch {}
 
+  let worktree: WorktreeStatus | undefined;
+  try {
+    const wt = inspectRepoWorktree(resolved, dayKey);
+    if (wt.exists) worktree = wt;
+  } catch {}
+
   return {
     name,
     path: resolved,
@@ -201,6 +209,7 @@ async function inspectGitRepo(repoPath: string, sinceIso: string, maxCommits = 2
     totalFilesChanged: commits.reduce((s, c) => s + c.filesChanged, 0),
     totalInsertions: commits.reduce((s, c) => s + c.insertions, 0),
     totalDeletions: commits.reduce((s, c) => s + c.deletions, 0),
+    ...(worktree ? { worktree } : {}),
   };
 }
 
@@ -421,7 +430,7 @@ export async function compileEveningPresentation(opts: {
 
   const sinceIso = opts.sinceIso || `${dayKey}T00:00:00`;
   const repoPaths = getConfiguredRepos(opts.repos);
-  const inspected = await Promise.all(repoPaths.map((p) => inspectGitRepo(p, sinceIso)));
+  const inspected = await Promise.all(repoPaths.map((p) => inspectGitRepo(p, sinceIso, dayKey)));
   const repos = inspected.filter((r): r is RepoProofOfWork => Boolean(r));
 
   let passportsVerified = 0;
@@ -517,6 +526,9 @@ export async function compileEveningPresentation(opts: {
 
   // Slide 4..N: One Proof-of-Work Slide Per Repository
   for (const repo of repos) {
+    const wtNote = repo.worktree
+      ? [`Worktree branch "${repo.worktree.branch}": ${repo.worktree.aheadCommits.length} commit(s) ready, ${repo.worktree.changedFiles.length} changed file(s) isolated from main.`]
+      : [];
     slides.push({
       id: `repo-${repo.name}`,
       index: slides.length,
@@ -527,11 +539,14 @@ export async function compileEveningPresentation(opts: {
         { label: 'Commits Today', value: String(repo.commits.length), tone: repo.commits.length > 0 ? 'positive' : 'neutral' },
         { label: 'Files Touched', value: String(repo.totalFilesChanged), tone: 'accent' },
         { label: 'Insertions', value: `+${repo.totalInsertions}`, tone: 'positive' },
-        { label: 'Deletions', value: `-${repo.totalDeletions}`, tone: 'neutral' },
+        { label: 'Worktree Commits', value: String(repo.worktree?.aheadCommits.length || 0), tone: (repo.worktree?.aheadCommits.length || 0) > 0 ? 'accent' : 'neutral' },
       ],
-      highlights: repo.commits.length
-        ? repo.commits.slice(0, 6).map((c) => `${c.shortHash} — ${c.subject} (${c.filesChanged} file(s), +${c.insertions}/-${c.deletions})`)
-        : [`Zero commits pushed since ${sinceIso}; ${repo.dirtyFiles} uncommitted local change(s) currently tracked.`],
+      highlights: [
+        ...(repo.commits.length
+          ? repo.commits.slice(0, 5).map((c) => `${c.shortHash} — ${c.subject} (${c.filesChanged} file(s), +${c.insertions}/-${c.deletions})`)
+          : [`Zero commits pushed since ${sinceIso}; ${repo.dirtyFiles} uncommitted local change(s) currently tracked.`]),
+        ...wtNote,
+      ],
       repo,
     });
   }

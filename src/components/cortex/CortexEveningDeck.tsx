@@ -30,6 +30,8 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
   const [slideIdx, setSlideIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [compiling, setCompiling] = useState(false);
+  const [busyAction, setBusyAction] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadLatest = useCallback(async () => {
@@ -71,6 +73,51 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
       setError(e?.message || 'Recompile failed');
     } finally {
       setCompiling(false);
+    }
+  }, []);
+
+  const runWorktreeAction = useCallback(async (repoPath: string, action: 'merge' | 'discard') => {
+    setBusyAction(true);
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/cortex/presentation/worktree-action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repoPath, action, dayKey: pres?.dayKey }),
+      });
+      const data = await res.json();
+      setActionNotice(data?.message || (data?.ok ? `Worktree ${action} completed` : data?.error || `Worktree ${action} failed`));
+      await recompile();
+    } catch (e: any) {
+      setError(e?.message || `Worktree ${action} failed`);
+    } finally {
+      setBusyAction(false);
+    }
+  }, [pres?.dayKey, recompile]);
+
+  const stageReplyDraft = useCallback(async (opts: { channel: 'gmail' | 'imessage'; subject: string; deliverablePath?: string; proposalId?: string }) => {
+    setBusyAction(true);
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/cortex/daily/stage-reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(opts),
+      });
+      const data = await res.json();
+      if (data?.ok) {
+        setActionNotice(
+          data.gmail?.openedInChrome
+            ? `Opened Gmail Draft compose window for "${opts.subject}" (never auto-sent).`
+            : `Staged ${opts.channel} reply draft locally at ${data.stagedPath || '.cortex-runtime/staged-replies'}.`,
+        );
+      } else {
+        setError(data?.error || 'Failed to stage reply');
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Stage reply failed');
+    } finally {
+      setBusyAction(false);
     }
   }, []);
 
@@ -137,6 +184,7 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
         <div style={{ flex: 1, overflowY: 'auto', padding: '22px 26px' }} className="ambient-scrollbar">
           {loading && !pres && <div style={{ fontSize: 11, color: DIM }}>Assembling commits, DAG plans, and deliverables…</div>}
           {error && <div style={{ fontSize: 10, color: '#f87171', marginBottom: 12 }}>ERROR: {error}</div>}
+          {actionNotice && <div style={{ fontSize: 10, color: '#34d399', marginBottom: 12, padding: '6px 10px', border: '1px solid rgba(52,211,153,0.35)', borderRadius: 4, background: 'rgba(52,211,153,0.08)' }}>{actionNotice}</div>}
 
           {slide && (
             <div>
@@ -193,6 +241,34 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
                       ))}
                     </div>
                   )}
+                  {slide.repo.worktree && (
+                    <div style={{ marginTop: 12, borderTop: '1px dashed rgba(56,189,248,0.28)', paddingTop: 10 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                        <div style={{ fontSize: 10, color: '#bae6fd', fontWeight: 700 }}>
+                          ISOLATED WORKTREE: <code>{slide.repo.worktree.branch}</code> ({slide.repo.worktree.aheadCommits.length} commit(s) · {slide.repo.worktree.dirtyFiles} dirty)
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            disabled={busyAction}
+                            onClick={() => runWorktreeAction(slide.repo!.path, 'merge')}
+                            style={deckBtn('#34d399', busyAction)}
+                          >
+                            MERGE WORKTREE
+                          </button>
+                          <button
+                            disabled={busyAction}
+                            onClick={() => runWorktreeAction(slide.repo!.path, 'discard')}
+                            style={deckBtn('#f87171', busyAction)}
+                          >
+                            DISCARD
+                          </button>
+                        </div>
+                      </div>
+                      {slide.repo.worktree.diffStat && (
+                        <pre style={{ margin: 0, fontSize: 9, color: DIM, whiteSpace: 'pre-wrap' }}>{slide.repo.worktree.diffStat}</pre>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -200,13 +276,41 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
                 <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
                   {slide.deliverables.map((d) => (
                     <div key={d.file} style={{ background: 'rgba(15,23,42,0.75)', border: '1px solid rgba(56,189,248,0.2)', borderRadius: 6, padding: 10 }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 10, color: '#bae6fd', fontWeight: 700 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, fontSize: 10, color: '#bae6fd', fontWeight: 700 }}>
                         <span>{d.title}</span>
-                        <span style={{ color: DIM }}>{d.file} ({d.bytes} B)</span>
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <span style={{ color: DIM }}>{d.file} ({d.bytes} B)</span>
+                          <button
+                            disabled={busyAction}
+                            onClick={() => stageReplyDraft({ channel: 'gmail', subject: d.title, deliverablePath: d.path })}
+                            style={deckBtn('#fbbf24', busyAction)}
+                          >
+                            OPEN GMAIL DRAFT
+                          </button>
+                        </div>
                       </div>
                       <pre style={{ margin: '6px 0 0', whiteSpace: 'pre-wrap', fontSize: 9, color: DIM, maxHeight: 110, overflowY: 'auto' }}>
                         {d.preview}
                       </pre>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {slide.proposals && slide.proposals.length > 0 && (
+                <div style={{ display: 'grid', gap: 6, marginTop: 12 }}>
+                  {slide.proposals.map((p) => (
+                    <div key={p.id} style={{ background: 'rgba(251,191,36,0.06)', border: '1px solid rgba(251,191,36,0.28)', borderRadius: 6, padding: 9, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div style={{ fontSize: 10, color: INK }}>
+                        <span style={{ color: '#fbbf24', fontWeight: 700 }}>[{p.agentId.toUpperCase()}]</span> {p.title}
+                      </div>
+                      <button
+                        disabled={busyAction}
+                        onClick={() => stageReplyDraft({ channel: 'gmail', subject: p.title, proposalId: p.id })}
+                        style={deckBtn('#fbbf24', busyAction)}
+                      >
+                        STAGE GMAIL DRAFT
+                      </button>
                     </div>
                   ))}
                 </div>

@@ -23,6 +23,8 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 const PORT = process.env.PORT || '5173';
 const EVENTS_URL = `http://127.0.0.1:${PORT}/api/cortex/events`;
+const TRIAGE_URL = `http://127.0.0.1:${PORT}/api/cortex/daily/triage`;
+const TRIAGE_RE = /\b(trant|motion|hearing|subpoena|summary\s+judgment|compel|dismiss|continuance|injunction|tro|deadline|urgent|court|docket|opposing\s+counsel)\b/i;
 const STATE_DIR = path.join(process.cwd(), '.cortex-runtime');
 const STATE_FILE = path.join(STATE_DIR, 'gmail-watch-state.json');
 const MAX_SEEN = 300;
@@ -147,6 +149,27 @@ async function postEvent(ev) {
                still covers it. At-most-once beats duplicate task storms. */ }
 }
 
+async function triggerAutoTriage(thread) {
+  try {
+    await fetch(TRIAGE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source: 'gmail',
+        ref: `gmail:${thread.id}`,
+        from: thread.from ? String(thread.from).slice(0, 120) : undefined,
+        subject: String(thread.subject || '').slice(0, 200),
+        body: String(thread.snippet || '').slice(0, 600),
+        openGmailQuery: {
+          from: thread.from ? String(thread.from).replace(/<[^>]+>/g, '').trim().split(/\s+/)[0] : undefined,
+          subject: thread.subject ? String(thread.subject).slice(0, 80) : undefined,
+        },
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch { /* best-effort — event-routines also receives the snippet event */ }
+}
+
 async function main() {
   const prior = loadState();
   let scraped;
@@ -172,6 +195,7 @@ async function main() {
   if (isFirstRun) process.exit(0); // baseline seed — no burst
 
   const toPost = fresh.slice(0, MAX_POST);
+  let triagedCount = 0;
   for (const t of toPost) {
     await postEvent({
       source: 'gmail-live',
@@ -182,8 +206,13 @@ async function main() {
       ref: `gmail:${t.id}`,
       unread: !!t.unread,
     });
+    const hay = `${t.from || ''} ${t.subject || ''} ${t.snippet || ''}`;
+    if (TRIAGE_RE.test(hay)) {
+      await triggerAutoTriage(t);
+      triagedCount++;
+    }
   }
-  if (toPost.length) console.log(`[gmail-watch] ${toPost.length} new thread(s) → events`);
+  if (toPost.length) console.log(`[gmail-watch] ${toPost.length} new thread(s) → events (${triagedCount} full triage)`);
 }
 
 main().catch(() => process.exit(0));

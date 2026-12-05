@@ -12,8 +12,16 @@ import {
 } from './daily-mission';
 import {
   extractPdfText,
+  indexLargeDocument,
+  queryDocumentIndex,
   triageSignalToGoalAndPlan,
 } from './signal-triage';
+import {
+  prepareRepoWorktree,
+  inspectRepoWorktree,
+  mergeRepoWorktree,
+  discardRepoWorktree,
+} from './repo-worktrees';
 import { compileEveningPresentation, loadEveningPresentation } from './evening-presentation';
 import { loadMission } from './mission';
 import { getPlan, resetPlansCacheForTests } from './plan';
@@ -23,16 +31,30 @@ import { getCortexGoals, type LifeGoal } from '../cortex-goals';
 import { AgentRuntime } from './runtime';
 import { listStrategyProposals } from './strategy-proposals';
 
-function buildMinimalPdfBuffer(textLine: string): Buffer {
-  const escaped = textLine.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
-  const streamContent = `BT\n/F1 12 Tf\n72 720 Td\n(${escaped}) Tj\nET\n`;
-  const objects = [
+function buildMultiPagePdfBuffer(pagesLines: string[][]): Buffer {
+  // Object 1: Catalog, Object 2: Pages, Object 3: Font, then pairs (Page, Stream) per page
+  const pageCount = pagesLines.length;
+  const pageObjIds = pagesLines.map((_, idx) => 4 + idx * 2);
+  const objects: string[] = [
     '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
-    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
-    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n',
-    `4 0 obj\n<< /Length ${Buffer.byteLength(streamContent, 'utf8')} >>\nstream\n${streamContent}endstream\nendobj\n`,
-    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    `2 0 obj\n<< /Type /Pages /Kids [${pageObjIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageCount} >>\nendobj\n`,
+    '3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
   ];
+
+  for (let idx = 0; idx < pagesLines.length; idx++) {
+    const pageId = 4 + idx * 2;
+    const contentId = pageId + 1;
+    const cmds = ['BT', '/F1 10 Tf', '50 740 Td', '14 TL'];
+    for (const raw of pagesLines[idx]) {
+      const escaped = raw.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
+      cmds.push(`(${escaped}) Tj T*`);
+    }
+    cmds.push('ET');
+    const stream = cmds.join('\n') + '\n';
+    objects.push(`${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${contentId} 0 R /Resources << /Font << /F1 3 0 R >> >> >>\nendobj\n`);
+    objects.push(`${contentId} 0 obj\n<< /Length ${Buffer.byteLength(stream, 'utf8')} >>\nstream\n${stream}endstream\nendobj\n`);
+  }
+
   let pdf = '%PDF-1.4\n';
   const offsets: number[] = [0];
   for (const obj of objects) {
@@ -46,6 +68,10 @@ function buildMinimalPdfBuffer(textLine: string): Buffer {
   }
   pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
   return Buffer.from(pdf, 'utf8');
+}
+
+function buildMinimalPdfBuffer(textLine: string): Buffer {
+  return buildMultiPagePdfBuffer([[textLine]]);
 }
 
 describe('Daily Goal Compiler, Motion Triage & 6:30 PM Presentation', () => {
@@ -109,6 +135,12 @@ describe('Daily Goal Compiler, Motion Triage & 6:30 PM Presentation', () => {
     expect(plan).toBeTruthy();
     expect(plan!.items.length).toBeGreaterThanOrEqual(4);
     expect(plan!.items[0].input).toHaveProperty('contextPassport');
+    for (const item of plan!.items) {
+      expect(typeof item.input.instruction).toBe('string');
+      expect((item.input.instruction as string).length).toBeGreaterThan(5);
+      expect(typeof item.input.query).toBe('string');
+      expect((item.input.query as string).length).toBeGreaterThan(5);
+    }
   });
 
   it('renders Daily Goal & Execution Plan inside composeBrief when populated', () => {
@@ -314,5 +346,109 @@ describe('Daily Goal Compiler, Motion Triage & 6:30 PM Presentation', () => {
 
     const loaded = loadEveningPresentation(dayKey);
     expect(loaded?.scoreboard.gitCommits).toBe(1);
+  });
+
+  it('indexes large multi-page PDFs (>45KB) without truncation and locates buried Exhibit citations by exact page', async () => {
+    const pages: string[][] = [];
+    for (let p = 1; p <= 15; p++) {
+      if (p === 14) {
+        pages.push([
+          'EXHIBIT B — ATTORNEY TRANT AFFIDAVIT & MOTION TO COMPEL ARBITRATION',
+          'Case No. 2026-CV-0412 · O.C.G.A. § 9-11-56 · Response due by December 28, 2026',
+          'Key Argument: Arbitration clause lacks mutual assent under governing state precedent.',
+        ]);
+      } else {
+        // ~3500 chars per filler page so total exceeds the old 40,000-char limit!
+        const filler = Array.from({ length: 40 }, (_, l) => `Filler docket transcript page ${p} line ${l + 1} routine administrative record entry.`);
+        pages.push(filler);
+      }
+    }
+
+    const largePdfPath = path.join(tmpStateDir, 'hearing-packet-15p.pdf');
+    fs.writeFileSync(largePdfPath, buildMultiPagePdfBuffer(pages));
+
+    const ext = await extractPdfText(largePdfPath);
+    expect(ext.ok).toBe(true);
+    expect(ext.text.length).toBeGreaterThan(42_000);
+    expect(ext.text).toContain('Arbitration clause lacks mutual assent');
+
+    const idx = indexLargeDocument(ext.text);
+    expect(idx.totalPages).toBe(15);
+    const hits = queryDocumentIndex(idx, 'Trant Arbitration Exhibit B December 28', 3);
+    expect(hits[0].page).toBe(14);
+
+    const triaged = await triageSignalToGoalAndPlan({
+      source: 'email',
+      ref: 'gmail-large-pdf-15p',
+      from: 'Attorney Trant <trant@opposinglaw.com>',
+      subject: 'Hearing Prep Packet & Motion to Compel',
+      body: 'See Exhibit B inside attached packet.',
+      attachmentPaths: [largePdfPath],
+    }, { now: new Date('2026-12-05T10:00:00').getTime() });
+
+    expect(triaged.docIndexPath && fs.existsSync(triaged.docIndexPath)).toBe(true);
+    expect(triaged.pageHighlights?.some((h) => h.page === 14)).toBe(true);
+    const deliverableMd = fs.readFileSync(triaged.deliverablePath!, 'utf8');
+    expect(deliverableMd).toContain('**Page 14**');
+    expect(deliverableMd).toContain('15 page(s)');
+  });
+
+  it('isolates daily autonomous repo edits into git worktrees, protects dirty main checkouts, and supports clean merge/discard', async () => {
+    const gitBin = fs.existsSync('/opt/homebrew/bin/git') ? '/opt/homebrew/bin/git' : 'git';
+    execFileSync(gitBin, ['-C', tmpRepoDir, 'init']);
+    execFileSync(gitBin, ['-C', tmpRepoDir, 'config', 'user.email', 'dev@syncscript.local']);
+    execFileSync(gitBin, ['-C', tmpRepoDir, 'config', 'user.name', 'Developer']);
+    fs.writeFileSync(path.join(tmpRepoDir, 'README.md'), '# Test Repo\n');
+    execFileSync(gitBin, ['-C', tmpRepoDir, 'add', 'README.md']);
+    execFileSync(gitBin, ['-C', tmpRepoDir, 'commit', '-m', 'chore: init']);
+
+    // Simulate uncommitted dirty edits (both modified tracked & untracked files) in main checkout!
+    fs.writeFileSync(path.join(tmpRepoDir, 'dirty-tracked.txt'), 'v1\n');
+    execFileSync(gitBin, ['-C', tmpRepoDir, 'add', 'dirty-tracked.txt']);
+    execFileSync(gitBin, ['-C', tmpRepoDir, 'commit', '-m', 'chore: add tracked file']);
+    fs.writeFileSync(path.join(tmpRepoDir, 'dirty-tracked.txt'), 'v1 + local unstaged edit\n');
+    fs.writeFileSync(path.join(tmpRepoDir, 'dirty-user.txt'), 'uncommitted user work in progress\n');
+
+    const dayKey = '2026-12-05';
+    const prep = prepareRepoWorktree(tmpRepoDir, dayKey);
+    expect(prep.ok).toBe(true);
+    expect(prep.created).toBe(true);
+    expect(fs.existsSync(prep.worktreePath)).toBe(true);
+
+    // Cortex commits work ONLY inside the isolated worktree
+    fs.writeFileSync(path.join(prep.worktreePath, 'cortex-feature.ts'), 'export const safeWorktree = true;\n');
+    execFileSync(gitBin, ['-C', prep.worktreePath, 'add', 'cortex-feature.ts']);
+    execFileSync(gitBin, ['-C', prep.worktreePath, 'commit', '-m', 'feat: autonomous booking funnel update']);
+
+    const inspected = inspectRepoWorktree(tmpRepoDir, dayKey);
+    expect(inspected.exists).toBe(true);
+    expect(inspected.aheadCommits).toHaveLength(1);
+    expect(inspected.changedFiles).toContain('cortex-feature.ts');
+
+    // Evening presentation detects isolated worktree status alongside repo commits
+    const pres = await compileEveningPresentation({ dayKey, repos: [tmpRepoDir] });
+    expect(pres.repos[0].worktree?.aheadCommits).toHaveLength(1);
+
+    // Merge refusal guard when main checkout creates a conflicting dirty edit on the same file
+    fs.writeFileSync(path.join(tmpRepoDir, 'cortex-feature.ts'), '// conflicting user edit\n');
+    const refused = mergeRepoWorktree(tmpRepoDir, dayKey);
+    expect(refused.ok).toBe(false);
+    expect(refused.message).toContain('Refusing merge');
+    fs.rmSync(path.join(tmpRepoDir, 'cortex-feature.ts'));
+
+    // Once conflict removed, merge succeeds cleanly even with dirty-tracked.txt + dirty-user.txt intact!
+    const merged = mergeRepoWorktree(tmpRepoDir, dayKey);
+    expect(merged.ok).toBe(true);
+    expect(merged.merged).toBe(true);
+    expect(merged.commitsMerged).toBe(1);
+    expect(fs.existsSync(path.join(tmpRepoDir, 'cortex-feature.ts'))).toBe(true);
+    expect(fs.readFileSync(path.join(tmpRepoDir, 'dirty-tracked.txt'), 'utf8')).toContain('local unstaged edit');
+    expect(fs.readFileSync(path.join(tmpRepoDir, 'dirty-user.txt'), 'utf8')).toContain('uncommitted user work');
+
+    // Discard removes worktree dir and branch cleanly
+    const disc = discardRepoWorktree(tmpRepoDir, dayKey);
+    expect(disc.ok).toBe(true);
+    expect(disc.removed).toBe(true);
+    expect(fs.existsSync(prep.worktreePath)).toBe(false);
   });
 });

@@ -503,3 +503,50 @@ export async function openGmailThreadAndAttachments(queryOrOpts = {}) {
     return { ok: false, found: false, searchQuery, attachments: [], error: err.message };
   }
 }
+
+/**
+ * Opens a pre-populated Gmail Compose Draft window in Google Chrome for human review.
+ * SAFETY INVARIANT: never clicks Send — only opens a draft with To/Subject/Body prefilled.
+ */
+export async function openGmailDraftCompose(opts = {}) {
+  const to = String(opts.to || '').trim().slice(0, 200);
+  const subject = String(opts.subject || '').trim().slice(0, 240);
+  const body = String(opts.body || '').trim().slice(0, 6000);
+  const composeUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(to)}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+  const jxa = `
+    const chrome = Application("Google Chrome");
+    const out = { opened: false, chromeRunning: false };
+    try {
+      const wins = chrome.windows();
+      if (wins.length > 0) {
+        out.chromeRunning = true;
+        wins[0].tabs.push(chrome.Tab({ url: ${JSON.stringify(composeUrl)} }));
+        chrome.activate();
+        out.opened = true;
+      }
+    } catch (e) { out.error = String(e); }
+    JSON.stringify(out);
+  `;
+
+  try {
+    const { stdout } = await execAsync(`osascript -l JavaScript -e '${jxa.replace(/'/g, "'\\''")}'`, { timeout: 6000 });
+    const parsed = JSON.parse(stdout.trim() || '{}');
+    return {
+      ok: Boolean(parsed.opened),
+      openedInChrome: Boolean(parsed.opened),
+      chromeRunning: Boolean(parsed.chromeRunning),
+      composeUrl,
+      autoSent: false,
+      note: 'Draft opened for review — never auto-sent.',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      openedInChrome: false,
+      composeUrl,
+      autoSent: false,
+      error: err.message,
+    };
+  }
+}

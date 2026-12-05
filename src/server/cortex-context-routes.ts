@@ -36,9 +36,13 @@ import { getPassportTelemetry, recoverEmergencyContext, flushContextTelemetry } 
 import { readEvents } from '../lib/cortex-agents/eventlog';
 import { recallCortexMemory } from '../lib/cortex-memory';
 import { compileDailyMission, getAutonomousShiftWindow, loadDailyMission } from '../lib/cortex-agents/daily-mission';
-import { triageSignalToGoalAndPlan } from '../lib/cortex-agents/signal-triage';
+import { triageSignalToGoalAndPlan, queryDocumentIndex, type DocumentPageIndex } from '../lib/cortex-agents/signal-triage';
 import { compileEveningPresentation, loadEveningPresentation } from '../lib/cortex-agents/evening-presentation';
+import { prepareRepoWorktree, inspectRepoWorktree, mergeRepoWorktree, discardRepoWorktree } from '../lib/cortex-agents/repo-worktrees';
 import { listPlans } from '../lib/cortex-agents/plan';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
 interface Deps {
   setCortexCors: (req: any, res: any) => boolean;
@@ -357,6 +361,124 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
         sinceIso: typeof parsed?.sinceIso === 'string' ? parsed.sinceIso : undefined,
       });
       sendJson(res, 200, { ok: true, presentation });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/presentation/worktree-action — prepare, inspect, merge, or discard isolated daily repo worktrees
+  server.middlewares.use('/api/cortex/presentation/worktree-action', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      const action = String(parsed?.action || 'diff').toLowerCase();
+      const repoPath = path.resolve(String(parsed?.repoPath || process.cwd()));
+      const dayKey = typeof parsed?.dayKey === 'string' && parsed.dayKey ? parsed.dayKey : undefined;
+
+      // Guard: allow only repos inside /Users/Apple, configured repos, or tmp test dirs
+      const allowedRoots = [
+        '/Users/Apple/',
+        os.tmpdir() + path.sep,
+        process.cwd(),
+      ];
+      if (!allowedRoots.some((root) => repoPath === root || repoPath.startsWith(root))) {
+        return sendJson(res, 403, { error: 'Repository path outside allowed workspace roots' });
+      }
+
+      if (action === 'prepare') {
+        return sendJson(res, 200, prepareRepoWorktree(repoPath, dayKey));
+      }
+      if (action === 'merge') {
+        return sendJson(res, 200, mergeRepoWorktree(repoPath, dayKey));
+      }
+      if (action === 'discard') {
+        return sendJson(res, 200, discardRepoWorktree(repoPath, dayKey));
+      }
+      return sendJson(res, 200, { ok: true, worktree: inspectRepoWorktree(repoPath, dayKey) });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/daily/stage-reply — stage a drafted response into Chrome Gmail Compose (never auto-sends)
+  server.middlewares.use('/api/cortex/daily/stage-reply', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      const channel = String(parsed?.channel || 'gmail').toLowerCase();
+      let subject = String(parsed?.subject || '').trim();
+      let draftBody = String(parsed?.body || '').trim();
+      const to = String(parsed?.to || '').trim();
+
+      if (typeof parsed?.deliverablePath === 'string' && parsed.deliverablePath) {
+        const resolvedDeliv = path.resolve(parsed.deliverablePath);
+        const stateRoot = path.resolve(process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime'));
+        if (resolvedDeliv.startsWith(stateRoot) && fs.existsSync(resolvedDeliv)) {
+          const md = fs.readFileSync(resolvedDeliv, 'utf8');
+          if (!subject) subject = md.match(/^#\s+(.+)$/m)?.[1]?.trim() || 'Response Draft';
+          if (!draftBody) {
+            const idx = md.indexOf('## Draft Response Outline');
+            draftBody = (idx >= 0 ? md.slice(idx) : md).slice(0, 5000);
+          }
+        }
+      }
+
+      const stateDir = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+      const stagedDir = path.join(stateDir, 'staged-replies');
+      fs.mkdirSync(stagedDir, { recursive: true });
+      const stagedPath = path.join(stagedDir, `${Date.now()}-${channel}.json`);
+      fs.writeFileSync(stagedPath, JSON.stringify({
+        channel,
+        to,
+        subject,
+        body: draftBody,
+        proposalId: parsed?.proposalId,
+        autoSent: false,
+        stagedAt: Date.now(),
+      }, null, 2));
+
+      if (channel === 'gmail' && parsed?.openChrome !== false) {
+        try {
+          const gmailScript = await import('../../scripts/cortex-gmail-live.mjs');
+          const gmail = await gmailScript.openGmailDraftCompose({ to, subject, body: draftBody });
+          return sendJson(res, 200, { ok: true, channel, stagedPath, autoSent: false, gmail });
+        } catch (err: any) {
+          return sendJson(res, 200, { ok: true, channel, stagedPath, autoSent: false, gmailError: String(err?.message || err) });
+        }
+      }
+      sendJson(res, 200, { ok: true, channel, stagedPath, autoSent: false });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/daily/search-doc — query page-cited sections inside an indexed large PDF
+  server.middlewares.use('/api/cortex/daily/search-doc', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      const indexPath = path.resolve(String(parsed?.indexPath || ''));
+      const query = String(parsed?.query || '').trim();
+      const topK = Math.max(1, Math.min(20, Number(parsed?.topK) || 6));
+      const stateRoot = path.resolve(process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime'));
+      if (!indexPath.startsWith(stateRoot) || !fs.existsSync(indexPath)) {
+        return sendJson(res, 404, { error: 'Document index not found inside state directory' });
+      }
+      const idx = JSON.parse(fs.readFileSync(indexPath, 'utf8')) as DocumentPageIndex;
+      const hits = queryDocumentIndex(idx, query, topK);
+      sendJson(res, 200, { ok: true, totalPages: idx.totalPages, totalChars: idx.totalChars, hits });
     } catch (err) {
       sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
     }

@@ -37,6 +37,7 @@ import { HoloHandOverlay } from './HoloHandOverlay';
 import { cortexGaze } from '../../lib/cortex-gaze';
 import { onBootPhase, startBoot } from '../../lib/cortex-boot';
 import CortexGazeLayer from './CortexGazeLayer';
+import { CortexEveningDeck } from './CortexEveningDeck';
 import { CORTEX_COLORS, CORTEX_STATE_THEME, CORTEX_TYPOGRAPHY, CORTEX_ANIMATION } from '../../lib/cortex-design-tokens';
 import { A2uiDemoPanel } from './a2ui/A2uiDemoPanel';
 
@@ -741,6 +742,8 @@ export default function CortexVisualizerPage() {
   });
   const [mapMode, setMapMode] = useState(() =>
     new URLSearchParams(window.location.search).get('map') === '1');
+  const [eveningDeckOpen, setEveningDeckOpen] = useState(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('panel') === 'evening-deck');
   const [globeUp, setGlobeUp] = useState(false);
   const [globeReady, setGlobeReady] = useState(false);
   const [globeFailed, setGlobeFailed] = useState(false);
@@ -3980,6 +3983,9 @@ export default function CortexVisualizerPage() {
 
       {/* Eye-tracking layer — ?gaze=1 only; fixed overlay + parallax feed. */}
       {gazeMode && <CortexGazeLayer />}
+
+      {/* 6:30 PM Proof-of-Work Briefing Deck — ?panel=evening-deck */}
+      {eveningDeckOpen && <CortexEveningDeck onClose={() => setEveningDeckOpen(false)} />}
 
       {/* Gaussian-splat viewer — ?splat=1|<name>; lazy-loaded Spark renderer. */}
       {splatMode && (

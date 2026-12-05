@@ -66,6 +66,23 @@ export interface ParsedActionSignal {
   combinedExcerpt: string;
 }
 
+export interface DocumentPageEntry {
+  page: number;
+  heading: string;
+  charCount: number;
+  deadlines: string[];
+  citations: string[];
+  score: number;
+  excerpt: string;
+}
+
+export interface DocumentPageIndex {
+  totalPages: number;
+  totalChars: number;
+  topPages: DocumentPageEntry[];
+  pages: DocumentPageEntry[];
+}
+
 export interface TriageResult {
   ok: boolean;
   deduped?: boolean;
@@ -74,8 +91,10 @@ export interface TriageResult {
   goalId?: string;
   planId?: string;
   deliverablePath?: string;
+  docIndexPath?: string;
+  pageHighlights?: Array<{ page: number; heading: string; excerpt: string; citations: string[] }>;
   proposalFiled?: boolean;
-  extractionMethods: Array<{ name: string; method: string; ok: boolean }>;
+  extractionMethods: Array<{ name: string; method: string; ok: boolean; chars?: number; pages?: number }>;
 }
 
 function getStateDir(): string {
@@ -121,16 +140,15 @@ function saveTriagedEntry(entry: TriagedEntry): void {
 
 const inFlightTriage = new Map<string, Promise<TriageResult>>();
 
+const MAX_DOC_CHARS = 2_000_000;
+
 /**
- * Extract readable text from a PDF or text attachment.
- * Precedence:
- *   1. `docling` CLI if installed (markdown preserving layout/tables)
- *   2. `pdftotext -layout` (Poppler — /opt/homebrew/bin/pdftotext or PATH)
- *   3. Direct UTF-8 read for `.txt`/`.md`/plain fixtures
+ * Extract full readable text from a PDF or text attachment (up to 2 MB text)
+ * preserving form-feed `\f` page breaks so `indexLargeDocument` can cite exact pages.
  */
 export async function extractPdfText(
   filePath: string,
-): Promise<{ ok: boolean; method: 'docling' | 'pdftotext' | 'utf8' | 'none'; text: string; error?: string }> {
+): Promise<{ ok: boolean; method: 'docling' | 'pdftotext' | 'utf8' | 'none'; text: string; pageCount?: number; error?: string }> {
   const resolved = path.resolve(filePath);
   if (!fs.existsSync(resolved)) {
     return { ok: false, method: 'none', text: '', error: `File not found: ${resolved}` };
@@ -139,19 +157,19 @@ export async function extractPdfText(
   const ext = path.extname(resolved).toLowerCase();
   if (ext === '.txt' || ext === '.md' || ext === '.json' || ext === '.csv') {
     const text = fs.readFileSync(resolved, 'utf8').trim();
-    return { ok: Boolean(text), method: 'utf8', text: text.slice(0, 40_000) };
+    return { ok: Boolean(text), method: 'utf8', text: text.slice(0, MAX_DOC_CHARS) };
   }
 
   // 1. Try docling if installed on machine
   try {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-docling-'));
     try {
-      await execFileAsync('docling', [resolved, '--to', 'md', '--output', tmpDir], { timeout: 25_000 });
+      await execFileAsync('docling', [resolved, '--to', 'md', '--output', tmpDir], { timeout: 35_000 });
       const mdFiles = fs.readdirSync(tmpDir).filter((f) => f.endsWith('.md'));
       if (mdFiles.length) {
         const mdText = fs.readFileSync(path.join(tmpDir, mdFiles[0]), 'utf8').trim();
         if (mdText) {
-          return { ok: true, method: 'docling', text: mdText.slice(0, 40_000) };
+          return { ok: true, method: 'docling', text: mdText.slice(0, MAX_DOC_CHARS) };
         }
       }
     } finally {
@@ -161,18 +179,19 @@ export async function extractPdfText(
     // docling unavailable or failed — fall through cleanly to pdftotext
   }
 
-  // 2. Try pdftotext (Poppler)
+  // 2. Try pdftotext (Poppler) — preserve \f form feeds & allow up to 32MB stdout for massive hearing packets
   const pdftotextBins = ['/opt/homebrew/bin/pdftotext', '/usr/local/bin/pdftotext', 'pdftotext'];
   for (const bin of pdftotextBins) {
     if (bin.startsWith('/') && !fs.existsSync(bin)) continue;
     try {
       const { stdout } = await execFileAsync(bin, ['-layout', resolved, '-'], {
-        timeout: 15_000,
-        maxBuffer: 8 * 1024 * 1024,
+        timeout: 30_000,
+        maxBuffer: 32 * 1024 * 1024,
       });
       const text = String(stdout || '').replace(/\r/g, '').trim();
       if (text) {
-        return { ok: true, method: 'pdftotext', text: text.slice(0, 40_000) };
+        const pages = text.split('\f').filter((p) => p.trim()).length || 1;
+        return { ok: true, method: 'pdftotext', text: text.slice(0, MAX_DOC_CHARS), pageCount: pages };
       }
     } catch {
       // try next binary
@@ -183,11 +202,78 @@ export async function extractPdfText(
   try {
     const raw = fs.readFileSync(resolved, 'utf8');
     if (!raw.startsWith('%PDF-') && raw.trim()) {
-      return { ok: true, method: 'utf8', text: raw.trim().slice(0, 40_000) };
+      return { ok: true, method: 'utf8', text: raw.trim().slice(0, MAX_DOC_CHARS) };
     }
   } catch {}
 
   return { ok: false, method: 'none', text: '', error: 'Unable to extract text from document' };
+}
+
+const CITATION_RE = /\b(?:(?:Case|Cause|Civil\s+Action|Docket)\s*(?:No\.?|#)\s*[A-Z0-9:-]{4,30}|O\.C\.G\.A\.\s*§?\s*[\d.-]+|F\.R\.C\.P\.?\s*\d+(?:\([a-z0-9]+\))?|U\.S\.C\.?\s*§?\s*[\d.-]+|Exhibit\s+[A-Z0-9-]+)\b/gi;
+const LEGAL_SIGNAL_RE = /\b(motion|order|hearing|compel|dismiss|summary\s+judgment|sanctions|continuance|affidavit|testimony|deposition|exhibit|argument|conclusion|relief\s+requested|prayer\s+for\s+relief|objection|breach|damages)\b/gi;
+
+/**
+ * Split multi-page PDF/text output by form-feed (`\f`) or synthetic ~3500-char pages,
+ * indexing every page's heading, legal citations, deadlines, and relevance score so
+ * massive hearing packets (100+ pages) never silently truncate at 40KB.
+ */
+export function indexLargeDocument(text: string, opts: { maxTopPages?: number } = {}): DocumentPageIndex {
+  const cleaned = String(text || '').replace(/\r/g, '');
+  let rawPages = cleaned.split('\f').map((p) => p.trim()).filter(Boolean);
+  if (rawPages.length <= 1 && cleaned.length > 4500) {
+    rawPages = [];
+    for (let i = 0; i < cleaned.length; i += 3500) {
+      const slice = cleaned.slice(i, i + 3500).trim();
+      if (slice) rawPages.push(slice);
+    }
+  }
+  if (!rawPages.length && cleaned.trim()) rawPages = [cleaned.trim()];
+
+  const pages: DocumentPageEntry[] = rawPages.map((pgText, idx) => {
+    const lines = pgText.split('\n').map((l) => l.trim()).filter(Boolean);
+    const heading = (lines.find((l) => l.length >= 6 && l.length <= 110) || `Page ${idx + 1}`).slice(0, 110);
+    const citations = [...new Set((pgText.match(CITATION_RE) || []).map((c) => c.trim()))].slice(0, 6);
+    const deadlineMatches = [...new Set(
+      pgText.match(/\b(?:due|deadline|by|on\s+or\s+before|hearing\s+(?:set|on))\s+[A-Z]?[a-z]+\s+\d{1,2}(?:,\s*\d{4})?|\b\d{1,2}\/\d{1,2}\/\d{2,4}\b/gi) || [],
+    )].slice(0, 4);
+    const signalHits = (pgText.match(LEGAL_SIGNAL_RE) || []).length;
+    const score = signalHits * 2 + citations.length * 4 + deadlineMatches.length * 5 + (lines.length > 5 ? 1 : 0);
+    const excerpt = pgText.replace(/\s+/g, ' ').trim().slice(0, 450);
+    return {
+      page: idx + 1,
+      heading,
+      charCount: pgText.length,
+      deadlines: deadlineMatches,
+      citations,
+      score,
+      excerpt,
+    };
+  });
+
+  const maxTop = Math.max(1, opts.maxTopPages ?? 10);
+  const topPages = [...pages].sort((a, b) => b.score - a.score || a.page - b.page).slice(0, maxTop);
+  return {
+    totalPages: pages.length,
+    totalChars: cleaned.length,
+    topPages,
+    pages,
+  };
+}
+
+export function queryDocumentIndex(index: DocumentPageIndex, query: string, topK = 6): DocumentPageEntry[] {
+  const tokens = query.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length >= 3);
+  return [...index.pages]
+    .map((p) => {
+      const hay = `${p.heading} ${p.excerpt} ${p.citations.join(' ')}`.toLowerCase();
+      let matchScore = 0;
+      for (const tok of tokens) {
+        if (hay.includes(tok)) matchScore += 6;
+      }
+      return { page: p, combined: matchScore + p.score * 0.5 };
+    })
+    .sort((a, b) => b.combined - a.combined || a.page.page - b.page.page)
+    .slice(0, topK)
+    .map((x) => x.page);
 }
 
 const LEGAL_MOTION_RE = /\b(motion|summary\s+judgment|compel|dismiss|continuance|injunction|tro|subpoena|complaint|opposition|reply\s+brief|docket|court|hearing|deposition|discovery|stipulation|counsel|trant|order\s+to\s+show\s+cause)\b/i;
@@ -346,31 +432,48 @@ async function executeTriageSignal(
     ...(input.attachmentPaths || []).map((p) => ({ name: path.basename(p), localPath: p })),
   ];
   const attachmentTexts: Array<{ name: string; text: string }> = [];
-  const extractionMethods: Array<{ name: string; method: string; ok: boolean }> = [];
+  const extractionMethods: Array<{ name: string; method: string; ok: boolean; chars?: number; pages?: number }> = [];
 
   for (const att of allAtts) {
     if (att.extractedText?.trim()) {
-      attachmentTexts.push({ name: att.name, text: att.extractedText.trim() });
-      extractionMethods.push({ name: att.name, method: 'pre-extracted', ok: true });
+      const txt = att.extractedText.trim();
+      attachmentTexts.push({ name: att.name, text: txt });
+      extractionMethods.push({ name: att.name, method: 'pre-extracted', ok: true, chars: txt.length, pages: txt.split('\f').filter(Boolean).length || 1 });
       continue;
     }
     if (att.localPath) {
       const ext = await extractPdfText(att.localPath);
-      extractionMethods.push({ name: att.name, method: ext.method, ok: ext.ok });
+      extractionMethods.push({ name: att.name, method: ext.method, ok: ext.ok, chars: ext.text.length, pages: ext.pageCount });
       if (ext.ok && ext.text) {
         attachmentTexts.push({ name: att.name, text: ext.text });
       }
     }
   }
 
-  // 2. Parse signal semantics
+  // 2. Parse signal semantics & index large multi-page PDFs cleanly
   const parsed = parseLegalOrActionSignal(input, attachmentTexts);
+  const fullCombinedAtt = attachmentTexts.map((a) => `=== ${a.name} ===\n${a.text}`).join('\n\n');
+  const queryTerms = `${parsed.counterparty} ${parsed.motionType || ''} ${parsed.topic} ${parsed.caseRef || ''}`.trim();
+  const docIndex = fullCombinedAtt ? indexLargeDocument(fullCombinedAtt) : null;
+  const queriedHits = docIndex ? queryDocumentIndex(docIndex, queryTerms, 6) : [];
+  const pageHighlights = queriedHits.map((h) => ({
+    page: h.page,
+    heading: h.heading,
+    excerpt: h.excerpt,
+    citations: h.citations,
+  }));
 
-  // 3. Write structured deliverable starter to .cortex-runtime/deliverables/
+  // 3. Write structured deliverable starter + optional .index.json to .cortex-runtime/deliverables/
   const deliverablesDir = getDeliverablesDir();
   fs.mkdirSync(deliverablesDir, { recursive: true });
   const slug = parsed.goalTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'signal';
   const deliverablePath = path.join(deliverablesDir, `${dayKey}-${slug}.md`);
+
+  let docIndexPath: string | undefined;
+  if (docIndex && (docIndex.totalPages > 1 || docIndex.totalChars > 10_000)) {
+    docIndexPath = path.join(deliverablesDir, `${dayKey}-${slug}.index.json`);
+    fs.writeFileSync(docIndexPath, JSON.stringify({ generatedAt: now, ref: rawRef, ...docIndex }, null, 1));
+  }
 
   const deliverableMd = [
     `# ${parsed.goalTitle}`,
@@ -380,6 +483,7 @@ async function executeTriageSignal(
     `- **Urgency:** ${parsed.urgency.toUpperCase()}`,
     ...(parsed.caseRef ? [`- **Case / Docket:** ${parsed.caseRef}`] : []),
     ...(parsed.deadlines.length ? [`- **Deadlines:** ${parsed.deadlines.join(' | ')}`] : []),
+    ...(docIndex ? [`- **Document Coverage:** ${docIndex.totalPages} page(s) · ${docIndex.totalChars.toLocaleString()} chars indexed${docIndexPath ? ` (\`${path.basename(docIndexPath)}\`)` : ''}`] : []),
     `- **Governance:** TIER-2 HUMAN APPROVAL REQUIRED — drafted locally only; never auto-sent or filed.`,
     '',
     '## Why This Goal Was Created',
@@ -388,6 +492,15 @@ async function executeTriageSignal(
     '## Execution Checklist',
     ...parsed.actionItems.map((item, idx) => `${idx + 1}. [ ] ${item}`),
     '',
+    ...(pageHighlights.length
+      ? [
+          '## High-Signal Page Citations',
+          ...pageHighlights.map(
+            (h) => `- **Page ${h.page}** (${h.heading})${h.citations.length ? ` [${h.citations.join(', ')}]` : ''}: ${h.excerpt}`,
+          ),
+          '',
+        ]
+      : []),
     '## Extracted Source & Document Excerpt',
     parsed.combinedExcerpt || '(No body text available)',
     '',
@@ -481,7 +594,9 @@ async function executeTriageSignal(
       title: `Research governing rules & response arguments: ${parsed.motionType || parsed.topic.slice(0, 55)}`,
       dependsOn: ['triage-recall'],
       input: attachContextPassport({
+        query: `${parsed.motionType || parsed.topic} response requirements precedents ${parsed.caseRef || ''}`.trim().slice(0, 220),
         topic: `${parsed.motionType || parsed.topic} legal response requirements precedents ${parsed.caseRef || ''}`.trim(),
+        instruction: `Research legal rules, objections, and response requirements for ${parsed.motionType || parsed.topic}.`,
         counterparty: parsed.counterparty,
         deliverablePath,
       }, passport),
@@ -493,7 +608,9 @@ async function executeTriageSignal(
       title: `Analyze arguments, deadlines & counter-moves for ${parsed.counterparty}`,
       dependsOn: ['triage-research'],
       input: attachContextPassport({
+        query: `${parsed.counterparty} ${parsed.motionType || parsed.topic}`,
         question: `How should we respond to ${parsed.counterparty}'s ${parsed.motionType || parsed.topic}? Deadlines: ${parsed.deadlines.join(', ') || 'verify'}. Record strongest objections and factual gaps in ${deliverablePath}.`,
+        instruction: `Analyze arguments and draft counsel strategy for ${parsed.counterparty} in ${deliverablePath}.`,
         deliverablePath,
       }, passport),
     },
@@ -553,6 +670,8 @@ async function executeTriageSignal(
     goalId,
     planId: planRes.plan?.id,
     deliverablePath,
+    ...(docIndexPath ? { docIndexPath } : {}),
+    ...(pageHighlights.length ? { pageHighlights } : {}),
     proposalFiled,
     extractionMethods,
   };

@@ -273,8 +273,11 @@ describe('/api/cortex/context/fields concurrent load & cache stress', () => {
     const os = await import('node:os');
     const path = await import('node:path');
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-daily-stress-'));
+    const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-repo-stress-'));
     const prevStateDir = process.env.CORTEX_AGENTS_STATE_DIR;
+    const prevRepos = process.env.CORTEX_PRESENTATION_REPOS;
     process.env.CORTEX_AGENTS_STATE_DIR = tmpDir;
+    process.env.CORTEX_PRESENTATION_REPOS = tmpRepo;
 
     try {
       const getJson = (url: string): Promise<{ status: number; data: any }> =>
@@ -327,10 +330,36 @@ describe('/api/cortex/context/fields concurrent load & cache stress', () => {
       expect(finalPres.status).toBe(200);
       expect(finalPres.data?.presentation?.scoreboard?.deliverablesCreated).toBe(4);
       expect(finalPres.data?.presentation?.scoreboard?.subGoalsTriaged).toBe(4);
+
+      // Concurrent stress test for /daily/stage-reply (never auto-sends) and /presentation/worktree-action
+      const deliverablePath = finalPres.data?.presentation?.deliverables?.[0]?.path;
+      const stageCalls = Array.from({ length: 15 }, (_, i) =>
+        postJson(`${baseUrl}/api/cortex/daily/stage-reply`, {
+          channel: i % 2 === 0 ? 'gmail' : 'imessage',
+          to: 'trant@opposinglaw.com',
+          subject: `Stress Staged Draft #${i}`,
+          deliverablePath,
+          openChrome: false,
+        }),
+      );
+      const wtCalls = Array.from({ length: 10 }, () =>
+        postJson(`${baseUrl}/api/cortex/presentation/worktree-action`, {
+          action: 'diff',
+          repoPath: tmpRepo,
+          dayKey: finalPres.data?.presentation?.dayKey,
+        }),
+      );
+      const extraRes = await Promise.all([...stageCalls, ...wtCalls]);
+      expect(extraRes).toHaveLength(25);
+      expect(extraRes.every((r) => r.status === 200)).toBe(true);
+      expect(extraRes.slice(0, 15).every((r) => r.data?.autoSent === false)).toBe(true);
     } finally {
       if (prevStateDir !== undefined) process.env.CORTEX_AGENTS_STATE_DIR = prevStateDir;
       else delete process.env.CORTEX_AGENTS_STATE_DIR;
+      if (prevRepos !== undefined) process.env.CORTEX_PRESENTATION_REPOS = prevRepos;
+      else delete process.env.CORTEX_PRESENTATION_REPOS;
       fs.rmSync(tmpDir, { recursive: true, force: true });
+      fs.rmSync(tmpRepo, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 });

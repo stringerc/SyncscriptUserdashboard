@@ -31,6 +31,7 @@ import {
   type ContextSource,
 } from './context-aggregator';
 import { attachContextPassport, createContextPassport } from './context-passport';
+import { prepareRepoWorktree } from './repo-worktrees';
 
 export interface DailyTaskSpec {
   id: string;
@@ -61,6 +62,7 @@ export interface DailyMission {
   planId?: string;
   tasks: DailyTaskSpec[];
   subGoals: Array<{ id: string; title: string; source: string; planId?: string; createdAt: number }>;
+  worktree?: { repoName: string; repoPath: string; worktreePath: string; branch: string; baseBranch: string };
   createdAt: number;
   updatedAt: number;
 }
@@ -197,7 +199,7 @@ function defaultTasksForGoal(goalTitle: string, rationale: string, extraResearch
     {
       id: 'dm-1',
       agentId: 'scout',
-      kind: 'radar_sweep',
+      kind: 'research',
       title: `Deep internet & repo research: ${researchTopic.slice(0, 85)}`,
       why: 'Gather verified external references, benchmarks, or legal/technical precedent before building',
       dependsOn: ['dm-0'],
@@ -414,19 +416,55 @@ export async function compileDailyMission(opts: {
     ttlMs: 180_000,
   });
 
+  // Provision isolated git worktree for today's primary repository so autonomous 8am-6pm
+  // edits never collide with uncommitted files in main checkouts (e.g. mobile-detailing).
+  let worktreeInfo: DailyMission['worktree'];
+  try {
+    const reposEnv = (process.env.CORTEX_PRESENTATION_REPOS || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const goalHay = `${parentGoalTitle || ''} ${dailyGoalTitle} ${opts.focus || ''}`.toLowerCase();
+    const candidates = reposEnv.length
+      ? reposEnv
+      : ['/Users/Apple/syncscript', '/Users/Apple/mobile-detailing'];
+    const preferred = goalHay.includes('detail') || goalHay.includes('shyned')
+      ? candidates.find((p) => p.includes('mobile-detailing')) || candidates[0]
+      : candidates[0];
+    if (preferred && fs.existsSync(path.join(preferred, '.git'))) {
+      const wt = prepareRepoWorktree(preferred, dayKey);
+      if (wt.ok) {
+        worktreeInfo = {
+          repoName: wt.repoName,
+          repoPath: wt.repoPath,
+          worktreePath: wt.worktreePath,
+          branch: wt.branch,
+          baseBranch: wt.baseBranch,
+        };
+      }
+    }
+  } catch { /* best-effort isolation */ }
+
+  const missionFilePath = path.join(getMissionsDir(), `${dayKey}.json`);
   const planRes = createPlan(
     'builder',
     `Daily Mission (${dayKey}): ${dailyGoalTitle.slice(0, 90)}`,
-    tasks.map((t, idx) => ({
-      id: t.id,
-      agentId: t.agentId,
-      kind: t.kind,
-      title: t.title,
-      dependsOn: t.dependsOn,
-      input: idx === 0
-        ? attachContextPassport({ dailyGoalId: dailyGoalRecord.id, why: t.why, focus: parentGoalTitle || dailyGoalTitle }, passport)
-        : { dailyGoalId: dailyGoalRecord.id, why: t.why, focus: parentGoalTitle || dailyGoalTitle },
-    })),
+    tasks.map((t, idx) => {
+      const baseInput: Record<string, unknown> = {
+        dailyGoalId: dailyGoalRecord.id,
+        why: t.why,
+        focus: parentGoalTitle || dailyGoalTitle,
+        query: `${parentGoalTitle || dailyGoalTitle} ${opts.researchTopic || ''}`.trim().slice(0, 220),
+        instruction: `${t.title}. Rationale: ${t.why}. Advance goal: ${parentGoalTitle || dailyGoalTitle}.${worktreeInfo ? ` Isolate edits inside git worktree ${worktreeInfo.worktreePath} (branch ${worktreeInfo.branch}).` : ''}`,
+        ...(t.agentId === 'reviewer' ? { files: [missionFilePath] } : {}),
+        ...(worktreeInfo ? { worktreePath: worktreeInfo.worktreePath, cwd: worktreeInfo.worktreePath } : {}),
+      };
+      return {
+        id: t.id,
+        agentId: t.agentId,
+        kind: t.kind,
+        title: t.title,
+        dependsOn: t.dependsOn,
+        input: idx === 0 ? attachContextPassport(baseInput, passport) : baseInput,
+      };
+    }),
   );
 
   saveMission(missionState);
@@ -444,6 +482,7 @@ export async function compileDailyMission(opts: {
     planId: planRes.plan?.id,
     tasks,
     subGoals: loadDailyMission(dayKey)?.subGoals ?? [],
+    ...(worktreeInfo ? { worktree: worktreeInfo } : {}),
     createdAt: now,
     updatedAt: now,
   };
