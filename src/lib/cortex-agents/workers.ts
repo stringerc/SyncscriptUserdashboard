@@ -28,6 +28,8 @@ import {
   signalsFieldProvider,
   agentGraphFieldProvider,
   agentDependencyProvider,
+  worldModelFieldProvider,
+  causalFieldProvider,
 } from './context-aggregator';
 import { readEvents } from './eventlog';
 import {
@@ -732,13 +734,21 @@ const forecasterWorker = (runtime: AgentRuntime): WorkerHandler => async (ctx) =
     { kind: 'signals', name: 'ambient' },
     { kind: 'agent-graph', name: 'roster' },
     { kind: 'agent-dependencies', name: 'edges' },
+    { kind: 'world-model', name: 'summary' },
+    { kind: 'causal', name: 'summary' },
   ];
   const incomingPassport = hydrateContextPassport(ctx.task?.input, Date.now(), { agent: 'forecaster' });
   if (hasHandoffs) {
     try {
       [sharedCtxBundle, sharedFldBundle] = await Promise.all([
         gatherContextCached(passportNeeds, [temporalContextProvider(), eventlogContextProvider((opts) => readEvents(opts))]),
-        gatherFieldsCached(passportFieldNeeds, [signalsFieldProvider(), agentGraphFieldProvider(), agentDependencyProvider()]),
+        gatherFieldsCached(passportFieldNeeds, [
+          signalsFieldProvider(),
+          agentGraphFieldProvider(),
+          agentDependencyProvider(),
+          worldModelFieldProvider(),
+          causalFieldProvider(),
+        ]),
       ]);
     } catch { /* best-effort passport; handoff still dispatches */ }
   }

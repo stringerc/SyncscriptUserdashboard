@@ -663,6 +663,28 @@ function evictOldestTelemetry() {
   if (oldestKey) ttlTelemetry.delete(oldestKey);
 }
 
+export interface MetaTtlBounds {
+  minTtlMs: number;
+  maxTtlMs: number;
+}
+
+let getAdaptiveBoundsHook: (() => MetaTtlBounds) | null = null;
+
+/** Allow meta-architecture (cognitive plasticity) to tune adaptive TTL bounds dynamically. */
+export function registerAdaptiveTtlBounds(fn: () => MetaTtlBounds): void {
+  getAdaptiveBoundsHook = fn;
+}
+
+function effectiveTtlBounds(): MetaTtlBounds {
+  if (getAdaptiveBoundsHook) {
+    try {
+      const b = getAdaptiveBoundsHook();
+      if (b && b.minTtlMs >= 1_000 && b.maxTtlMs > b.minTtlMs) return b;
+    } catch { /* fallback to defaults */ }
+  }
+  return { minTtlMs: MIN_ADAPTIVE_TTL_MS, maxTtlMs: MAX_ADAPTIVE_TTL_MS };
+}
+
 /**
  * Lightweight online predictor over ttlTelemetry: estimates the next change
  * window from the EMA of observed change intervals and volatility, tightening
@@ -671,27 +693,29 @@ function evictOldestTelemetry() {
 export function predictOptimalTtl(key: string, now = Date.now()): number {
   ensureTtlLoaded();
   const t = ttlTelemetry.get(key);
+  const { minTtlMs, maxTtlMs } = effectiveTtlBounds();
   if (!t) return DEFAULT_CACHE_TTL_MS;
   if (!t.avgChangeIntervalMs || t.avgChangeIntervalMs <= 0) {
-    return t.ttlMs;
+    return Math.max(minTtlMs, Math.min(maxTtlMs, t.ttlMs));
   }
   const elapsedSinceChange = Math.max(0, now - t.lastChangeAt);
   const remainingWindow = Math.max(0, t.avgChangeIntervalMs - elapsedSinceChange);
   // Target 60% of the remaining expected stability window, penalized by volatility.
   const volatilityFactor = 1 - Math.min(0.6, t.volatility * 0.6);
   const predicted = Math.round(
-    Math.min(t.ttlMs, Math.max(MIN_ADAPTIVE_TTL_MS, remainingWindow * 0.6 * volatilityFactor)),
+    Math.min(t.ttlMs, Math.max(minTtlMs, remainingWindow * 0.6 * volatilityFactor)),
   );
-  return Math.max(MIN_ADAPTIVE_TTL_MS, Math.min(MAX_ADAPTIVE_TTL_MS, predicted));
+  return Math.max(minTtlMs, Math.min(maxTtlMs, predicted));
 }
 
 /**
  * Adjust cache TTL for a key based on whether the resolved bundle changed:
- * - Changed payload: volatility spikes, TTL shrinks toward MIN_ADAPTIVE_TTL_MS (15s).
- * - Unchanged payload: volatility decays, TTL expands toward MAX_ADAPTIVE_TTL_MS (120s).
+ * - Changed payload: volatility spikes, TTL shrinks toward minTtlMs (default 15s).
+ * - Unchanged payload: volatility decays, TTL expands toward maxTtlMs (default 120s).
  */
 export function computeAdaptiveTtl(key: string, digest: string): number {
   ensureTtlLoaded();
+  const { minTtlMs, maxTtlMs } = effectiveTtlBounds();
   const hash = fastHash(digest);
   const prev = ttlTelemetry.get(key);
   const now = Date.now();
@@ -715,8 +739,8 @@ export function computeAdaptiveTtl(key: string, digest: string): number {
     ? Math.min(1, prev.volatility * 0.5 + 0.5)
     : Math.max(0, prev.volatility * 0.6);
   const ttlMs = changed
-    ? Math.max(MIN_ADAPTIVE_TTL_MS, Math.round(prev.ttlMs * 0.65))
-    : Math.min(MAX_ADAPTIVE_TTL_MS, Math.round(prev.ttlMs * 1.35));
+    ? Math.max(minTtlMs, Math.round(prev.ttlMs * 0.65))
+    : Math.min(maxTtlMs, Math.round(prev.ttlMs * 1.35));
 
   let avgChangeIntervalMs = prev.avgChangeIntervalMs;
   let lastChangeAt = prev.lastChangeAt;
@@ -1187,6 +1211,114 @@ export function agentDependencyProvider(readers?: AgentGraphReaders): ContextFie
             });
           }
         } catch { /* honest-empty per need */ }
+      }
+      return out;
+    },
+  };
+}
+
+/**
+ * World-Model Field Provider — bridges Cortex's 11-dim continuous latent state
+ * and learned outcome weights directly into ContextBundles and ContextPassports.
+ */
+export function worldModelFieldProvider(readers?: {
+  observeWorldFn?: () => any;
+  topLeverageFn?: (state: any) => any[];
+}): ContextFieldProvider {
+  return {
+    kind: 'world-model',
+    async fetchAll(needs) {
+      let state: any = null;
+      let leverage: any[] = [];
+      try {
+        if (readers?.observeWorldFn) {
+          state = readers.observeWorldFn();
+          leverage = readers.topLeverageFn ? readers.topLeverageFn(state) : [];
+        } else {
+          const wm = await import('../cortex-agent/world-model');
+          state = wm.observeWorld();
+          leverage = wm.topLeverage(state);
+        }
+      } catch {
+        return [];
+      }
+      if (!state?.dims) return [];
+
+      const dimPairs = Object.entries(state.dims)
+        .map(([k, v]) => `${k}=${Math.round(Number(v) * 100)}%`)
+        .join(', ');
+      const topLevText = leverage
+        .slice(0, 3)
+        .map((l: any) => `${l.dim}(${Math.round((l.value ?? 0) * 100)}%,w=${Number(l.weight ?? 0).toFixed(2)})`)
+        .join(', ');
+
+      const out: ContextField[] = [];
+      for (const need of needs) {
+        if (need.name === 'latent' || need.name === 'summary') {
+          out.push({
+            provider: 'world-model',
+            name: need.name,
+            label: `11-dim world state (${leverage.length} top leverage signals)`,
+            value: { dims: state.dims, weights: state.weights, outcomes: state.outcomes, leverage },
+            text: topLevText ? `leverage: ${topLevText} | dims: ${dimPairs}` : dimPairs,
+          });
+        } else if (need.name === 'leverage') {
+          out.push({
+            provider: 'world-model',
+            name: 'leverage',
+            label: `top ${leverage.length} world-model leverage points`,
+            value: leverage,
+            text: topLevText || 'insufficient evidence for leverage ranking',
+          });
+        }
+      }
+      return out;
+    },
+  };
+}
+
+/**
+ * Causal-Inference Field Provider — exposes diff-in-diff causal estimates
+ * ('likely-causal' vs 'likely-confounded') so agents separate genuine leverage
+ * from baseline drift inside every handoff.
+ */
+export function causalFieldProvider(readers?: {
+  causalReportFn?: () => any;
+}): ContextFieldProvider {
+  return {
+    kind: 'causal',
+    async fetchAll(needs) {
+      let report: any = null;
+      try {
+        if (readers?.causalReportFn) {
+          report = readers.causalReportFn();
+        } else {
+          const ci = await import('../cortex-agent/causal-inference');
+          report = ci.causalReport();
+        }
+      } catch {
+        return [];
+      }
+      if (!report?.summary) return [];
+
+      const estimates = Array.isArray(report.estimates) ? report.estimates : [];
+      const notable = estimates
+        .filter((e: any) => e.verdict === 'likely-causal' || e.verdict === 'likely-confounded')
+        .slice(0, 6);
+      const summaryLine = `causal audit: ${report.summary.likelyCausal}/${report.summary.tested} likely-causal, ${report.summary.confounded} confounded, ${report.summary.ambiguous} ambiguous`;
+      const lines = notable.map((e: any) => `${e.actionClass}->${e.dim}: ${e.verdict} (Δ=${Number(e.controlledEffect ?? 0).toFixed(3)})`);
+
+      const out: ContextField[] = [];
+      for (const need of needs) {
+        if (need.name === 'summary' || need.name === 'estimates') {
+          out.push({
+            provider: 'causal',
+            name: need.name,
+            label: summaryLine,
+            value: need.name === 'summary' ? { summary: report.summary, top: notable } : report,
+            text: [summaryLine, ...lines].join('\n'),
+          });
+        }
       }
       return out;
     },

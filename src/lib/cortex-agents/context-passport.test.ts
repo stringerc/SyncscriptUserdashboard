@@ -21,15 +21,19 @@ import {
   forwardContextPassport,
   verifyPassportChain,
   recoverEmergencyContext,
+  assignPassportCredit,
+  decayedSourceConfidence,
   DEFAULT_PASSPORT_TTL_MS,
   MAX_DIGEST_CHARS,
 } from './context-passport';
 const { coachAction } = await import('./execution-coach');
 const { conveneCounsel } = await import('../cortex-counsel');
 const { runCounselPersonas } = await import('./counsel-personas');
-const { createPlan, tickPlans, getPlan, resetPlansCacheForTests } = await import('./plan');
+const { createPlan, tickPlans, getPlan, resetPlansCacheForTests, registerPlanSimGate } = await import('./plan');
 const { fireEventRoutines } = await import('./event-routines');
 const { getProprioception } = await import('../cortex-agent/proprioception');
+const { runMetaArchitecture, getParam, wireContextFabricPlasticity } = await import('../cortex-agent/meta-architecture');
+const { rehearsePlanCascades } = await import('../cortex-agent/generative-dream');
 
 afterAll(() => {
   try {
@@ -47,6 +51,8 @@ import {
   resetContextCacheDiskLoadForTests,
   agentDependencyProvider,
   agentGraphFieldProvider,
+  worldModelFieldProvider,
+  causalFieldProvider,
   buildAgentDependencyGraph,
   DEFAULT_CACHE_TTL_MS,
   MIN_ADAPTIVE_TTL_MS,
@@ -626,6 +632,7 @@ describe('Temporal Drift, Predictive TTL, Chain Validation, Compression & Emerge
 
   it('relays and recovers ContextPassports across multi-step plan items and skips cascade failures', () => {
     resetPlansCacheForTests();
+    registerPlanSimGate(() => ({ allow: true, freeEnergy: -0.1, verdict: 'test-fast-path' }));
     const submitted: any[] = [];
     const tasksById = new Map<string, any>();
     let seq = 0;
@@ -741,5 +748,197 @@ describe('Temporal Drift, Predictive TTL, Chain Validation, Compression & Emerge
     expect(limb).toBeDefined();
     expect(limb?.state).toBe('ready');
     expect(limb?.detail).toContain('adaptive cache keys');
+  });
+});
+
+describe('Cognitive-Execution Synapse (WorldModel, Causal, Provenance Decay, Multi-Hop Credit, Meta-Plasticity, SimGate & Dream Rehearsal)', () => {
+  beforeEach(() => {
+    clearContextCache();
+    clearPassportTelemetry();
+    registerPlanSimGate(null);
+  });
+
+  afterEach(() => {
+    registerPlanSimGate(null);
+    vi.useRealTimers();
+  });
+
+  it('exposes live world-model and causal-inference providers via gatherFields', async () => {
+    const wm = worldModelFieldProvider({
+      observeWorldFn: () => ({
+        dims: { goalPressure: 0.72, driftRisk: 0.35, capacity: 0.8 },
+        weights: { goalPressure: 0.42 },
+        outcomes: { alpha: 8, beta: 2 },
+      }),
+      topLeverageFn: () => [{ dim: 'goalPressure', value: 0.72, weight: 0.42, evidence: 10, leverage: 0.09 }],
+    });
+    const causal = causalFieldProvider({
+      causalReportFn: () => ({
+        summary: { tested: 3, likelyCausal: 2, confounded: 1, ambiguous: 0 },
+        estimates: [
+          { actionClass: 'corrective', dim: 'driftRisk', controlledEffect: -0.045, verdict: 'likely-causal' },
+          { actionClass: 'ambient', dim: 'goalPressure', controlledEffect: 0.002, verdict: 'likely-confounded' },
+        ],
+      }),
+    });
+
+    const bundle = await gatherFields(
+      [
+        { kind: 'world-model', name: 'summary' },
+        { kind: 'world-model', name: 'leverage' },
+        { kind: 'causal', name: 'summary' },
+      ],
+      [wm, causal],
+    );
+    expect(bundle.errors).toEqual([]);
+    expect(bundle.byKey.get('world-model:summary')?.text).toContain('goalPressure(72%,w=0.42)');
+    expect(bundle.byKey.get('causal:summary')?.text).toContain('2/3 likely-causal');
+    expect(bundle.byKey.get('causal:summary')?.text).toContain('corrective->driftRisk: likely-causal');
+  });
+
+  it('propagates epistemic confidence half-life decay across multi-hop forwards without resetting age', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(5_000_000);
+
+    const root = createContextPassport({
+      fromAgent: 'forecaster',
+      toAgent: 'prep',
+      contextBundle: {
+        sources: [{ kind: 'temporal', ref: 't1', label: 'Calendar', text: 'Board sync at 3pm' }],
+        known: new Map(),
+        byKind: {},
+        errors: [],
+        digest: '[temporal:t1] Board sync at 3pm',
+        elapsedMs: 1,
+      },
+    });
+    expect(root.sources[0].confidence).toBe(1);
+    expect(root.sources[0].provenance).toBe('measured');
+
+    // Advance 1 half-life (120s for temporal) and forward -> confidence should decay < 0.5
+    vi.advanceTimersByTime(120_000);
+    const hop2 = forwardContextPassport({ parent: root, toAgent: 'builder' });
+    expect(hop2.sources[0].observedAtMs).toBe(5_000_000);
+    expect(hop2.sources[0].confidence!).toBeLessThan(0.5);
+    expect(decayedSourceConfidence(hop2.sources[0], 5_000_000 + 240_000)).toBeLessThan(hop2.sources[0].confidence!);
+    expect(hop2.digest).toContain('[measured conf=');
+  });
+
+  it('attributes discounted multi-hop causal credit across verified Merkle chains and rejects tampered chains', () => {
+    const h1 = createContextPassport({ fromAgent: 'forecaster', toAgent: 'prep' });
+    const h2 = forwardContextPassport({ parent: h1, toAgent: 'librarian' });
+    const h3 = forwardContextPassport({ parent: h2, toAgent: 'builder' });
+
+    const credits: Array<{ kind: string; agentId: string; reward: number }> = [];
+    const res = assignPassportCredit({
+      passport: h3,
+      reward: 1,
+      kind: 'plan-step',
+      gamma: 0.8,
+      recordFluxFn: (kind, agentId, reward) => credits.push({ kind, agentId, reward }),
+    });
+
+    expect(res.rejectedReason).toBeUndefined();
+    expect(res.creditedHops).toBe(4); // builder (1.0), librarian (0.8), prep (0.64), forecaster (0.512)
+    const byAgent = Object.fromEntries(credits.map((c) => [c.agentId, c.reward]));
+    expect(byAgent.builder).toBe(1);
+    expect(byAgent.librarian).toBeCloseTo(0.8, 3);
+    expect(byAgent.prep).toBeCloseTo(0.64, 3);
+    expect(byAgent.forecaster).toBeCloseTo(0.512, 3);
+    expect(getPassportTelemetry().totals.creditsAssigned).toBeGreaterThanOrEqual(4);
+
+    // Tampered chain gets zero credit
+    const tampered = { ...h3, digestHash: 'badbadbadbad0000' };
+    const rejected = assignPassportCredit({
+      passport: tampered,
+      reward: 1,
+      recordFluxFn: (kind, agentId, reward) => credits.push({ kind, agentId, reward }),
+    });
+    expect(rejected.creditedHops).toBe(0);
+    expect(rejected.rejectedReason).toBeDefined();
+  });
+
+  it('tunes Context Fabric TTLs via meta-architecture counterfactual plasticity and surfaces dream cascade risks', async () => {
+    await wireContextFabricPlasticity();
+
+    // Simulate elevated expiry rate (4 expired out of 10 attempts) -> flush to context-telemetry.json
+    const now = Date.now();
+    for (let i = 0; i < 6; i++) {
+      const p = createContextPassport({ fromAgent: 'a', toAgent: 'b' });
+      hydrateContextPassport({ contextPassport: p }, now, { agent: 'b' });
+    }
+    for (let i = 0; i < 4; i++) {
+      const exp = createContextPassport({ fromAgent: 'a', toAgent: 'b', ttlMs: 5_000 });
+      exp.expiresAtMs = now - 1000;
+      hydrateContextPassport({ contextPassport: exp }, now, { agent: 'b' });
+    }
+    flushContextTelemetry();
+
+    const metaRes = runMetaArchitecture();
+    expect(metaRes.deployed).toContain('passport.defaultTtlMs');
+    expect(getParam('passport.defaultTtlMs')).toBe(150_000);
+
+    // Newly minted default-TTL passports immediately pick up the meta-tuned 150s TTL
+    const tuned = createContextPassport({ fromAgent: 'x', toAgent: 'y' });
+    expect(tuned.expiresAtMs - tuned.issuedAtMs).toBe(150_000);
+
+    // Dream rehearsal against an active multi-step plan
+    const rehearsal = await rehearsePlanCascades([
+      {
+        id: 'dream-plan-1',
+        title: 'Deploy & notify',
+        items: [
+          { id: 'd0', status: 'running', dependsOn: [] },
+          { id: 'd1', status: 'pending', dependsOn: ['d0'] },
+        ],
+      },
+    ]);
+    expect(rehearsal.scenarios).toBe(5);
+    expect(rehearsal.avgCoherence).toBeGreaterThan(0);
+  });
+
+  it('gates ready plan dispatches via counterfactual simulation and attaches __simForesight when allowed', () => {
+    resetPlansCacheForTests();
+    const tasks = new Map<string, any>();
+    const submitted: any[] = [];
+    let seq = 0;
+    const rt: any = {
+      listAgents: () => [{ id: 'builder', status: 'idle' }],
+      getAgent: (id: string) => ({ id, status: 'idle' }),
+      getTask: (id: string) => tasks.get(id),
+      submitTask: (agentId: string, kind: string, title: string, input: any) => {
+        const id = `sim-${++seq}`;
+        const t = { id, agentId, kind, title, input, status: 'running', progress: 0, createdAt: Date.now() };
+        tasks.set(id, t);
+        submitted.push(t);
+        return { ok: true, task: t };
+      },
+    };
+
+    const planRes = createPlan('builder', 'sim-gated plan', [
+      { id: 'g0', agentId: 'builder', kind: 'verify_gate', title: 'Run release verification' },
+    ]);
+    expect(planRes.ok).toBe(true);
+
+    // 1. Somatic strain blocks non-forced dispatch cleanly
+    registerPlanSimGate(() => ({ allow: false, reason: 'hostLoad=0.95 critical', freeEnergy: 1.4 }));
+    tickPlans(rt);
+    expect(submitted).toHaveLength(0);
+    expect(getPlan(planRes.plan!.id)!.items[0].note).toContain('counterfactual simulation gate');
+
+    // 2. When somatic gate clears, dispatch proceeds with __simForesight attached
+    registerPlanSimGate(() => ({
+      allow: true,
+      freeEnergy: -0.24,
+      verdict: 'best predicted path',
+      secondOrderReading: 'cooperative-execution',
+    }));
+    tickPlans(rt);
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0].input.__simForesight).toEqual({
+      freeEnergy: -0.24,
+      verdict: 'best predicted path',
+      secondOrderReading: 'cooperative-execution',
+    });
   });
 });

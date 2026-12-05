@@ -40,9 +40,12 @@ import {
   gatherFieldsCached,
   eventlogContextProvider,
   agentDependencyProvider,
+  worldModelFieldProvider,
+  causalFieldProvider,
 } from './context-aggregator';
 import { readEvents } from './eventlog';
 import { hydrateContextPassport } from './context-passport';
+import { rehearsePlanCascades } from '../cortex-agent/generative-dream';
 
 const STATE_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const STRATEGY_DIR = '05 - Strategy';
@@ -174,15 +177,20 @@ async function planWorker(ctx: AgentContext) {
   }));
 
   const incomingPassport = hydrateContextPassport(ctx.task?.input, Date.now(), { agent: 'strategist' });
-  const [evBundle, depFieldBundle] = await Promise.all([
+  const [evBundle, depFieldBundle, dreamRehearsal] = await Promise.all([
     gatherContextCached(
       [{ kind: 'event', query: 'task.transition,agent.status', limit: 8 }],
       [eventlogContextProvider((opts) => readEvents(opts))],
     ).catch(() => null),
     gatherFieldsCached(
-      [{ kind: 'agent-dependencies', name: 'edges' }],
-      [agentDependencyProvider()],
+      [
+        { kind: 'agent-dependencies', name: 'edges' },
+        { kind: 'world-model', name: 'summary' },
+        { kind: 'causal', name: 'summary' },
+      ],
+      [agentDependencyProvider(), worldModelFieldProvider(), causalFieldProvider()],
     ).catch(() => null),
+    rehearsePlanCascades().catch(() => null),
   ]);
 
   const prompt = [
@@ -197,7 +205,10 @@ async function planWorker(ctx: AgentContext) {
     focus ? `\nHUMAN FOCUS: ${focus}` : '',
     specExcerpt ? `\nSPEC CONTEXT (file: ${specPath}):\n${specExcerpt}` : '',
     incomingPassport.fresh && incomingPassport.digest ? `\nWARM CONTEXT PASSPORT:\n${incomingPassport.digest.slice(0, 1200)}` : '',
-    depFieldBundle?.digest ? `\nCROSS-AGENT DEPENDENCY GRAPH:\n${depFieldBundle.digest.slice(0, 1000)}` : '',
+    depFieldBundle?.digest ? `\nCOGNITIVE & DEPENDENCY CONTEXT:\n${depFieldBundle.digest.slice(0, 1400)}` : '',
+    dreamRehearsal?.fragilePlans?.length
+      ? `\nDREAM-TIME CASCADE REHEARSAL (coherence=${dreamRehearsal.avgCoherence}):\n${dreamRehearsal.fragilePlans.map((p) => `- ${p.title}: ${p.riskReason}`).join('\n')}`
+      : '',
     evBundle?.digest ? `\nRECENT EVENTLOG TRANSITIONS:\n${evBundle.digest.slice(0, 1000)}` : '',
     `\nEVIDENCE WINDOW: last ${days} days, ${records.length} archived tasks, ${learningsCount} outcome notes, ${rules.length} distilled rules.`,
     `\nFAILURE/PATTERN CLUSTERS (ranked):\n${JSON.stringify(clusterDigest, null, 1)}`,

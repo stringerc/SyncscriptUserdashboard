@@ -153,3 +153,52 @@ export function dreamFaultLines(): Array<{ actionClass: string; dim: string; cou
       .map(([k, count]) => { const [actionClass, dim] = k.split('→'); return { actionClass, dim, count }; });
   } catch { return []; }
 }
+
+/**
+ * Dream-time Dependency & Cascade Rehearsal:
+ * Pairs generative synthetic stress perturbations with active agent plans
+ * to surface brittle dependency chains before runtime failure occurs.
+ */
+export async function rehearsePlanCascades(explicitPlans?: any[]): Promise<{
+  scenarios: number;
+  avgCoherence: number;
+  faultLines: Array<{ actionClass: string; dim: string; count: number }>;
+  fragilePlans: Array<{ planId: string; title: string; edgeCount: number; riskReason: string }>;
+}> {
+  const batch = dreamBatch(5);
+  let plans: any[] = explicitPlans ?? [];
+  if (!explicitPlans) {
+    try {
+      const dir = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+      const raw = JSON.parse(fs.readFileSync(path.join(dir, 'agent-plans.json'), 'utf8'));
+      plans = Array.isArray(raw) ? raw : [];
+    } catch {
+      plans = [];
+    }
+  }
+
+  const active = plans.filter((p: any) =>
+    Array.isArray(p?.items) && p.items.some((it: any) => ['pending', 'ready', 'running'].includes(it?.status)),
+  );
+  const peakHostRisk = Math.max(0, ...batch.scenarios.map((s) => Math.max(s.state.hostLoad ?? 0, s.state.driftRisk ?? 0)));
+  const fragilePlans: Array<{ planId: string; title: string; edgeCount: number; riskReason: string }> = [];
+
+  for (const p of active) {
+    const depEdges = (p.items || []).reduce((n: number, it: any) => n + (Array.isArray(it?.dependsOn) ? it.dependsOn.length : 0), 0);
+    if (depEdges > 0 && (peakHostRisk > 0.7 || batch.faultLines.length > 0)) {
+      fragilePlans.push({
+        planId: String(p.id || ''),
+        title: String(p.title || '').slice(0, 80),
+        edgeCount: depEdges,
+        riskReason: `peak dreamed strain=${Math.round(peakHostRisk * 100)}% (${batch.faultLines[0]?.actionClass || 'chain'}->${batch.faultLines[0]?.dim || 'hostLoad'}) across ${depEdges} dependencies`,
+      });
+    }
+  }
+
+  return {
+    scenarios: batch.scenarios.length,
+    avgCoherence: batch.avgCoherence,
+    faultLines: batch.faultLines,
+    fragilePlans,
+  };
+}

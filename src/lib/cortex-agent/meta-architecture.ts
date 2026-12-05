@@ -19,9 +19,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { speakInner } from './inner-speech';
 
-const RUNTIME = path.resolve(process.cwd(), '.cortex-runtime');
-const PARAMS_FILE = path.join(RUNTIME, 'cortex-params.json');
-const LOG_FILE = path.join(RUNTIME, 'meta-architecture-log.jsonl');
+const getRuntimeDir = () => process.env.CORTEX_AGENTS_STATE_DIR || path.resolve(process.cwd(), '.cortex-runtime');
+const getParamsFile = () => path.join(getRuntimeDir(), 'cortex-params.json');
+const getLogFile = () => path.join(getRuntimeDir(), 'meta-architecture-log.jsonl');
 const COOLDOWN_MS = 6 * 3600_000;
 const MIN_REPLAY = 30; // need this many trace decisions to evaluate
 
@@ -43,24 +43,29 @@ export const PARAM_REGISTRY: ParamSpec[] = [
   { key: 'somatic.ambientDampen', default: 0.05, min: 0, max: 0.2, description: 'Score dampening for ambient/inner under strain', consumer: 'attention-schema' },
   { key: 'kindWeight.ambient', default: 0.35, min: 0.1, max: 0.8, description: 'Base weight for ambient chatter in attention competition', consumer: 'attention-schema' },
   { key: 'kindWeight.inner', default: 0.55, min: 0.2, max: 0.9, description: 'Base weight for inner speech in attention competition', consumer: 'attention-schema' },
+  { key: 'context.minAdaptiveTtlMs', default: 15_000, min: 5_000, max: 45_000, description: 'Minimum adaptive/predictive context cache TTL (ms)', consumer: 'context-aggregator' },
+  { key: 'context.maxAdaptiveTtlMs', default: 120_000, min: 60_000, max: 300_000, description: 'Maximum adaptive/predictive context cache TTL (ms)', consumer: 'context-aggregator' },
+  { key: 'passport.defaultTtlMs', default: 120_000, min: 30_000, max: 300_000, description: 'Default ContextPassport expiration window (ms)', consumer: 'context-passport' },
 ];
 
-interface ParamsState { overrides: Record<string, number>; lastChange: Record<string, number> }
+interface ParamsState { overrides: Record<string, number>; lastChange: Record<string, number>; runtimeDir?: string }
 let cache: { state: ParamsState; at: number } | null = null;
 
 function loadParams(): ParamsState {
-  if (cache && Date.now() - cache.at < 30_000) return cache.state;
+  const dir = getRuntimeDir();
+  if (cache && cache.state.runtimeDir === dir && Date.now() - cache.at < 30_000) return cache.state;
   try {
-    const raw = JSON.parse(fs.readFileSync(PARAMS_FILE, 'utf8'));
-    cache = { state: { overrides: raw.overrides || {}, lastChange: raw.lastChange || {} }, at: Date.now() };
+    const raw = JSON.parse(fs.readFileSync(getParamsFile(), 'utf8'));
+    cache = { state: { overrides: raw.overrides || {}, lastChange: raw.lastChange || {}, runtimeDir: dir }, at: Date.now() };
   } catch {
-    cache = { state: { overrides: {}, lastChange: {} }, at: Date.now() };
+    cache = { state: { overrides: {}, lastChange: {}, runtimeDir: dir }, at: Date.now() };
   }
   return cache.state;
 }
 function saveParams(s: ParamsState) {
-  try { fs.mkdirSync(RUNTIME, { recursive: true }); fs.writeFileSync(PARAMS_FILE, JSON.stringify(s, null, 2)); } catch {}
-  cache = { state: s, at: Date.now() };
+  const dir = getRuntimeDir();
+  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(getParamsFile(), JSON.stringify({ overrides: s.overrides, lastChange: s.lastChange }, null, 2)); } catch {}
+  cache = { state: { ...s, runtimeDir: dir }, at: Date.now() };
 }
 
 /** Read a tunable parameter — modules call this instead of hardcoding.
@@ -74,19 +79,22 @@ export function getParam(key: string): number {
 
 function log(entry: Record<string, unknown>) {
   try {
-    fs.mkdirSync(RUNTIME, { recursive: true });
-    fs.appendFileSync(LOG_FILE, JSON.stringify({ ts: Date.now(), ...entry }) + '\n');
-    const lines = fs.readFileSync(LOG_FILE, 'utf8').split('\n').filter(Boolean);
-    if (lines.length > 300) fs.writeFileSync(LOG_FILE, lines.slice(-300).join('\n') + '\n');
+    const dir = getRuntimeDir();
+    const logFile = getLogFile();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(logFile, JSON.stringify({ ts: Date.now(), ...entry }) + '\n');
+    const lines = fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean);
+    if (lines.length > 300) fs.writeFileSync(logFile, lines.slice(-300).join('\n') + '\n');
   } catch {}
 }
 
 // ── Observation: what problems suggest architectural change? ──────────
 function observeProblems() {
+  const dir = getRuntimeDir();
   const problems: Array<{ param: string; direction: 'raise' | 'lower'; magnitude: number; evidence: string }> = [];
   try {
     // Broadcast stats from file (no module import — avoids cycles)
-    const lines = fs.readFileSync(path.join(RUNTIME, 'workspace-broadcasts.jsonl'), 'utf8').trim().split('\n').filter(Boolean).slice(-100);
+    const lines = fs.readFileSync(path.join(dir, 'workspace-broadcasts.jsonl'), 'utf8').trim().split('\n').filter(Boolean).slice(-100);
     const broadcasts = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
     const ignited = broadcasts.filter((b: any) => b.ignited);
     const contested = ignited.filter((b: any) => b.margin < 0.15);
@@ -103,7 +111,7 @@ function observeProblems() {
   } catch {}
   try {
     // Attention trace: ambient winning too often → raise ambient threshold
-    const lines = fs.readFileSync(path.join(RUNTIME, 'attention-trace.jsonl'), 'utf8').trim().split('\n').filter(Boolean).slice(-100);
+    const lines = fs.readFileSync(path.join(dir, 'attention-trace.jsonl'), 'utf8').trim().split('\n').filter(Boolean).slice(-100);
     const decisions = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
     const ambientWins = decisions.filter((d: any) => d?.winner?.kind === 'ambient').length;
     if (decisions.length >= 20 && ambientWins / decisions.length > 0.5) {
@@ -113,6 +121,42 @@ function observeProblems() {
     const innerWins = decisions.filter((d: any) => d?.winner?.kind === 'inner').length;
     if (decisions.length >= 20 && innerWins === 0) {
       problems.push({ param: 'kindWeight.inner', direction: 'raise', magnitude: 0.05, evidence: `inner speech won 0/${decisions.length} attention contests — self-talk is invisible to her` });
+    }
+  } catch {}
+  try {
+    // Context Fabric telemetry observation (TTL volatility + passport expiration)
+    const raw = JSON.parse(fs.readFileSync(path.join(dir, 'context-telemetry.json'), 'utf8'));
+    const adaptive = Array.isArray(raw?.cache?.adaptiveEntries) ? raw.cache.adaptiveEntries : [];
+    const drifts = Array.isArray(raw?.cache?.driftEvents) ? raw.cache.driftEvents : [];
+    const pTotals = raw?.passport?.totals;
+    if (pTotals && Number(pTotals.attempts) >= 8) {
+      const expRatio = Number(pTotals.expired || 0) / Number(pTotals.attempts);
+      if (expRatio > 0.2) {
+        problems.push({
+          param: 'passport.defaultTtlMs',
+          direction: 'raise',
+          magnitude: 30_000,
+          evidence: `passport expiry rate ${Math.round(expRatio * 100)}% (${pTotals.expired}/${pTotals.attempts})`,
+        });
+      }
+    }
+    if (drifts.length >= 3) {
+      problems.push({
+        param: 'context.maxAdaptiveTtlMs',
+        direction: 'lower',
+        magnitude: 15_000,
+        evidence: `${drifts.length} drift invalidations detected — tightening max adaptive TTL ceiling`,
+      });
+    } else if (adaptive.length >= 3) {
+      const avgVol = adaptive.reduce((acc: number, e: any) => acc + Number(e?.volatility || 0), 0) / adaptive.length;
+      if (avgVol < 0.1) {
+        problems.push({
+          param: 'context.maxAdaptiveTtlMs',
+          direction: 'raise',
+          magnitude: 15_000,
+          evidence: `low cache volatility (${avgVol.toFixed(2)}) across ${adaptive.length} keys with 0 drift events`,
+        });
+      }
     }
   } catch {}
   return problems;
@@ -127,10 +171,45 @@ function evaluateProposal(paramKey: string, newValue: number): EvalResult {
   const oldValue = getParam(paramKey);
   if (Math.abs(newValue - oldValue) < 0.001) return { improves: false, winnerChanges: 0, contestedDelta: 0, detail: 'no change' };
 
+  if (paramKey.startsWith('context.') || paramKey.startsWith('passport.')) {
+    try {
+      const raw = JSON.parse(fs.readFileSync(path.join(getRuntimeDir(), 'context-telemetry.json'), 'utf8'));
+      const pTotals = raw?.passport?.totals;
+      const adaptive = Array.isArray(raw?.cache?.adaptiveEntries) ? raw.cache.adaptiveEntries : [];
+      const drifts = Array.isArray(raw?.cache?.driftEvents) ? raw.cache.driftEvents : [];
+      if (paramKey === 'passport.defaultTtlMs' && pTotals && Number(pTotals.attempts) >= 8) {
+        const expBefore = Number(pTotals.expired || 0);
+        const improves = newValue > oldValue && expBefore > 0;
+        return {
+          improves,
+          winnerChanges: improves ? expBefore : 0,
+          contestedDelta: improves ? -expBefore : 0,
+          detail: `passport expiry replay under ${newValue}ms recovers up to ${expBefore} expired handoffs`,
+        };
+      }
+      if (paramKey === 'context.maxAdaptiveTtlMs' && (drifts.length >= 3 || adaptive.length >= 3)) {
+        const avgInterval = adaptive
+          .map((e: any) => Number(e?.avgChangeIntervalMs || 0))
+          .filter((x: number) => x > 0);
+        const improves = drifts.length >= 3 ? newValue < oldValue : (adaptive.length >= 3 && newValue > oldValue);
+        const impacted = avgInterval.length || adaptive.length || drifts.length;
+        return {
+          improves,
+          winnerChanges: improves ? impacted : 0,
+          contestedDelta: improves ? -1 : 0,
+          detail: `telemetry replay (${adaptive.length} keys, ${drifts.length} drifts) supports maxAdaptiveTtlMs=${newValue}ms`,
+        };
+      }
+      return { improves: false, winnerChanges: 0, contestedDelta: 0, detail: 'insufficient context telemetry for replay' };
+    } catch {
+      return { improves: false, winnerChanges: 0, contestedDelta: 0, detail: 'context telemetry unreadable' };
+    }
+  }
+
   // Replay attention-trace: rescore each recorded candidate set under
   // the proposed param and count how many winners would change.
   try {
-    const lines = fs.readFileSync(path.join(RUNTIME, 'attention-trace.jsonl'), 'utf8').trim().split('\n').filter(Boolean).slice(-MIN_REPLAY * 2);
+    const lines = fs.readFileSync(path.join(getRuntimeDir(), 'attention-trace.jsonl'), 'utf8').trim().split('\n').filter(Boolean).slice(-MIN_REPLAY * 2);
     const decisions = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean).slice(-MIN_REPLAY);
     if (decisions.length < MIN_REPLAY) return { improves: false, winnerChanges: 0, contestedDelta: 0, detail: `insufficient replay data (${decisions.length}<${MIN_REPLAY})` };
 
@@ -237,6 +316,19 @@ export function metaArchitectureReport() {
       lastChange: s.lastChange[p.key] || null,
     })),
     problems: observeProblems(),
-    log: (() => { try { return fs.readFileSync(LOG_FILE, 'utf8').trim().split('\n').filter(Boolean).slice(-10).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } })(),
+    log: (() => { try { return fs.readFileSync(getLogFile(), 'utf8').trim().split('\n').filter(Boolean).slice(-10).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } })(),
   };
+}
+
+/** Connect meta-architecture parameter overrides straight into Context Fabric TTL hooks. */
+export async function wireContextFabricPlasticity(): Promise<void> {
+  const [{ registerAdaptiveTtlBounds }, { registerDefaultPassportTtlFn }] = await Promise.all([
+    import('../cortex-agents/context-aggregator'),
+    import('../cortex-agents/context-passport'),
+  ]);
+  registerAdaptiveTtlBounds(() => ({
+    minTtlMs: getParam('context.minAdaptiveTtlMs'),
+    maxTtlMs: getParam('context.maxAdaptiveTtlMs'),
+  }));
+  registerDefaultPassportTtlFn(() => getParam('passport.defaultTtlMs'));
 }

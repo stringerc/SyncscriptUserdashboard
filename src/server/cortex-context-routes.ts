@@ -24,6 +24,8 @@ import {
   forecasterStateFieldProvider,
   agentGraphFieldProvider,
   agentDependencyProvider,
+  worldModelFieldProvider,
+  causalFieldProvider,
   getContextCacheStats,
   invalidateContextCache,
   detectTemporalDrift,
@@ -71,6 +73,10 @@ async function fetchLiveInbox(): Promise<{ threads?: any[] } | null> {
 export function registerCortexContextRoutes(server: any, deps: Deps): void {
   const { setCortexCors } = deps;
 
+  void import('../lib/cortex-agent/meta-architecture')
+    .then((m) => m.wireContextFabricPlasticity())
+    .catch(() => {});
+
   const contextProviders = [
     memoryContextProvider((q) => recallCortexMemory(q, { budget: 'low' })),
     gmailContextProvider(fetchLiveInbox),
@@ -85,6 +91,8 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
     forecasterStateFieldProvider(),
     agentGraphFieldProvider(),
     agentDependencyProvider(),
+    worldModelFieldProvider(),
+    causalFieldProvider(),
   ];
 
   // POST /api/cortex/context/gather — { needs: ContextNeed[], ttlMs? }
@@ -197,6 +205,27 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
         limit: typeof parsed?.limit === 'number' ? parsed.limit : undefined,
       });
       sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/context/rehearsal — run dream-time cascade rehearsal & meta-architecture plasticity
+  server.middlewares.use('/api/cortex/context/rehearsal', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const [{ rehearsePlanCascades }, meta] = await Promise.all([
+        import('../lib/cortex-agent/generative-dream'),
+        import('../lib/cortex-agent/meta-architecture'),
+      ]);
+      const [dream, plasticity] = await Promise.all([
+        rehearsePlanCascades(),
+        Promise.resolve(meta.runMetaArchitecture()),
+      ]);
+      sendJson(res, 200, { dream, plasticity });
     } catch (err) {
       sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
     }

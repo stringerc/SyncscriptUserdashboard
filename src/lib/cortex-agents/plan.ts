@@ -26,6 +26,7 @@ import { fluxPick, fluxRank } from './flux';
 import { buildAgentDependencyGraph, type ContextBundle, type ContextSource } from './context-aggregator';
 import {
   attachContextPassport,
+  assignPassportCredit,
   createContextPassport,
   forwardContextPassport,
   hydrateContextPassport,
@@ -33,6 +34,48 @@ import {
   recoverEmergencyContextSync,
   type ContextPassport,
 } from './context-passport';
+import { simulateDispatches } from '../cortex-agent/simulator';
+
+export type PlanSimGate = (candidate: { kind: string; title: string; agentId: string }) => {
+  allow: boolean;
+  freeEnergy?: number;
+  verdict?: string;
+  secondOrderReading?: string;
+  reason?: string;
+};
+
+let customSimGate: PlanSimGate | null = null;
+const simCache = new Map<string, { at: number; res: ReturnType<PlanSimGate> }>();
+const SIM_CACHE_TTL_MS = 10_000;
+
+export function registerPlanSimGate(fn: PlanSimGate | null): void {
+  customSimGate = fn;
+  simCache.clear();
+}
+
+function evaluateStepSimulation(kind: string, title: string, agentId: string) {
+  if (customSimGate) return customSimGate({ kind, title, agentId });
+  const cacheKey = `${agentId}:${kind}`;
+  const cached = simCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < SIM_CACHE_TTL_MS) return cached.res;
+  try {
+    const { best } = simulateDispatches([{ kind, title, agentId }]);
+    const res = !best
+      ? { allow: true }
+      : {
+          allow: best.somaticGate?.allow !== false,
+          freeEnergy: best.freeEnergy,
+          verdict: best.verdict,
+          secondOrderReading: best.secondOrder?.likelyReading,
+          reason: best.somaticGate?.reason,
+        };
+    if (simCache.size > 64) simCache.clear();
+    simCache.set(cacheKey, { at: Date.now(), res });
+    return res;
+  } catch {
+    return { allow: true };
+  }
+}
 
 function getStateDir(): string {
   return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
@@ -84,6 +127,7 @@ let plans: AgentPlan[] | null = null;
 
 export function resetPlansCacheForTests(): void {
   plans = null;
+  simCache.clear();
 }
 
 function load(): AgentPlan[] {
@@ -271,11 +315,19 @@ export function tickPlans(runtime: AgentRuntime): void {
         const captured = buildCompletedStepPassport(plan, item, task, now);
         item.resultSummary = captured.summary;
         item.resultPassport = captured.passport;
+        assignPassportCredit({ passport: captured.passport, reward: 1, kind: item.kind });
         item.taskId = undefined;
         dirty = true;
       } else if (['failed', 'vetoed', 'cancelled'].includes(task.status)) {
         item.status = task.status === 'failed' ? 'failed' : 'skipped';
         item.note = task.error ? String(task.error).slice(0, 160) : task.status;
+        if (task.status === 'failed') {
+          assignPassportCredit({
+            passport: (task.input as any)?.contextPassport || item.resultPassport,
+            reward: 0,
+            kind: item.kind,
+          });
+        }
         item.taskId = undefined;
         dirty = true;
       }
@@ -396,6 +448,23 @@ export function tickPlans(runtime: AgentRuntime): void {
 
           if (relayedPassport) {
             submitInput = attachContextPassport(submitInput, relayedPassport);
+          }
+        }
+
+        // Pre-dispatch Counterfactual Simulation Gate (simulator.ts)
+        if (next.input?.force !== true) {
+          const sim = evaluateStepSimulation(next.kind, next.title, String(target));
+          if (!sim.allow) {
+            next.note = `deferred by counterfactual simulation gate: ${sim.reason || 'somatic overload'}`.slice(0, 160);
+            dirty = true;
+            continue;
+          }
+          if (sim.freeEnergy !== undefined || sim.secondOrderReading) {
+            submitInput.__simForesight = {
+              freeEnergy: sim.freeEnergy,
+              verdict: sim.verdict,
+              secondOrderReading: sim.secondOrderReading,
+            };
           }
         }
 

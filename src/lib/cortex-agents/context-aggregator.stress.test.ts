@@ -247,4 +247,24 @@ describe('/api/cortex/context/fields concurrent load & cache stress', () => {
     }
     expect(elapsedMs).toBeLessThan(1500);
   });
+
+  it('serves concurrent world-model, causal, and /rehearsal HTTP load cleanly', async () => {
+    const calls = [
+      ...Array.from({ length: 20 }, () =>
+        postJson(`${baseUrl}/api/cortex/context/fields`, {
+          needs: [
+            { kind: 'world-model', name: 'summary' },
+            { kind: 'causal', name: 'summary' },
+            { kind: 'agent-dependencies', name: 'edges' },
+          ],
+        }),
+      ),
+      ...Array.from({ length: 10 }, () =>
+        postJson(`${baseUrl}/api/cortex/context/rehearsal`, {}),
+      ),
+    ];
+    const results = await Promise.all(calls);
+    expect(results).toHaveLength(30);
+    expect(results.every((r) => r.status === 200)).toBe(true);
+  });
 });

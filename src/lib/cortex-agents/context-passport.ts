@@ -14,6 +14,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readEvents } from './eventlog';
+import { recordFluxOutcome } from './flux';
 import {
   getContextCacheStats,
   type ContextBundle,
@@ -24,11 +25,17 @@ import {
   type FieldBundle,
 } from './context-aggregator';
 
+export type EpistemicProvenance = 'measured' | 'memory' | 'inferred' | 'emergency';
+
 export interface PassportSource {
   kind: string;
   ref: string;
   label: string;
   text: string;
+  provenance?: EpistemicProvenance;
+  confidence?: number;
+  observedAtMs?: number;
+  halfLifeMs?: number;
 }
 
 export interface PassportField {
@@ -98,7 +105,25 @@ const passportStats = {
   fieldsReused: 0,
   needsSkipped: 0,
   estimatedCharsSaved: 0,
+  creditsAssigned: 0,
 };
+
+let customDefaultPassportTtlFn: (() => number) | null = null;
+
+/** Allow meta-architecture (cognitive plasticity) to tune default passport TTL dynamically. */
+export function registerDefaultPassportTtlFn(fn: () => number): void {
+  customDefaultPassportTtlFn = fn;
+}
+
+function getEffectiveDefaultPassportTtlMs(): number {
+  if (customDefaultPassportTtlFn) {
+    try {
+      const v = customDefaultPassportTtlFn();
+      if (Number.isFinite(v) && v >= 5_000) return Math.min(600_000, v);
+    } catch { /* fallback */ }
+  }
+  return DEFAULT_PASSPORT_TTL_MS;
+}
 
 const boundaryStats = new Map<string, BoundaryPassportStats>();
 let passportTelemetryLoaded = false;
@@ -216,8 +241,9 @@ export function clearPassportTelemetry(): void {
   passportStats.expired = 0;
   passportStats.sourcesReused = 0;
   passportStats.fieldsReused = 0;
-  passportStats.needsSkipped = 0;
+    passportStats.needsSkipped = 0;
   passportStats.estimatedCharsSaved = 0;
+  passportStats.creditsAssigned = 0;
   boundaryStats.clear();
   passportTelemetryLoaded = true;
 }
@@ -283,6 +309,39 @@ function signPassportRoot(passportId: string, digestHash: string, merkleRoot: st
     .slice(0, 32);
 }
 
+export function defaultHalfLifeForKind(kind: string): number {
+  const k = kind.toLowerCase();
+  if (k === 'temporal' || k === 'event' || k === 'calendar') return 120_000;
+  if (k === 'gmail') return 300_000;
+  return 600_000; // memory, hindsight, world-model, plan, brief
+}
+
+export function defaultProvenanceForKind(kind: string): EpistemicProvenance {
+  const k = kind.toLowerCase();
+  if (k === 'temporal' || k === 'event' || k === 'world-model' || k === 'causal' || k === 'plan') return 'measured';
+  if (k === 'memory' || k === 'hindsight' || k === 'gmail') return 'memory';
+  return 'inferred';
+}
+
+/**
+ * Decay a PassportSource's epistemic confidence by age and hop count so aged or
+ * multi-hop claims cannot silently masquerade as fresh measured facts.
+ */
+export function decayedSourceConfidence(
+  src: PassportSource,
+  now = Date.now(),
+  hopMultiplier = 1,
+): number {
+  const base = typeof src.confidence === 'number' ? Math.max(0.05, Math.min(1, src.confidence)) : 1;
+  const observedAt = typeof src.observedAtMs === 'number' ? src.observedAtMs : now;
+  const halfLife = typeof src.halfLifeMs === 'number' && src.halfLifeMs > 0
+    ? src.halfLifeMs
+    : defaultHalfLifeForKind(src.kind);
+  const ageMs = Math.max(0, now - observedAt);
+  const timeFactor = Math.pow(0.5, ageMs / halfLife);
+  return Number(Math.max(0.05, Math.min(1, base * timeFactor * hopMultiplier)).toFixed(3));
+}
+
 /**
  * Deduplicate sources/fields by canonical key and delta-compress repeated
  * text across long multi-hop chains so digest stays within MAX_DIGEST_CHARS.
@@ -292,6 +351,7 @@ export function compressPassportPayload(
   fields: PassportField[],
   maxDigestChars = MAX_DIGEST_CHARS,
   explicitDigest?: string,
+  now = Date.now(),
 ): {
   sources: PassportSource[];
   fields: PassportField[];
@@ -304,11 +364,19 @@ export function compressPassportPayload(
   for (const s of sources) {
     const key = `${s.kind}:${s.ref}`;
     if (sourceMap.has(key)) dedupedRefs += 1;
+    const provenance = s.provenance ?? defaultProvenanceForKind(s.kind);
+    const observedAtMs = typeof s.observedAtMs === 'number' ? s.observedAtMs : now;
+    const halfLifeMs = typeof s.halfLifeMs === 'number' ? s.halfLifeMs : defaultHalfLifeForKind(s.kind);
+    const confidence = decayedSourceConfidence({ ...s, observedAtMs, halfLifeMs }, now, 1);
     sourceMap.set(key, {
       kind: String(s.kind),
       ref: String(s.ref),
       label: String(s.label).slice(0, 120),
       text: String(s.text).replace(/\s+/g, ' ').trim().slice(0, 500),
+      provenance,
+      confidence,
+      observedAtMs,
+      halfLifeMs,
     });
   }
   const dedupedSources = Array.from(sourceMap.values()).slice(-MAX_SOURCES);
@@ -327,10 +395,16 @@ export function compressPassportPayload(
   }
   const dedupedFields = Array.from(fieldMap.values()).slice(-MAX_FIELDS);
 
+  const formatSourceLine = (s: PassportSource, textLimit?: number) => {
+    const body = textLimit ? s.text.slice(0, textLimit) : s.text;
+    const confTag = (s.confidence ?? 1) < 0.75 ? ` [${s.provenance || 'memory'} conf=${s.confidence}]` : '';
+    return `[${s.kind}:${s.ref}]${confTag} ${s.label}: ${body}`;
+  };
+
   const rawDigest = explicitDigest && explicitDigest.length <= maxDigestChars
     ? explicitDigest
     : [
-        ...dedupedSources.map((s) => `[${s.kind}:${s.ref}] ${s.label}: ${s.text}`),
+        ...dedupedSources.map((s) => formatSourceLine(s)),
         ...dedupedFields.map((f) => `## ${f.provider}:${f.name}\n${f.text}`),
       ]
         .filter(Boolean)
@@ -340,10 +414,10 @@ export function compressPassportPayload(
   let compressed = dedupedRefs > 0;
   if (digest.length > maxDigestChars) {
     compressed = true;
-    // Delta-compact: preserve full refs + proportional slice of each source
+    // Delta-compact: preserve full refs + provenance confidence + proportional slice
     const perSlot = Math.max(80, Math.floor((maxDigestChars - 120) / Math.max(1, dedupedSources.length + dedupedFields.length)));
     digest = [
-      ...dedupedSources.map((s) => `[${s.kind}:${s.ref}] ${s.text.slice(0, perSlot)}`),
+      ...dedupedSources.map((s) => formatSourceLine(s, perSlot)),
       ...dedupedFields.map((f) => `## ${f.provider}:${f.name} ${f.text.slice(0, perSlot)}`),
     ]
       .join('\n')
@@ -413,14 +487,22 @@ export function createContextPassport(opts: {
   ttlMs?: number;
 }): ContextPassport {
   const now = Date.now();
-  const ttlMs = Math.max(5_000, Math.min(opts.ttlMs ?? DEFAULT_PASSPORT_TTL_MS, 600_000));
+  const baseTtl = opts.ttlMs ?? getEffectiveDefaultPassportTtlMs();
+  const ttlMs = Math.max(5_000, Math.min(baseTtl, 600_000));
 
-  const rawSources: PassportSource[] = (opts.contextBundle?.sources ?? []).map((s: ContextSource) => ({
-    kind: String(s.kind),
-    ref: String(s.ref),
-    label: String(s.label).slice(0, 120),
-    text: String(s.text).slice(0, 500),
-  }));
+  const rawSources: PassportSource[] = (opts.contextBundle?.sources ?? []).map((s: ContextSource) => {
+    const isEmergency = String(s.ref).startsWith('emergency-');
+    return {
+      kind: String(s.kind),
+      ref: String(s.ref),
+      label: String(s.label).slice(0, 120),
+      text: String(s.text).slice(0, 500),
+      provenance: isEmergency ? 'emergency' : defaultProvenanceForKind(String(s.kind)),
+      confidence: isEmergency ? 0.65 : 1,
+      observedAtMs: now,
+      halfLifeMs: defaultHalfLifeForKind(String(s.kind)),
+    };
+  });
 
   const rawFields: PassportField[] = (opts.fieldBundle?.fields ?? []).map((f: ContextField) => ({
     provider: String(f.provider),
@@ -506,15 +588,32 @@ export function forwardContextPassport(opts: {
   }
 
   const now = Date.now();
-  const ttlMs = Math.max(5_000, Math.min(opts.ttlMs ?? DEFAULT_PASSPORT_TTL_MS, 600_000));
+  const baseTtl = opts.ttlMs ?? getEffectiveDefaultPassportTtlMs();
+  const ttlMs = Math.max(5_000, Math.min(baseTtl, 600_000));
+
+  const attenuatedParentSources: PassportSource[] = opts.parent.sources.map((s) => ({
+    ...s,
+    provenance: s.provenance ?? defaultProvenanceForKind(s.kind),
+    observedAtMs: s.observedAtMs ?? opts.parent.issuedAtMs,
+    halfLifeMs: s.halfLifeMs ?? defaultHalfLifeForKind(s.kind),
+    confidence: decayedSourceConfidence(
+      { ...s, observedAtMs: s.observedAtMs ?? opts.parent.issuedAtMs },
+      now,
+      0.95,
+    ),
+  }));
 
   const mergedSources: PassportSource[] = [
-    ...opts.parent.sources,
+    ...attenuatedParentSources,
     ...(opts.contextBundle?.sources ?? []).map((s: ContextSource) => ({
       kind: String(s.kind),
       ref: String(s.ref),
       label: String(s.label).slice(0, 120),
       text: String(s.text).slice(0, 500),
+      provenance: defaultProvenanceForKind(String(s.kind)),
+      confidence: 1,
+      observedAtMs: now,
+      halfLifeMs: defaultHalfLifeForKind(String(s.kind)),
     })),
   ];
   const mergedFields: PassportField[] = [
@@ -811,4 +910,79 @@ export function filterMissingNeeds(
     b.needsSkipped += skipped;
   }
   return missing;
+}
+
+/**
+ * Merkle Passport Multi-Hop Causal Credit Assignment:
+ * Verifies chain integrity first (tampered chains receive zero credit), then
+ * walks backwards from chain tip to root with exponential discount (gamma^d)
+ * to attribute observed outcome reward across every contributing agent hop.
+ */
+export function assignPassportCredit(opts: {
+  passport: ContextPassport | null | undefined;
+  reward: number;
+  kind?: string;
+  gamma?: number;
+  recordFluxFn?: (kind: string, agentId: string, reward: number) => void;
+}): {
+  creditedHops: number;
+  rejectedReason?: string;
+  weights: Array<{ agentId: string; weight: number; weightedReward: number }>;
+} {
+  const p = opts.passport;
+  if (!p) return { creditedHops: 0, rejectedReason: 'missing passport', weights: [] };
+
+  if (p.chain?.length || p.signature) {
+    const check = verifyPassportChain(p);
+    if (!check.valid) {
+      return { creditedHops: 0, rejectedReason: check.reason || 'invalid chain', weights: [] };
+    }
+  }
+
+  const chain: PassportChainHop[] = p.chain?.length
+    ? p.chain
+    : [{
+        passportId: p.passportId,
+        fromAgent: p.fromAgent,
+        toAgent: p.toAgent,
+        digestHash: p.digestHash,
+        issuedAtMs: p.issuedAtMs,
+        leafHash: '',
+      }];
+
+  const gamma = Math.max(0.1, Math.min(opts.gamma ?? 0.8, 0.99));
+  const reward = Math.max(0, Math.min(1, opts.reward));
+  const kind = opts.kind || 'passport-relay';
+  const recordFn = opts.recordFluxFn || recordFluxOutcome;
+
+  const agentBestWeight = new Map<string, number>();
+  // Attribute backward from tip to root, tracking highest eligibility weight per distinct agent
+  for (let idx = chain.length - 1; idx >= 0; idx--) {
+    const hop = chain[idx];
+    const dist = chain.length - 1 - idx;
+    const toWeight = Number(Math.pow(gamma, dist).toFixed(4));
+    const fromWeight = Number(Math.pow(gamma, dist + 1).toFixed(4));
+    const pairs: Array<[string, number]> = [
+      [hop.toAgent, toWeight],
+      [hop.fromAgent, fromWeight],
+    ];
+    for (const [agent, w] of pairs) {
+      if (!agent || agent === 'unknown' || agent === 'emergency-recovery') continue;
+      const prev = agentBestWeight.get(agent) ?? 0;
+      if (w > prev) agentBestWeight.set(agent, w);
+    }
+  }
+
+  const weights: Array<{ agentId: string; weight: number; weightedReward: number }> = [];
+  for (const [agentId, weight] of agentBestWeight.entries()) {
+    const weightedReward = Number((reward * weight).toFixed(4));
+    try {
+      recordFn(kind, agentId, weightedReward);
+    } catch { /* flux is advisory */ }
+    weights.push({ agentId, weight, weightedReward });
+  }
+
+  passportStats.creditsAssigned += weights.length;
+  scheduleTelemetryFlush();
+  return { creditedHops: weights.length, weights };
 }
