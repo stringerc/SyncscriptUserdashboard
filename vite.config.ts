@@ -355,6 +355,21 @@ function apiProxyPlugin(): Plugin {
     ttsResponseCache.set(key, buf);
   };
 
+  // VoiceStudio (:3900, MLX CSM-1B) circuit breaker — the service isn't
+  // deployed on this host, so every full-chain outage used to pay its
+  // 10-15s timeout before 503. Skip it for 3min after a failure; a
+  // success (or keep-warm recovery) resets the breaker immediately.
+  let voiceStudioBreakerUntil = 0;
+  const VOICESTUDIO_BREAKER_MS = 3 * 60 * 1000;
+  const voiceStudioAvailable = () => Date.now() >= voiceStudioBreakerUntil;
+
+  // Same breaker for the generic pocket fallback (:8890) — dead on this
+  // host and its fallback timeout is 25s, the single biggest dead-air
+  // cost in the whole chain.
+  let pocketFallbackBreakerUntil = 0;
+  const POCKET_FALLBACK_BREAKER_MS = 3 * 60 * 1000;
+  const pocketFallbackAvailable = () => Date.now() >= pocketFallbackBreakerUntil;
+
   // ── Airgap Connection Audit Ring Buffer (Wi-Fi-off Drill verification) ──
   interface ConnectionAuditRecord {
     timestamp: number;
@@ -4645,6 +4660,9 @@ function apiProxyPlugin(): Plugin {
               ok: res.ok,
               latencyMs,
             };
+            // Keep-warm doubles as the VoiceStudio circuit-breaker probe —
+            // a healthy ping re-arms the TTS fallback immediately.
+            if (target.name === 'voicestudio-tts' && res.ok) voiceStudioBreakerUntil = 0;
           } catch (err: any) {
             const latencyMs = Math.round(performance.now() - t0);
             keepWarmRegistry.services[target.name] = {
@@ -4954,7 +4972,7 @@ function apiProxyPlugin(): Plugin {
               voice === 'cloned' ||
               voice === 'jarvis';
 
-            if (voiceStudioUrl && isVoiceStudioRequested) {
+            if (voiceStudioUrl && isVoiceStudioRequested && voiceStudioAvailable()) {
               try {
                 recordConnectionAudit(`${voiceStudioUrl}/v1/audio/speech`, '/api/cortex/tts');
                 const vsRes = await fetch(`${voiceStudioUrl}/v1/audio/speech`, {
@@ -4969,6 +4987,7 @@ function apiProxyPlugin(): Plugin {
                   signal: AbortSignal.timeout(15000),
                 });
                 if (vsRes.ok) {
+                  voiceStudioBreakerUntil = 0;
                   const buf = Buffer.from(await vsRes.arrayBuffer());
                   res.writeHead(200, {
                     'Content-Type': vsRes.headers.get('content-type') || 'audio/wav',
@@ -4979,7 +4998,9 @@ function apiProxyPlugin(): Plugin {
                   });
                   return res.end(buf);
                 }
+                voiceStudioBreakerUntil = Date.now() + VOICESTUDIO_BREAKER_MS;
               } catch (vsErr: any) {
+                voiceStudioBreakerUntil = Date.now() + VOICESTUDIO_BREAKER_MS;
                 console.warn('[dev-proxy] VoiceStudio TTS failed, falling back:', vsErr.message);
               }
             }
@@ -5301,7 +5322,7 @@ function apiProxyPlugin(): Plugin {
             // Pocket TTS fallback (Kyutai, MIT, CPU-realtime, 100% free) —
             // keeps Cortex voiced when Kokoro is down. Default voice 'alba';
             // override with POCKET_TTS_VOICE. Runs on Oracle :8890.
-            if (pocketTtsUrl) {
+            if (pocketTtsUrl && pocketFallbackAvailable()) {
               try {
                 const pfCacheKey = ttsCacheKey('pocket-fallback', pocketTtsVoice, speed, text);
                 const pfCached = ttsCacheGet(pfCacheKey);
@@ -5326,6 +5347,7 @@ function apiProxyPlugin(): Plugin {
                 if (pRes.ok) {
                   const buf = Buffer.from(await pRes.arrayBuffer());
                   if (buf.length > 200 && buf.slice(0, 4).toString('ascii') === 'RIFF') {
+                    pocketFallbackBreakerUntil = 0;
                     ttsCacheSet(pfCacheKey, buf);
                     res.writeHead(200, {
                       'Content-Type': 'audio/wav',
@@ -5338,13 +5360,15 @@ function apiProxyPlugin(): Plugin {
                     return res.end(buf);
                   }
                 }
+                pocketFallbackBreakerUntil = Date.now() + POCKET_FALLBACK_BREAKER_MS;
               } catch (pErr: any) {
+                pocketFallbackBreakerUntil = Date.now() + POCKET_FALLBACK_BREAKER_MS;
                 console.warn('[dev-proxy] Pocket TTS fallback failed:', pErr.message);
               }
             }
 
             // Local fallback to VoiceStudio if Kokoro and Pocket both failed
-            if (voiceStudioUrl && !isVoiceStudioRequested) {
+            if (voiceStudioUrl && !isVoiceStudioRequested && voiceStudioAvailable()) {
               try {
                 const vsCacheKey = ttsCacheKey('voicestudio', 'jarvis', 1.0, text);
                 const vsCached = ttsCacheGet(vsCacheKey);
@@ -5372,6 +5396,7 @@ function apiProxyPlugin(): Plugin {
                   signal: AbortSignal.timeout(10000),
                 });
                 if (vsFallback.ok) {
+                  voiceStudioBreakerUntil = 0;
                   const buf = Buffer.from(await vsFallback.arrayBuffer());
                   if (buf.length > 200 && buf.slice(0, 4).toString('ascii') === 'RIFF') ttsCacheSet(vsCacheKey, buf);
                   res.writeHead(200, {
@@ -5384,7 +5409,10 @@ function apiProxyPlugin(): Plugin {
                   });
                   return res.end(buf);
                 }
-              } catch { }
+                voiceStudioBreakerUntil = Date.now() + VOICESTUDIO_BREAKER_MS;
+              } catch {
+                voiceStudioBreakerUntil = Date.now() + VOICESTUDIO_BREAKER_MS;
+              }
             }
 
             // All neural TTS down — client falls back to browser
