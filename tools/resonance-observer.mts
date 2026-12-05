@@ -103,6 +103,29 @@ async function probe(node: FleetNode): Promise<void> {
 
 function clamp01(x: number): number { return Math.min(1, Math.max(0, x)); }
 
+// GPD/PWM tail fit over a latency sample set. Returns null when the sample
+// count is too small for a stable exceedance pool.
+function computeTailHealth(latencies: number[]) {
+  if (latencies.length < 50) return null;
+  const sorted = [...latencies].sort((a, b) => a - b);
+  const threshold = sorted[Math.floor(sorted.length * 0.95)] ?? sorted[sorted.length - 1];
+  const exceedances = sorted.filter(x => x > threshold).map(x => x - threshold);
+  try {
+    const fit = fitGPD_PWM(exceedances, threshold, exceedances.length / latencies.length);
+    const q99 = tailQuantileFromGPD(0.99, fit);
+    const q999 = tailQuantileFromGPD(0.999, fit);
+    if (!Number.isFinite(q99) || !Number.isFinite(q999)) return null;
+    return {
+      score: clamp01(threshold / Math.max(q99, 1e-9)),
+      gpd: {
+        xi: +fit.xi.toFixed(4), sigma: +fit.sigma.toFixed(2),
+        threshold: Math.round(threshold * 10) / 10, tailFrac: +fit.tailFrac.toFixed(4),
+      },
+      quantiles: { q99: Math.round(q99 * 10) / 10, q999: Math.round(q999 * 10) / 10 },
+    };
+  } catch { return null; }
+}
+
 function computeMetrics() {
   const upNodes = FLEET.filter(n => state.get(n.name)!.lastUp);
   // Capacity denominator = always-on infra only. Lazy sidecars are
@@ -155,23 +178,22 @@ function computeMetrics() {
   }
 
   // ── Tail health: pooled latencies → GPD/PWM → Q99/Q999 ──
-  let tailHealthScore: number | null = null, gpd: any = null, tailQuantiles: any = null;
+  // Plus per-node fits: the pooled model can't tell a fleet-wide slowdown
+  // from one node's event-loop saturation (the Dec-3/Dec-4 wedges both
+  // blamed mlx-lm's chronic baseline while cortex-vite was the patient).
   const allLat = FLEET.flatMap(n => state.get(n.name)!.latencies);
-  if (allLat.length >= 50) {
-    const sorted = [...allLat].sort((a, b) => a - b);
-    const threshold = sorted[Math.floor(sorted.length * 0.95)] ?? sorted[sorted.length - 1];
-    const exceedances = sorted.filter(x => x > threshold).map(x => x - threshold);
-    try {
-      gpd = fitGPD_PWM(exceedances, threshold, exceedances.length / allLat.length);
-      const q99 = tailQuantileFromGPD(0.99, gpd);
-      const q999 = tailQuantileFromGPD(0.999, gpd);
-      if (!Number.isFinite(q99) || !Number.isFinite(q999)) {
-        throw new Error('non-finite tail quantile — treating as insufficient exceedances');
-      }
-      tailQuantiles = { q99: Math.round(q99 * 10) / 10, q999: Math.round(q999 * 10) / 10 };
-      tailHealthScore = clamp01(threshold / Math.max(q99, 1e-9));
-      gpd = { xi: +gpd.xi.toFixed(4), sigma: +gpd.sigma.toFixed(2), threshold: Math.round(threshold * 10) / 10, tailFrac: +gpd.tailFrac.toFixed(4) };
-    } catch { /* insufficient exceedances — stays null */ }
+  const pooled = computeTailHealth(allLat);
+  const tailHealthScore = pooled?.score ?? null;
+  const gpd = pooled?.gpd ?? null;
+  const tailQuantiles = pooled?.quantiles ?? null;
+  const tailByNode: Record<string, { score: number; q99: number }> = {};
+  for (const n of FLEET) {
+    const lats = state.get(n.name)!.latencies;
+    // Per-node buffers cap at LAT_BUFFER=240; require ≥120 samples (~20 min
+    // uptime) so the 95th-pct exceedance pool stays meaningful.
+    if (lats.length < 120) continue;
+    const t = computeTailHealth(lats);
+    if (t) tailByNode[n.name] = { score: +t.score.toFixed(4), q99: t.quantiles.q99 };
   }
 
   // ── Aggregate (equal weights; timing skipped — no dep graph in v1) ──
@@ -217,6 +239,7 @@ function computeMetrics() {
       tailHealthScore: tailHealthScore === null ? null : +tailHealthScore.toFixed(4),
       gpd,
       tailQuantiles,
+      tailByNode,
       aggregateScore: +aggregate.toFixed(4),
       scoredNodes: phases.length,
       mode: 'observe',
@@ -254,13 +277,22 @@ function deriveRecommendations(snap: any): Recommendation[] {
     .filter(([, n]) => n.up && n.latencyMs !== null)
     .sort((a, b) => (b[1].latencyMs as number) - (a[1].latencyMs as number))[0]?.[0] ?? null;
 
-  // Tail degradation — the headline signal
+  // Tail degradation — the headline signal. Attribute to the node with the
+  // worst per-node tail fit rather than the slowest node: a chronically slow
+  // node (mlx-lm ~600ms baseline) dominates the pooled exceedances and would
+  // absorb blame for another node's event-loop saturation.
   if (r.tailHealthScore !== null && r.tailHealthScore < 0.5) {
     const sev = r.tailHealthScore < 0.3 ? 'critical' : 'warn';
+    const perNode = (r.tailByNode ?? {}) as Record<string, { score: number; q99: number }>;
+    const worst = Object.entries(perNode).sort((a, b) => a[1].score - b[1].score)[0];
+    const tailTarget = worst && worst[1].score < 0.5 ? worst[0] : slowest;
+    const attribution = worst
+      ? `worst per-node tail: ${worst[0]} score=${worst[1].score} Q99=${worst[1].q99}ms`
+      : 'no per-node attribution yet (nodes warming)';
     recs.push({
-      id: 'tail-degraded', severity: sev, actuator: 'prewarm', target: slowest,
-      rationale: `tailHealth=${r.tailHealthScore} Q99=${r.tailQuantiles?.q99 ?? '?'}ms — extreme latencies rising above GPD model`,
-      wouldDo: `pre-warm ${slowest ?? 'slowest node'} model weights; suggest +${Math.round((1 - r.tailHealthScore) * 60)}ms micro-delay budget on interactive path`,
+      id: 'tail-degraded', severity: sev, actuator: 'prewarm', target: tailTarget,
+      rationale: `tailHealth=${r.tailHealthScore} Q99=${r.tailQuantiles?.q99 ?? '?'}ms — extreme latencies rising above GPD model; ${attribution}`,
+      wouldDo: `pre-warm ${tailTarget ?? 'slowest node'} model weights; suggest +${Math.round((1 - r.tailHealthScore) * 60)}ms micro-delay budget on interactive path`,
     });
   }
 
@@ -314,6 +346,12 @@ function deriveRecommendations(snap: any): Recommendation[] {
   return recs;
 }
 
+function worstTailNodeName(snap: any): string | null {
+  const perNode = (snap?.resonance?.tailByNode ?? {}) as Record<string, { score: number }>;
+  const worst = Object.entries(perNode).sort((a, b) => a[1].score - b[1].score)[0];
+  return worst && worst[1].score < 0.5 ? worst[0] : null;
+}
+
 // Recommendation-set change detection — log only on transitions so
 // recommendations.jsonl is an event timeline, not 8,640 identical lines/day.
 let lastRecSignature = '';
@@ -322,14 +360,17 @@ function logRecommendationTransitions(snap: any, recs: Recommendation[]) {
   if (sig === lastRecSignature) return;
   lastRecSignature = sig;
   try {
-    fs.appendFileSync(RECS, JSON.stringify({
+    const recLine = JSON.stringify({
       ts: snap.ts, cycle: snap.cycle, mode: 'shadow',
       active: recs,
       context: {
         R: snap.resonance.R, tail: snap.resonance.tailHealthScore,
         entropy: snap.resonance.spectralEntropy, up: snap.nodesUp,
+        tailByNode: snap.resonance.tailByNode ?? {},
       },
-    }) + '\n');
+    }) + '\n';
+    fs.appendFileSync(RECS, recLine);
+    fs.appendFileSync(path.join(OUT_DIR, `recommendations-${snap.ts.slice(0, 10)}.jsonl`), recLine);
     const lines = fs.readFileSync(RECS, 'utf8').trim().split('\n');
     if (lines.length > RECS_CAP) fs.writeFileSync(RECS, lines.slice(-RECS_CAP).join('\n') + '\n');
   } catch {}
@@ -342,11 +383,18 @@ function persist(snap: any) {
   try {
     fs.mkdirSync(OUT_DIR, { recursive: true });
     fs.writeFileSync(LATEST, JSON.stringify(snap, null, 2));
-    fs.appendFileSync(HISTORY, JSON.stringify({
+    const payload = {
       ts: snap.ts, R: snap.resonance.R, agg: snap.resonance.aggregateScore,
       up: snap.nodesUp, entropy: snap.resonance.spectralEntropy,
       tail: snap.resonance.tailHealthScore,
-    }) + '\n');
+      worstTailNode: worstTailNodeName(snap),
+    };
+    const line = JSON.stringify(payload) + '\n';
+    fs.appendFileSync(HISTORY, line);
+    // Daily archive — the ring cap only keeps ~14h, which left the Dec-3
+    // gate assessment with n=2 labeled incidents. Per-day files are
+    // append-only and uncapped so correlation studies have real depth.
+    fs.appendFileSync(path.join(OUT_DIR, `history-${snap.ts.slice(0, 10)}.jsonl`), line);
     // cap history
     const lines = fs.readFileSync(HISTORY, 'utf8').trim().split('\n');
     if (lines.length > HISTORY_CAP) fs.writeFileSync(HISTORY, lines.slice(-HISTORY_CAP).join('\n') + '\n');
