@@ -3,8 +3,10 @@ import ForceGraph3D, { ForceGraphMethods } from 'react-force-graph-3d';
 import * as THREE from 'three';
 import SpriteText from 'three-spritetext';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { Brain, Search, X, Maximize2, Minimize2, Activity, Database, Network } from 'lucide-react';
+import { Brain, Search, X, Maximize2, Minimize2, Activity, Database, Network, FileText, Presentation, Target } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { CortexEveningDeck } from '../cortex/CortexEveningDeck';
+import { CortexSignalTriageModal } from '../cortex/CortexSignalTriageModal';
 
 // --- Mock Data Generator (Fractal Topology) ---
 const generateMockData = () => {
@@ -74,7 +76,39 @@ export function SecondBrainPage() {
   const [activeNode, setActiveNode] = useState<any>(null);
   const [subgraphNode, setSubgraphNode] = useState<any>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [dailyState, setDailyState] = useState<{ mission?: any; shift?: any; plan?: any } | null>(null);
+  const [deckOpen, setDeckOpen] = useState(false);
+  const [triageOpen, setTriageOpen] = useState(false);
+  const [compilingDaily, setCompilingDaily] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const loadDailyState = useCallback(async () => {
+    try {
+      const res = await fetch('/api/cortex/daily/mission', { cache: 'no-store' });
+      const j = await res.json();
+      if (j?.ok) setDailyState(j);
+    } catch {}
+  }, []);
+
+  const compileDailyNow = useCallback(async () => {
+    setCompilingDaily(true);
+    try {
+      await fetch('/api/cortex/daily/compile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force: true }),
+      });
+      await loadDailyState();
+    } finally {
+      setCompilingDaily(false);
+    }
+  }, [loadDailyState]);
+
+  useEffect(() => {
+    loadDailyState();
+    const id = setInterval(loadDailyState, 30_000);
+    return () => clearInterval(id);
+  }, [loadDailyState]);
 
   // Sub-graph Filtering Engine
   const displayData = useMemo(() => {
@@ -279,7 +313,39 @@ export function SecondBrainPage() {
           )}
         </div>
 
-        <div className="flex gap-3 pointer-events-auto">
+        <div className="flex flex-wrap gap-2 items-center pointer-events-auto">
+          <div className="hidden lg:flex items-center gap-3 bg-black/50 backdrop-blur-md border border-cyan-500/25 rounded-xl px-3.5 py-2 text-xs text-slate-200 max-w-md">
+            <Target className="w-4 h-4 text-cyan-400 shrink-0" />
+            <div className="truncate">
+              <div className="text-[10px] uppercase tracking-wider text-cyan-400/90 font-semibold">
+                {dailyState?.shift?.phase ? `${dailyState.shift.phase.replace(/_/g, ' ')} · 8am–6pm Shift` : 'Daily Autonomous Shift'}
+              </div>
+              <div className="truncate text-white/90">
+                {dailyState?.mission?.dailyGoalTitle || 'No daily goal compiled yet'}
+              </div>
+            </div>
+            <button
+              onClick={compileDailyNow}
+              disabled={compilingDaily}
+              className="px-2 py-1 text-[10px] bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 rounded text-cyan-200 shrink-0"
+            >
+              {compilingDaily ? 'Compiling…' : dailyState?.mission ? 'Refresh' : 'Compile'}
+            </button>
+          </div>
+          <button
+            onClick={() => setTriageOpen(true)}
+            className="bg-black/50 backdrop-blur-md border border-amber-400/35 hover:border-amber-300/60 text-amber-200 px-3 py-2.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-all"
+          >
+            <FileText className="w-4 h-4" />
+            <span>Triage PDF</span>
+          </button>
+          <button
+            onClick={() => setDeckOpen(true)}
+            className="bg-black/50 backdrop-blur-md border border-sky-400/35 hover:border-sky-300/60 text-sky-200 px-3 py-2.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition-all"
+          >
+            <Presentation className="w-4 h-4" />
+            <span>6:30 PM Deck</span>
+          </button>
           <button className="bg-black/40 backdrop-blur-md border border-white/10 hover:border-white/30 text-white/70 hover:text-white p-3 rounded-xl transition-all">
             <Search className="w-5 h-5" />
           </button>
@@ -291,6 +357,9 @@ export function SecondBrainPage() {
           </button>
         </div>
       </div>
+
+      {deckOpen && <CortexEveningDeck onClose={() => setDeckOpen(false)} />}
+      {triageOpen && <CortexSignalTriageModal onClose={() => setTriageOpen(false)} onTriaged={() => { loadDailyState(); }} />}
 
       {/* Stats Overlay (Bottom Left) */}
       <div className="absolute bottom-6 left-6 pointer-events-none z-10 hidden md:block">

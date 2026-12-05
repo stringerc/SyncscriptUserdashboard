@@ -112,13 +112,13 @@ export function getAutonomousShiftWindow(now = Date.now()): ShiftWindowState {
     nextMilestone = '08:00 Morning Brief + Shift Start';
   } else if (mins >= 480 && mins < 1080) {
     phase = 'autonomous_daytime';
-    nextMilestone = '18:00 Freeze · 18:30 Evening Presentation';
+    nextMilestone = '18:00 Freeze · 18:30 Handoff Deck · 21:30 Bedtime Debrief';
   } else if (mins >= 1080 && mins <= 1115) {
     phase = 'evening_freeze';
-    nextMilestone = '18:30 Evening Presentation & Debrief';
+    nextMilestone = '18:30 Handoff Deck · 21:30 Bedtime Debrief';
   } else {
     phase = mode === '24x7' ? 'autonomous_daytime' : 'overnight_research';
-    nextMilestone = mode === '24x7' ? '07:45 Next Daily Goal Compile' : '07:45 Daily Goal Compile · 08:00 Morning Brief';
+    nextMilestone = mode === '24x7' ? '07:45 Next Daily Goal Compile · 21:30 Debrief' : '21:30 Bedtime Debrief · 07:45 Daily Goal Compile';
   }
 
   return {
@@ -507,15 +507,18 @@ export function attachSubGoalToDailyMission(subGoal: {
 }
 
 /**
- * Autonomous Shift Ticker: compiles today's Daily Mission from 07:45 onward,
- * triggers Morning Brief at/after 08:00, advances DAG steps throughout the
- * 08:00-18:00 autonomous window, and schedules the 18:30 wrap.
+ * Autonomous Shift Ticker:
+ *  - 07:45+ compiles today's Daily Mission & submits Morning Brief
+ *  - 08:00-18:00 advances DAG tasks across isolated repo worktrees
+ *  - 18:00-18:30 compiles the 6:30 PM Handoff Presentation Deck (pickup point after work)
+ *  - 21:30+ submits the full-day Bedtime Evening Debrief
  */
 export async function runShiftCycle(runtime: AgentRuntime, opts: { now?: number } = {}): Promise<{
   shift: ShiftWindowState;
   missionCompiled: boolean;
   briefTriggered: boolean;
   presentationTriggered: boolean;
+  debriefTriggered: boolean;
   planTicked: boolean;
 }> {
   const now = opts.now ?? Date.now();
@@ -523,11 +526,15 @@ export async function runShiftCycle(runtime: AgentRuntime, opts: { now?: number 
   let missionCompiled = false;
   let briefTriggered = false;
   let presentationTriggered = false;
+  let debriefTriggered = false;
   let planTicked = false;
 
   const markerPath = path.join(getMissionsDir(), `${shift.dayKey}.shift-state.json`);
-  let markers: { briefSent?: boolean; eveningBuilt?: boolean } = {};
-  try { markers = JSON.parse(fs.readFileSync(markerPath, 'utf8')); } catch {}
+  let markers: { briefSent?: boolean; eveningBuilt?: boolean; debriefSent?: boolean } = {};
+  try { markers = JSON.parse(fs.readFileSync(markerPath, 'utf8')); } catch { }
+  const saveMarkers = () => {
+    try { fs.mkdirSync(path.dirname(markerPath), { recursive: true }); fs.writeFileSync(markerPath, JSON.stringify(markers)); } catch {}
+  };
 
   if (shift.phase === 'pre_shift_compile' || shift.withinAutonomousShift) {
     const existing = loadDailyMission(shift.dayKey);
@@ -540,7 +547,7 @@ export async function runShiftCycle(runtime: AgentRuntime, opts: { now?: number 
       if (sub.ok) {
         briefTriggered = true;
         markers.briefSent = true;
-        try { fs.mkdirSync(path.dirname(markerPath), { recursive: true }); fs.writeFileSync(markerPath, JSON.stringify(markers)); } catch {}
+        saveMarkers();
       }
     }
   }
@@ -551,18 +558,26 @@ export async function runShiftCycle(runtime: AgentRuntime, opts: { now?: number 
     planTicked = true;
   }
 
+  // 6:30 PM Handoff Presentation Deck (pick up right where Cortex left off when coming home ~6:30 PM)
   if ((shift.phase === 'evening_freeze' || shift.localHour >= 18) && !markers.eveningBuilt) {
     try {
       const { compileEveningPresentation } = await import('./evening-presentation');
       await compileEveningPresentation({ now });
       presentationTriggered = true;
-      if (runtime.getAgent('debrief')) {
-        runtime.submitTask('debrief', 'debrief', `Evening Debrief & 6:30 PM Presentation (${shift.dayKey})`, { dayKey: shift.dayKey });
-      }
       markers.eveningBuilt = true;
-      fs.mkdirSync(path.dirname(markerPath), { recursive: true });
-      fs.writeFileSync(markerPath, JSON.stringify(markers));
+      saveMarkers();
     } catch { /* best-effort */ }
+  }
+
+  // 9:30 PM Bedtime Whole-Day Debrief (distinct from 6:30 PM presentation handoff)
+  const isBedtimeDebriefWindow = shift.localHour > 21 || (shift.localHour === 21 && shift.localMinute >= 30);
+  if (isBedtimeDebriefWindow && !markers.debriefSent && runtime.getAgent('debrief')) {
+    const sub = runtime.submitTask('debrief', 'debrief', `Bedtime Evening Debrief (${shift.dayKey})`, { dayKey: shift.dayKey });
+    if (sub.ok) {
+      debriefTriggered = true;
+      markers.debriefSent = true;
+      saveMarkers();
+    }
   }
 
   // Keep status synced cleanly with plan items
@@ -579,5 +594,5 @@ export async function runShiftCycle(runtime: AgentRuntime, opts: { now?: number 
     }
   }
 
-  return { shift, missionCompiled, briefTriggered, presentationTriggered, planTicked };
+  return { shift, missionCompiled, briefTriggered, presentationTriggered, debriefTriggered, planTicked };
 }

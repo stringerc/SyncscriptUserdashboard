@@ -223,10 +223,20 @@ describe('Daily Goal Compiler, Motion Triage & 6:30 PM Presentation', () => {
     const cycleMorningRepeat = await runShiftCycle(runtime, { now: t0750 + 60_000 });
     expect(cycleMorningRepeat.briefTriggered).toBe(false);
 
-    // Evening 6:30 PM check triggers debrief + presentation once per day
+    // Evening 6:30 PM check triggers ONLY presentation handoff (not premature 9:30 PM debrief)
     const t1832 = new Date('2026-12-05T18:32:00').getTime();
     const cycleEvening = await runShiftCycle(runtime, { now: t1832 });
     expect(cycleEvening.presentationTriggered).toBe(true);
+    expect(cycleEvening.debriefTriggered).toBe(false);
+
+    // 9:30 PM bedtime check triggers whole-day debrief once per day
+    const t2135 = new Date('2026-12-05T21:35:00').getTime();
+    const cycleBedtime = await runShiftCycle(runtime, { now: t2135 });
+    expect(cycleBedtime.presentationTriggered).toBe(false);
+    expect(cycleBedtime.debriefTriggered).toBe(true);
+
+    const cycleBedtimeRepeat = await runShiftCycle(runtime, { now: t2135 + 60_000 });
+    expect(cycleBedtimeRepeat.debriefTriggered).toBe(false);
   });
 
   it('extracts PDF motion from Trant via pdftotext, creates goal + 4-step DAG + Tier-2 deliverable + deduplicates', async () => {

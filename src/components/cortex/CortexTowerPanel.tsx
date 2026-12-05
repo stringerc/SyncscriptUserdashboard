@@ -11,6 +11,7 @@
 import React, { useEffect, useState } from 'react';
 import { openSurfacePanel } from '../../lib/cortex-surfaces';
 import { CortexEveningDeck } from './CortexEveningDeck';
+import { CortexSignalTriageModal } from './CortexSignalTriageModal';
 
 const MONO = "'IBM Plex Mono', monospace";
 const INK = '#e0f2fe';
@@ -56,6 +57,7 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
   const [busy, setBusy] = useState(false);
   const [dailyInfo, setDailyInfo] = useState<{ mission?: any; shift?: any } | null>(null);
   const [deckOpen, setDeckOpen] = useState(false);
+  const [triageOpen, setTriageOpen] = useState(false);
 
   const refresh = async () => {
     try {
@@ -135,6 +137,11 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
             </div>
           </div>
           <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button onClick={() => setTriageOpen(true)} style={{
+              background: 'rgba(251,191,36,0.1)', border: '1px solid rgba(251,191,36,0.45)', color: '#fde68a',
+              fontFamily: MONO, fontSize: 9, letterSpacing: '0.14em', padding: '4px 10px',
+              cursor: 'pointer', borderRadius: 2,
+            }}>PDF TRIAGE</button>
             <button onClick={() => setDeckOpen(true)} style={{
               background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.45)', color: '#bae6fd',
               fontFamily: MONO, fontSize: 9, letterSpacing: '0.16em', padding: '4px 10px',
@@ -149,6 +156,7 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
         </div>
         {error && <div style={{ fontSize: 9, color: 'var(--ss-danger)', margin: '6px 0' }}>TELEMETRY ERROR: {error}</div>}
         {deckOpen && <CortexEveningDeck onClose={() => setDeckOpen(false)} />}
+        {triageOpen && <CortexSignalTriageModal onClose={() => setTriageOpen(false)} onTriaged={() => { refresh(); }} />}
 
         {/* Daily Goal & 8AM-6PM Shift Bar */}
         <Section title="DAILY NORTH-STAR & 8 AM – 6 PM SHIFT" right={

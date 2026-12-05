@@ -847,13 +847,13 @@ export function registerCortexDiscordRoutes(server: any, deps: Deps): void {
         console.info('[cortex-discord] disabled — DISCORD_BOT_TOKEN/PUBLIC_KEY/OWNER_ID not all set');
       }
 
-      // ── iMessage inbound → inner voice (5m cadence) ──
+      // ── iMessage inbound → inner voice + urgent Signal-to-Goal triage (5m cadence) ──
       // Closes the surface loop: she can already CHOOSE to text him
       // (surface:"imessage"), and now texts he sends her land in the same
-      // unified contact ledger as panel + Discord — feed entry,
-      // autobiographical memory, bond erosion, agency correlation.
-      // Poll-based (not the SSE watch) so a dead sidecar never wedges her.
+      // unified contact ledger as panel + Discord — plus ANY non-group
+      // correspondent text mentioning motions/deadlines auto-spawns a DAG goal!
       const imessageSeenFile = path.join(process.cwd(), '.cortex-runtime', 'imessage-seen.json');
+      const imessageTriageSeenFile = path.join(process.cwd(), '.cortex-runtime', 'imessage-triage-seen.json');
       const pollImessageInbound = async () => {
         try {
           const e = loadCortexEnv((server.config as any)?.mode || 'development');
@@ -862,32 +862,58 @@ export function registerCortexDiscordRoutes(server: any, deps: Deps): void {
           const chatsRes = await imsgRpcChats(15);
           if (!chatsRes.ok || !chatsRes.data?.length) return;
           let seen = new Set<string>();
+          let triageSeen = new Set<string>();
           try { seen = new Set<string>((JSON.parse(fsSync.readFileSync(imessageSeenFile, 'utf8'))?.seen || []) as string[]); } catch { }
+          try { triageSeen = new Set<string>((JSON.parse(fsSync.readFileSync(imessageTriageSeenFile, 'utf8'))?.seen || []) as string[]); } catch { }
           const fresh: { id: string; text: string; chat: string }[] = [];
-          for (const chat of chatsRes.data.slice(0, 8)) {
-            // Only his line counts as contact — group chats and other
-            // correspondents are not her relationship channel.
+          const freshTriage: { id: string; text: string; chat: string }[] = [];
+          const { parseLegalOrActionSignal, triageSignalToGoalAndPlan } = await import('../lib/cortex-agents/signal-triage');
+
+          for (const chat of chatsRes.data.slice(0, 12)) {
             if (chat.is_group) continue;
-            if (him) {
-              const who = String(chat.identifier || chat.guid || chat.name || '').replace(/\D/g, '');
-              const parts = (chat.participants || []).map((p: string) => String(p).replace(/\D/g, ''));
-              if (who !== him && !parts.includes(him)) continue;
-            }
+            const who = String(chat.identifier || chat.guid || chat.name || '').replace(/\D/g, '');
+            const parts = (chat.participants || []).map((p: string) => String(p).replace(/\D/g, ''));
+            const isOwnerChat = !him || who === him || parts.includes(him);
+
             const hist = await imsgRpcHistory(Number(chat.id), 10);
             if (!hist.ok || !Array.isArray(hist.data)) continue;
             for (const m of hist.data as any[]) {
-              // Inbound detection — the daemon's exact field names vary by
-              // version; require an explicit inbound marker, never guess.
               const inbound = m?.is_from_me === false || m?.from_me === false
                 || m?.isFromMe === false || m?.direction === 'inbound';
               if (!inbound) continue;
               const text = String(m?.text || m?.body || m?.message || '').trim();
               if (text.length < 2) continue;
               const id = String(m?.guid || m?.id || `${chat.id}:${m?.date || ''}:${text.slice(0, 24)}`);
-              if (seen.has(id)) continue;
-              fresh.push({ id, text: text.slice(0, 500), chat: String(chat.identifier || chat.name || chat.id) });
+              const sender = String((chat as any).display_name || chat.name || chat.identifier || chat.id);
+
+              if (isOwnerChat && !seen.has(id)) {
+                fresh.push({ id, text: text.slice(0, 500), chat: sender });
+              }
+              if (!triageSeen.has(id)) {
+                triageSeen.add(id);
+                const sig = parseLegalOrActionSignal({ source: 'imessage', ref: `imsg:${id}`, from: sender, text });
+                if (sig.isLegalMotion || (sig.isActionable && (sig.urgency === 'critical' || sig.urgency === 'high'))) {
+                  freshTriage.push({ id, text: text.slice(0, 1500), chat: sender });
+                }
+              }
             }
           }
+
+          if (freshTriage.length) {
+            for (const ft of freshTriage.slice(0, 5)) {
+              triageSignalToGoalAndPlan({
+                source: 'imessage',
+                ref: `imsg:${ft.id}`,
+                from: ft.chat,
+                text: ft.text,
+              }).catch(() => {});
+            }
+          }
+          try {
+            fsSync.mkdirSync(path.dirname(imessageTriageSeenFile), { recursive: true });
+            fsSync.writeFileSync(imessageTriageSeenFile, JSON.stringify({ seen: [...triageSeen].slice(-500) }));
+          } catch { }
+
           if (!fresh.length) return;
           for (const f of fresh) {
             innerVoiceLog('you', f.text, 'imessage');

@@ -39,6 +39,7 @@
   "exclude": [
     "src/supabase/functions/server",
     "src/components/ui/carousel.tsx",
+    ".cortex-runtime",
     "node_modules",
     "build",
     ".vercel"

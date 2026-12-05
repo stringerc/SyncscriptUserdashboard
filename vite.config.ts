@@ -6058,6 +6058,7 @@ export default defineConfig({
       ignored: [
         '**/.cache/**',
         '**/.cortex/**',
+        '**/.cortex-runtime/**',
         '**/build/**',
         '**/morning-briefing.md',
         '**/*.jsonl',
@@ -6092,4 +6093,13 @@ export default defineConfig({
       },
     },
   },
-});
+  test: {
+    exclude: [
+      '**/node_modules/**',
+      '**/.git/**',
+      '**/.cortex-runtime/**',
+      '**/build/**',
+      '**/.vercel/**',
+    ],
+  },
+} as any);
