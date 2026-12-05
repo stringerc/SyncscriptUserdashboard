@@ -1,4 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Isolate counsel & coach runtime state into a temp dir before importing stateful modules.
+const tmpStateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'passport-test-'));
+process.env.CORTEX_AGENTS_STATE_DIR = tmpStateDir;
+process.env.CORTEX_COUNSEL_DAILY_CAP = '50';
+
 import {
   createContextPassport,
   attachContextPassport,
@@ -13,9 +22,15 @@ import {
   DEFAULT_PASSPORT_TTL_MS,
   MAX_DIGEST_CHARS,
 } from './context-passport';
-import { coachAction } from './execution-coach';
-import { conveneCounsel } from '../cortex-counsel';
-import { runCounselPersonas } from './counsel-personas';
+const { coachAction } = await import('./execution-coach');
+const { conveneCounsel } = await import('../cortex-counsel');
+const { runCounselPersonas } = await import('./counsel-personas');
+
+afterAll(() => {
+  try {
+    fs.rmSync(tmpStateDir, { recursive: true, force: true });
+  } catch { /* ignore */ }
+});
 import {
   clearContextCache,
   computeAdaptiveTtl,
