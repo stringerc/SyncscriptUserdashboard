@@ -3353,7 +3353,19 @@ function apiProxyPlugin(): Plugin {
           if (engine !== 'pocket-clone' || upstream)
             console.warn(`[inner-voice] tts served by ${engine} voice=${served} upstream=${upstream || '?'} for voice=${pros.voice}`);
           const buf = Buffer.from(await r.arrayBuffer());
-          return buf.length > 500 ? buf : null;
+          // pocket-tts streams a placeholder data size (~2GB) in the WAV
+          // header — harmless for stream consumers that read to close,
+          // but file attachments (iMessage/Discord) get players that may
+          // trust the header. Rewrite RIFF/data sizes to the real bytes.
+          const fixed = Buffer.from(buf);
+          if (fixed.length > 44
+            && fixed.slice(0, 4).toString('ascii') === 'RIFF'
+            && fixed.slice(8, 12).toString('ascii') === 'WAVE'
+            && fixed.slice(36, 40).toString('ascii') === 'data') {
+            fixed.writeUInt32LE(fixed.length - 8, 4);
+            fixed.writeUInt32LE(fixed.length - 44, 40);
+          }
+          return fixed.length > 500 ? fixed : null;
         } catch (e: any) {
           console.warn('[inner-voice] tts synth failed:', String(e?.message || e).slice(0, 120));
           return null;
