@@ -336,6 +336,20 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   const gaplessPlaybackRateRef = useRef(1);
   const gaplessVuRafRef = useRef<number | null>(null);
 
+  /** Server-side voice telemetry: POSTs lifecycle events to the dev
+   *  proxy so silent/choppy reports carry evidence in the server log
+   *  instead of requiring the user to read their own console. */
+  const voiceDebug = useCallback((ev: string, data?: Record<string, unknown>) => {
+    try {
+      void fetch('/api/cortex/voice-debug', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ev, t: Date.now(), ...data }),
+        keepalive: true,
+      }).catch(() => {});
+    } catch {}
+  }, []);
+
   // ==========================================================================
   // INITIALIZE SPEECH RECOGNITION (STT)
   // ==========================================================================
@@ -1345,9 +1359,11 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AC) return null;
       let ctx = gaplessCtxRef.current;
+      let recreated = false;
       if (!ctx || ctx.state === 'closed') {
         ctx = new AC();
         gaplessCtxRef.current = ctx;
+        recreated = true;
         // New context = currentTime restarts at ~0 while
         // gaplessNextStartRef still holds the OLD context's timeline
         // position (can be thousands of seconds in). Every subsequent
@@ -1362,7 +1378,11 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       // Suspended/interrupted contexts never advance currentTime — scheduled
       // sources would never fire onended and isSpeaking would stick true
       // forever, deadlocking the whole turn queue. Fall back to <audio>.
-      if (ctx.state !== 'running') return null;
+      if (ctx.state !== 'running') {
+        voiceDebug('ctx-blocked', { state: ctx.state, recreated });
+        return null;
+      }
+      voiceDebug('ctx-ok', { state: ctx.state, recreated });
 
       let analyser = gaplessAnalyserRef.current;
       if (!analyser || analyser.context !== ctx) {
@@ -1377,7 +1397,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     } catch {
       return null;
     }
-  }, [startGaplessVu]);
+  }, [startGaplessVu, voiceDebug]);
 
   /** Decode + schedule one blob gaplessly. Resolves after scheduling (not
    *  after playback) so the drain loop can run ahead — true gapless. */
@@ -1528,6 +1548,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       if (gap < -0.04 && gapEvents < 6) {
         gapEvents += 1;
         console.info(`[tts-gap] starvation ${Math.round(-gap * 1000)}ms at chunk ${scheduled} rate=${gaplessPlaybackRateRef.current.toFixed(2)} (sentence "${(label || '?').slice(0, 32)}…")`);
+        if (gapEvents <= 3) voiceDebug('gap', { ms: Math.round(-gap * 1000), chunk: scheduled, rate: +gaplessPlaybackRateRef.current.toFixed(3) });
       }
       src.start(when);
       // PCM chunks are contiguous slices of ONE generation — schedule them
@@ -1545,6 +1566,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       };
       if (scheduled === 0) {
         try { console.info(`[tts-first-audio] scheduled in ${Math.max(0, Math.round((when - ctx.currentTime) * 1000))}ms, chunk ${chunk.samples.length} samples @${chunk.sampleRate}`); } catch {}
+        voiceDebug('first-audio', { ms: Math.max(0, Math.round((when - ctx.currentTime) * 1000)), chunk: chunk.samples.length, rate: chunk.sampleRate });
       }
       scheduled += 1;
     };
@@ -1586,7 +1608,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     } catch {
       return { status: scheduled > 0 ? 'partial' : false, sources: mine };
     }
-  }, [ensureGaplessGraph, finalizeStreamSpeech, speechArbiter]);
+  }, [ensureGaplessGraph, finalizeStreamSpeech, speechArbiter, voiceDebug]);
 
   /** Start synthesis for queued sentences while fewer than
    *  TTS_PREFETCH_AHEAD requests are in flight — keeps audio buffered
@@ -1612,14 +1634,16 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     try {
       const meta = path === 'stream' ? (item.streamMeta ?? null) : getLastTtsMeta();
       console.info(`[tts-sentence] path=${path} engine=${meta?.engine || '?'} voice=${meta?.voice || '?'} ${ms}ms "${item.text.slice(0, 48).replace(/\s+/g, ' ')}${item.text.length > 48 ? '…' : ''}"`);
+      voiceDebug('sentence', { path, engine: meta?.engine || '?', voice: meta?.voice || '?', ms, text: item.text.slice(0, 48) });
     } catch {}
-  }, []);
+  }, [voiceDebug]);
 
   const drainStreamQueue = useCallback(async () => {
     if (isDrainingStreamRef.current) return;
     isDrainingStreamRef.current = true;
     drainStartedAtRef.current = Date.now();
     const currentEpoch = streamEpochRef.current;
+    voiceDebug('drain-start', { q: streamSentenceQueueRef.current.length, epoch: currentEpoch });
 
     // try/finally: ANY throw or early exit must release the drain flag —
     // previously an exception inside the loop skipped the reset, leaving
@@ -1720,11 +1744,13 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     }
     } catch (err) {
       console.warn('[tts-drain] drain aborted by unexpected error:', err);
+      voiceDebug('drain-error', { err: String(err).slice(0, 200) });
     } finally {
       isDrainingStreamRef.current = false;
+      voiceDebug('drain-end', { q: streamSentenceQueueRef.current.length });
       finalizeStreamSpeech();
     }
-  }, [playAudioBlob, scheduleStreamBlob, schedulePcmQueue, speakBrowserFallback, finalizeStreamSpeech, prefetchStreamTts, startStreamFetch, speechArbiter, logSpokenSentence]);
+  }, [playAudioBlob, scheduleStreamBlob, schedulePcmQueue, speakBrowserFallback, finalizeStreamSpeech, prefetchStreamTts, startStreamFetch, speechArbiter, logSpokenSentence, voiceDebug]);
 
   /** Progressive streaming sentence playback: queues sentence chunks and starts playing in sub-600ms */
   const speakStreamSentence = useCallback((sentence: string, isFinal = false, config?: { voice?: string; speed?: number; skipCartesia?: boolean; thinking?: boolean }) => {
@@ -1740,6 +1766,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       // answering — this turn still lands in chat, just stays silent.
       if (!speechArbiter.tryClaim()) {
         console.info('[TTS] speech lock held by another surface — muting this utterance');
+        voiceDebug('arbiter-mute', { q: streamSentenceQueueRef.current.length });
         return;
       }
       streamEpochRef.current += 1;
@@ -1790,9 +1817,10 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
 
     streamSentenceQueueRef.current.push(item);
     lastStreamItemRef.current = item;
+    voiceDebug('speak', { n: clean.length, final: isFinal, speaking: isSpeakingRef.current, q: streamSentenceQueueRef.current.length });
     prefetchStreamTts();
     void drainStreamQueue();
-  }, [drainStreamQueue, prefetchStreamTts, ttsVoice, ttsRate, speechArbiter]);
+  }, [drainStreamQueue, prefetchStreamTts, ttsVoice, ttsRate, speechArbiter, voiceDebug]);
 
   const finishStreaming = useCallback(() => {
     if (streamSentenceQueueRef.current.length === 0 && !isDrainingStreamRef.current) {
@@ -1818,6 +1846,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   }, [speechArbiter]);
 
   const stopSpeaking = useCallback((opts?: { preserveQueue?: boolean }) => {
+    voiceDebug('stop', { preserve: !!opts?.preserveQueue, q: streamSentenceQueueRef.current.length });
     speechEpochRef.current += 1;
     streamEpochRef.current += 1;
     // Preserve unplayed sentences across ARBITER-initiated stops only: a
@@ -1918,7 +1947,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       onStatusChangeRef.current?.('idle');
     }
     speechArbiter.release();
-  }, [cleanupTtsAnalyzer, state.status, speechArbiter, drainStreamQueue]);
+  }, [cleanupTtsAnalyzer, state.status, speechArbiter, drainStreamQueue, voiceDebug]);
   stopSpeakingRef.current = stopSpeaking;
 
   // ==========================================================================

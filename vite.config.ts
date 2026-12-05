@@ -666,6 +666,31 @@ function apiProxyPlugin(): Plugin {
           rssMB: Math.round(process.memoryUsage().rss / 1048576),
         }));
       });
+      // Voice-pipeline debug beacon: the client POSTs lifecycle events
+      // (speak/drain/first-audio/gap/ctx-state) so choppy-or-silent voice
+      // reports carry server-side evidence instead of requiring the user
+      // to read their own console.
+      server.middlewares.use('/api/cortex/voice-debug', (req: any, res: any) => {
+        res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
+        res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+        res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
+        if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
+        let body = '';
+        req.on('data', (c: any) => { body += c; if (body.length > 16384) req.destroy(); });
+        req.on('end', () => {
+          try {
+            const ev = JSON.parse(body || '{}');
+            const { ev: name, t, ...rest } = ev;
+            const age = typeof t === 'number' ? `${Date.now() - t}ms-ago ` : '';
+            console.log(`[voice-debug] ${age}${name || '?'} ${JSON.stringify(rest).slice(0, 380)}`);
+          } catch {
+            console.log('[voice-debug] unparseable', String(body).slice(0, 200));
+          }
+          res.writeHead(204);
+          res.end();
+        });
+      });
       // ── Self-regulation: governed vitals loop (memory/lag/bloat → safe
       // prune + narrated chat notice). Cortex's "reach in and fix it"
       // wish, bounded by hard safety rules. See cortex-agent/self-regulation.ts
