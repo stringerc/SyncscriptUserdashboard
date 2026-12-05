@@ -245,9 +245,36 @@ export async function pumpWavToPcm(
    *  placeholder data size so header checks can't catch it). */
   opts?: { textLen?: number; speed?: number; sampleRateHint?: number },
 ): Promise<void> {
-  const reader = body.getReader();
+  // Idle-stall watchdog: ByteReader.read() awaits the underlying stream
+  // with no timeout, so a server that stops emitting bytes mid-utterance
+  // (dead pocket worker, wedged tunnel) leaves the PcmQueue open forever
+  // and the drain loop waiting indefinitely — the 90s speech watchdog
+  // then kills the ENTIRE remaining queue. Wrap the reader so any gap
+  // longer than IDLE_STALL_MS between resolved reads aborts the pump,
+  // which marks the queue truncated and lets the blob fallback re-speak.
+  // Healthy pocket streams deliver bytes every <1s; 20s of silence is
+  // unambiguously dead.
+  const IDLE_STALL_MS = 20_000;
+  const rawReader = body.getReader();
+  let lastByteAt = Date.now();
+  const stallCtl = new AbortController();
+  const stallTimer = setInterval(() => {
+    if (Date.now() - lastByteAt > IDLE_STALL_MS) stallCtl.abort();
+  }, 1000);
+  (stallTimer as unknown as { unref?: () => void }).unref?.();
+  const reader: ReadableStreamDefaultReader<Uint8Array> = {
+    read: async () => {
+      const r = await rawReader.read();
+      lastByteAt = Date.now();
+      return r;
+    },
+    cancel: (reason?: unknown) => rawReader.cancel(reason as never),
+    closed: rawReader.closed,
+    releaseLock: () => rawReader.releaseLock(),
+  } as ReadableStreamDefaultReader<Uint8Array>;
   const onAbort = () => { try { reader.cancel(); } catch { } };
   signal?.addEventListener('abort', onAbort, { once: true });
+  stallCtl.signal.addEventListener('abort', onAbort, { once: true });
   try {
     const { format, data, dataSize } = await parseWavHeader(reader);
     const bytesPerFrame = format.channels * (format.bitsPerSample / 8);
@@ -311,8 +338,10 @@ export async function pumpWavToPcm(
   } finally {
     // Abort/error paths must still close the queue — otherwise consumers
     // waiting in iterate() hang forever and the drain stalls.
+    clearInterval(stallTimer);
     queue.close();
     signal?.removeEventListener('abort', onAbort);
+    stallCtl.signal.removeEventListener('abort', onAbort);
     try { reader.releaseLock(); } catch { }
   }
 }

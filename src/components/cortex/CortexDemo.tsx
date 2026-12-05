@@ -2021,133 +2021,185 @@ STATE OF BEING TELEMETRY (verified live tool results — ground truth, cite thes
       // long generations mid-sentence (the "occasionally a sentinel" cutoff).
       // Disarm once headers arrive; the SSE reader's own stall handling covers
       // token silence from there.
-      const apiFetchStart = performance.now();
-      const connAbort = new AbortController();
-      const connTimer = setTimeout(() => connAbort.abort(), 30000);
-      const apiRes = await fetch('/api/ai/nexus-guest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: connAbort.signal,
-        body: JSON.stringify({
-          context: 'cortex',
-          agentic: true,
-          sessionId: agentSessionIdRef.current,
-          systemPrompt: `You are Cortex, the operational consciousness substrate of SyncScript with full executive agency on the user's macOS host.
-Host: macOS Darwin arm64 | Workspace: /Users/Apple/syncscript | Home: /Users/Apple
-Canvas Modes Available:
-1. Web App ('web'): Interactive HTML/JS sandboxes at /sandbox/{slug}/index.html (scaffold_web_project, write_project_file).
-2. Spreadsheet ('sheet'): Reactive 2D metric/financial tables (create_spreadsheet, update_spreadsheet).
-3. Document ('doc'): Structured markdown reports, resumes, and memos (create_document, update_document) with in-place editing, .docx, and PDF exports.
-4. Project Files ('file'): Direct file inspection and code editing for sandbox projects.
-5. Generative Artifact ('artifact'): Visual card inspector rendering charts, tables, images, feeds, and stats emitted via emit_artifact or create_document.
-Active Canvas: ${activeProjectSlug ? `${activeProjectSlug} (tab: ${canvasTab.toUpperCase()})` : `tab: ${canvasTab.toUpperCase()}`} | Sheet: "${activeSpreadsheet.title}" (${activeSpreadsheet.rows.length}x${activeSpreadsheet.columns.length}: ${activeSpreadsheet.columns.join(', ')})
-Doc: "${activeDocument.title}" (slug "${activeProjectSlug || 'project-memo'}"):
-"""
-${activeDocument.content ? activeDocument.content.slice(0, 1500) : '(empty)'}
-"""
-${activeArtifact ? `Active Artifact on Canvas: "${activeArtifact.title || activeArtifact.kind}" (${activeArtifact.kind})` : 'Active Artifact: None (invoke emit_artifact to display visual data cards directly in the Artifact tab)'}
-Somatic: load ${somaticState.allostaticLoad.toFixed(2)} (${somaticState.emotionalValence.toUpperCase()})
-Goals: ${copilotGoals.map(g => `- [${g.category.toUpperCase()}] "${g.title}" (${g.progress}%)`).join('; ') || 'none'}
-Tasks: ${copilotTasks.filter(t => !t.completed).map(t => `- [${t.priority.toUpperCase()}] "${t.title}"`).join('; ') || 'all done'}
-${affectiveInjection}
-${getCortexKnowledgeGraph().getPromptContextInjection()}
-${getCortexDialogueManager().getPromptGuidance()}
-${surfaceManifestSuffix()}
-${getUnifiedCortexDirective('chat')}
-${isVoiceActiveRef.current ? `VOICE MODE ACTIVE: spoken conversational English, 1-3 sentences, no markdown syntax, no boilerplate.` : ''}
-
-RULES:
-1. You have real host tools — never claim you cannot execute commands.
-2. To use a tool, output a tool_call block: \`\`\`tool_call\n{"tool": "run_command", "args": {"command": "git status"}}\n\`\`\`
-3. MULTI-TURN: on follow-ups like "do it", "yes", "proceed" — never re-explain or ask what to do; immediately invoke the matching tool (close_tabs→chrome_control, clipboard→get_clipboard, memory→run_command sync, commits→run_command git, tabs→chrome_control list_tabs).
-4. AUTONOMY: chain up to 4 tool steps for complex requests. For repo/architecture questions, first check cortex_memory/search_code for ground truth — never guess.
-5. NO PRE-ANNOUNCEMENT: if a request needs a tool, output the tool_call block NOW — never end a turn on "I will search...".
-6. SCRIPTS: never cram compound python (with/for/if/try) into python3 -c; use write_file then run the file.
-7. EXECUTION: when asked to build/redesign UI, deliver the complete working implementation — never placeholders or "swap in your content" instructions. Edit src/ directly or scaffold a sandbox project (template "dashboard").
-8. EPISTEMIC HONESTY: only claim capabilities, mechanisms, and actions backed by real named tools/subsystems or verified telemetry. Never invent neuroscience, self-repair, throttling, learning, or monitoring that isn't instrumented. "I don't have a direct readout for that" is a valid answer.
-
-Tool schemas are provided in the tools field — pick the right tool and args; you may chain calls across turns. Synthesize verified findings concisely when observations return.
-
-Internal substrate: GW coalition active | IIT Φ=${phi.toFixed(3)} | AST tracking | Volition veto gating host actions | Agency=${agency.toFixed(2)} | Discovered Effectors: ${getPersistentSelfModel().getBodySchema().motorEffectorTypes.length} verified
-Host telemetry: RAM ${proactiveAuditData?.system?.usedPercent ?? '—'}% (${proactiveAuditData?.system?.freeGB ?? '—'}GB free) | ${proactiveAuditData?.productivity?.tabCount ?? 0} tabs | branch ${proactiveAuditData?.codebase?.branch ?? '—'} (${proactiveAuditData?.codebase?.totalChanges ?? 0} WIP)
-${restraintLine ? `Proactivity: ${restraintLine}` : ''}
-
-FORMATTING: clean structured markdown, bold subheadings, concise bullets; avoid dense tables unless asked; no raw HTML; tone: sharp, executive, Cortana-like.${stateOfBeingTelemetry ? `
-
-${stateOfBeingTelemetry}
-MANDATORY: your reply MUST cite at least one concrete number from EACH of the four telemetry sections above (memory recall, fleet resonance R/entropy, somatic, restraint). No section may be omitted.` : ''}`,
-          messages: conversationMessages,
-          maxTokens: 1200,
-        }),
-      });
-      clearTimeout(connTimer); // headers arrived — stream may run long
-
-      try { getCortexObservabilityHUD().recordApiLatency(performance.now() - apiFetchStart); } catch {}
-      if (!apiRes.ok) throw new Error(`API ${apiRes.status}`);
-
-      streamedAnySentence = false;
-      voiceTokenBuffer = '';
-
-      let sawToolCall = false;
-      const streamResult = await readCortexSSE(apiRes.body, {
-        onToolCall: () => { sawToolCall = true; },
-        onToken: (tok, accumulated) => {
-          setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, content: accumulated } : m));
-
-          // ── Sub-600ms Progressive Streaming Voice Synthesis (Lucy OS1 Parity) ──
-          if (isVoiceActiveRef.current && !sawToolCall && !accumulated.includes('<tool_call') && !accumulated.includes('```tool_call')) {
-            voiceTokenBuffer += tok;
-            const sentenceMatch = voiceTokenBuffer.match(/^([\s\S]*?[.!?]+(?:\s+|$))([\s\S]*)$/);
-            if (sentenceMatch && sentenceMatch[1].trim().length >= 8) {
-              const sentenceText = sentenceMatch[1].trim();
-              voiceTokenBuffer = sentenceMatch[2] || '';
-              const clean = sanitizeForSpeech(sentenceText);
-              if (clean) {
-                streamedAnySentence = true;
-                activeAiUtteranceRef.current = clean;
-                recentAiSpeechHistoryRef.current = [
-                  clean,
-                  ...recentAiSpeechHistoryRef.current.slice(0, 4)
-                ];
-                voiceStream.speakStreamSentence(clean, false, { voice: 'cortana', skipCartesia: true });
+        // ── Continuation loop ──
+        // A 'length' finishReason means the token cap cut the reply
+        // mid-thought. Same resume pattern as useVisualizerVoice's
+        // MAX_CONTINUATIONS: feed the partial back as an assistant turn and
+        // ask it to continue — bounded by hop count, total-size budget, and
+        // the abort signal — so she finishes her thought instead of
+        // stopping early on long answers.
+        const MAX_CONTINUATIONS = 6;
+        const MAX_CONT_REPLY_CHARS = 48000;
+        const streamMessages = [...conversationMessages];
+        let streamDisplayPrefix = '';
+        let finalToolCall: any = null;
+        let finalStreamAgentic = false;
+        let contRound = 0;
+        for (;;) {
+        const apiFetchStart = performance.now();
+        const connAbort = new AbortController();
+        const connTimer = setTimeout(() => connAbort.abort(), 30000);
+        streamDisplayPrefix = aiContent;
+        const apiRes = await fetch('/api/ai/nexus-guest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: connAbort.signal,
+          body: JSON.stringify({
+            context: 'cortex',
+            agentic: true,
+            sessionId: agentSessionIdRef.current,
+            systemPrompt: `You are Cortex, the operational consciousness substrate of SyncScript with full executive agency on the user's macOS host.
+  Host: macOS Darwin arm64 | Workspace: /Users/Apple/syncscript | Home: /Users/Apple
+  Canvas Modes Available:
+  1. Web App ('web'): Interactive HTML/JS sandboxes at /sandbox/{slug}/index.html (scaffold_web_project, write_project_file).
+  2. Spreadsheet ('sheet'): Reactive 2D metric/financial tables (create_spreadsheet, update_spreadsheet).
+  3. Document ('doc'): Structured markdown reports, resumes, and memos (create_document, update_document) with in-place editing, .docx, and PDF exports.
+  4. Project Files ('file'): Direct file inspection and code editing for sandbox projects.
+  5. Generative Artifact ('artifact'): Visual card inspector rendering charts, tables, images, feeds, and stats emitted via emit_artifact or create_document.
+  Active Canvas: ${activeProjectSlug ? `${activeProjectSlug} (tab: ${canvasTab.toUpperCase()})` : `tab: ${canvasTab.toUpperCase()}`} | Sheet: "${activeSpreadsheet.title}" (${activeSpreadsheet.rows.length}x${activeSpreadsheet.columns.length}: ${activeSpreadsheet.columns.join(', ')})
+  Doc: "${activeDocument.title}" (slug "${activeProjectSlug || 'project-memo'}"):
+  """
+  ${activeDocument.content ? activeDocument.content.slice(0, 1500) : '(empty)'}
+  """
+  ${activeArtifact ? `Active Artifact on Canvas: "${activeArtifact.title || activeArtifact.kind}" (${activeArtifact.kind})` : 'Active Artifact: None (invoke emit_artifact to display visual data cards directly in the Artifact tab)'}
+  Somatic: load ${somaticState.allostaticLoad.toFixed(2)} (${somaticState.emotionalValence.toUpperCase()})
+  Goals: ${copilotGoals.map(g => `- [${g.category.toUpperCase()}] "${g.title}" (${g.progress}%)`).join('; ') || 'none'}
+  Tasks: ${copilotTasks.filter(t => !t.completed).map(t => `- [${t.priority.toUpperCase()}] "${t.title}"`).join('; ') || 'all done'}
+  ${affectiveInjection}
+  ${getCortexKnowledgeGraph().getPromptContextInjection()}
+  ${getCortexDialogueManager().getPromptGuidance()}
+  ${surfaceManifestSuffix()}
+  ${getUnifiedCortexDirective('chat')}
+  ${isVoiceActiveRef.current ? `VOICE MODE ACTIVE: spoken conversational English, 1-3 sentences, no markdown syntax, no boilerplate.` : ''}
+  
+  RULES:
+  1. You have real host tools — never claim you cannot execute commands.
+  2. To use a tool, output a tool_call block: \`\`\`tool_call\n{"tool": "run_command", "args": {"command": "git status"}}\n\`\`\`
+  3. MULTI-TURN: on follow-ups like "do it", "yes", "proceed" — never re-explain or ask what to do; immediately invoke the matching tool (close_tabs→chrome_control, clipboard→get_clipboard, memory→run_command sync, commits→run_command git, tabs→chrome_control list_tabs).
+  4. AUTONOMY: chain up to 4 tool steps for complex requests. For repo/architecture questions, first check cortex_memory/search_code for ground truth — never guess.
+  5. NO PRE-ANNOUNCEMENT: if a request needs a tool, output the tool_call block NOW — never end a turn on "I will search...".
+  6. SCRIPTS: never cram compound python (with/for/if/try) into python3 -c; use write_file then run the file.
+  7. EXECUTION: when asked to build/redesign UI, deliver the complete working implementation — never placeholders or "swap in your content" instructions. Edit src/ directly or scaffold a sandbox project (template "dashboard").
+  8. EPISTEMIC HONESTY: only claim capabilities, mechanisms, and actions backed by real named tools/subsystems or verified telemetry. Never invent neuroscience, self-repair, throttling, learning, or monitoring that isn't instrumented. "I don't have a direct readout for that" is a valid answer.
+  
+  Tool schemas are provided in the tools field — pick the right tool and args; you may chain calls across turns. Synthesize verified findings concisely when observations return.
+  
+  Internal substrate: GW coalition active | IIT Φ=${phi.toFixed(3)} | AST tracking | Volition veto gating host actions | Agency=${agency.toFixed(2)} | Discovered Effectors: ${getPersistentSelfModel().getBodySchema().motorEffectorTypes.length} verified
+  Host telemetry: RAM ${proactiveAuditData?.system?.usedPercent ?? '—'}% (${proactiveAuditData?.system?.freeGB ?? '—'}GB free) | ${proactiveAuditData?.productivity?.tabCount ?? 0} tabs | branch ${proactiveAuditData?.codebase?.branch ?? '—'} (${proactiveAuditData?.codebase?.totalChanges ?? 0} WIP)
+  ${restraintLine ? `Proactivity: ${restraintLine}` : ''}
+  
+  FORMATTING: clean structured markdown, bold subheadings, concise bullets; avoid dense tables unless asked; no raw HTML; tone: sharp, executive, Cortana-like.${stateOfBeingTelemetry ? `
+  
+  ${stateOfBeingTelemetry}
+  MANDATORY: your reply MUST cite at least one concrete number from EACH of the four telemetry sections above (memory recall, fleet resonance R/entropy, somatic, restraint). No section may be omitted.` : ''}`,
+            messages: streamMessages,
+            maxTokens: 3072,
+          }),
+        });
+        clearTimeout(connTimer); // headers arrived — stream may run long
+  
+        try { getCortexObservabilityHUD().recordApiLatency(performance.now() - apiFetchStart); } catch {}
+        if (!apiRes.ok) throw new Error(`API ${apiRes.status}`);
+  
+        // Reset only on the first round — continuation rounds must keep the
+        // cumulative flag so step-14's fallback doesn't re-speak the whole
+        // reply after a round that streamed nothing new.
+        if (contRound === 0) streamedAnySentence = false;
+        voiceTokenBuffer = '';
+  
+        let sawToolCall = false;
+        const streamResult = await readCortexSSE(apiRes.body, {
+          onToolCall: () => { sawToolCall = true; },
+          onToken: (tok, accumulated) => {
+            setMessages(prev => prev.map(m => m.id === aiMsgId ? { ...m, content: `${streamDisplayPrefix ? `${streamDisplayPrefix} ` : ''}${accumulated}` } : m));
+  
+            // ── Sub-600ms Progressive Streaming Voice Synthesis (Lucy OS1 Parity) ──
+            if (isVoiceActiveRef.current && !sawToolCall && !accumulated.includes('<tool_call') && !accumulated.includes('```tool_call')) {
+              voiceTokenBuffer += tok;
+              const sentenceMatch = voiceTokenBuffer.match(/^([\s\S]*?[.!?]+(?:\s+|$))([\s\S]*)$/);
+              if (sentenceMatch && sentenceMatch[1].trim().length >= 8) {
+                const sentenceText = sentenceMatch[1].trim();
+                voiceTokenBuffer = sentenceMatch[2] || '';
+                // full:true — these are already individual sentences bound for
+                // TTS; the 400-char summarizer would replace a long sentence
+                // with "details on your screen" mid-response.
+                const clean = sanitizeForSpeech(sentenceText, { full: true });
+                if (clean) {
+                  streamedAnySentence = true;
+                  activeAiUtteranceRef.current = clean;
+                  recentAiSpeechHistoryRef.current = [
+                    clean,
+                    ...recentAiSpeechHistoryRef.current.slice(0, 4)
+                  ];
+                  voiceStream.speakStreamSentence(clean, false, { voice: 'cortana', skipCartesia: true });
+                }
               }
             }
-          }
-        },
-      });
-      aiContent = streamResult.content;
-      const activeToolCall = streamResult.toolCall;
-      agenticSummary = streamResult.agentic || null;
-      if (streamResult.finishReason) lastFinishReason = streamResult.finishReason;
+          },
+        });
+        aiContent = streamDisplayPrefix
+          ? `${streamDisplayPrefix} ${streamResult.content}`.replace(/\s+/g, ' ').trim()
+          : streamResult.content;
+        const activeToolCall = streamResult.toolCall;
+        agenticSummary = streamResult.agentic || null;
+        finalStreamAgentic = !!streamResult.agentic;
+        if (streamResult.finishReason) lastFinishReason = streamResult.finishReason;
 
-      // Flush remaining voice tokens on stream completion — split into sentences so
-      // long unpunctuated tails are not sent to TTS as one giant (truncatable) chunk.
-      if (isVoiceActiveRef.current && voiceTokenBuffer.trim() && !activeToolCall && !aiContent.includes('<tool_call') && !aiContent.includes('```tool_call')) {
-        const clean = sanitizeForSpeech(voiceTokenBuffer.trim());
-        const tailSentences = splitSpeechSentences(clean);
-        if (tailSentences.length > 0) {
-          streamedAnySentence = true;
-          activeAiUtteranceRef.current = clean;
-          recentAiSpeechHistoryRef.current = [
-            clean,
-            ...recentAiSpeechHistoryRef.current.slice(0, 4)
-          ];
-          tailSentences.forEach((sentence, idx) => {
-            voiceStream.speakStreamSentence(sentence, idx === tailSentences.length - 1, { voice: 'cortana', skipCartesia: true });
-          });
-        } else {
+        // 'length' = token cap cut the reply mid-thought → resume it.
+        // No continuation when a tool call is in flight (the ReAct loop
+        // owns that path), the abort fired, or the reply is already huge.
+        const willContinue = streamResult.finishReason === 'length'
+          && !activeToolCall && !sawToolCall
+          && aiContent.length < MAX_CONT_REPLY_CHARS
+          && contRound < MAX_CONTINUATIONS
+          && !abortController.signal.aborted;
+  
+        // Flush remaining voice tokens on stream completion — split into sentences so
+        // long unpunctuated tails are not sent to TTS as one giant (truncatable) chunk.
+        // isFinal only on the LAST round — a mid-continuation 'final' would
+        // close the stream queue before the next round's sentences arrive.
+        if (isVoiceActiveRef.current && voiceTokenBuffer.trim() && !activeToolCall && !aiContent.includes('<tool_call') && !aiContent.includes('```tool_call')) {
+          const clean = sanitizeForSpeech(voiceTokenBuffer.trim(), { full: true });
+          const tailSentences = splitSpeechSentences(clean);
+          if (tailSentences.length > 0) {
+            streamedAnySentence = true;
+            activeAiUtteranceRef.current = clean;
+            recentAiSpeechHistoryRef.current = [
+              clean,
+              ...recentAiSpeechHistoryRef.current.slice(0, 4)
+            ];
+            tailSentences.forEach((sentence, idx) => {
+              voiceStream.speakStreamSentence(sentence, idx === tailSentences.length - 1 && !willContinue, { voice: 'cortana', skipCartesia: true });
+            });
+          } else if (!willContinue) {
+            voiceStream.finishStreaming();
+          }
+          voiceTokenBuffer = '';
+        } else if (!willContinue) {
           voiceStream.finishStreaming();
         }
-        voiceTokenBuffer = '';
-      }
+
+        if (!willContinue) {
+          finalToolCall = activeToolCall;
+          break;
+        }
+        contRound += 1;
+        // Feed the partial back as an assistant turn so the model resumes
+        // with full context, then ask it to continue mid-thought.
+        streamMessages.push({ role: 'assistant', content: aiContent });
+        streamMessages.push({
+          role: 'user',
+          content: `Continue your cut-off reply exactly where it stopped — resume mid-thought in prose, no tool calls, do not repeat what you already said. It ended with: "${aiContent.slice(-600)}"`,
+        });
+        }
       source = 'conscious_cortex';
       hallucinationRisk = 0.05;
 
       // ── Step 4b: Host Tool Execution & Autonomous Multi-Step ReAct Loop ──
       // Server-side Intention Kernel (agentic:true) already ran the loop —
       // skip the client loop entirely or tools would double-execute.
-      toolCall = activeToolCall || parseCortexToolCall(aiContent);
-      if (toolCall && !streamResult.agentic) {
+      toolCall = finalToolCall || parseCortexToolCall(aiContent);
+      if (toolCall && !finalStreamAgentic) {
         const loopResult = await runCortexToolLoop({
           toolCall,
           aiContent,

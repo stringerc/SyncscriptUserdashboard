@@ -190,9 +190,17 @@ export async function fetchKokoroBufferForNexusSegment(
             break;
           }
           const errData = (await response.json().catch(() => ({}))) as { code?: string };
-          if (errData.code === 'NO_TTS_URL' || errData.code === 'UNREACHABLE') {
+          // Only NO_TTS_URL means "no upstream configured" — safe to disable
+          // for the session. UNREACHABLE is returned for ANY caught error
+          // (transient pocket restart, tunnel blip), so disabling on it
+          // permanently skipped the neural chain mid-session and flipped
+          // every later sentence to cold Kokoro/browser voice.
+          if (errData.code === 'NO_TTS_URL') {
             disableTtsProxyForSession();
             break;
+          }
+          if (errData.code === 'UNREACHABLE') {
+            break; // try next voice candidate / direct origin instead
           }
           if (isVoiceOrClientError(response.status)) {
             break;

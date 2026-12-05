@@ -283,10 +283,20 @@ export function formatAIResponseForVoice(response: string): string {
     .replace(/\d+\.\s/g, '') // Remove numbered list markers
     .trim();
 
-  // Limit length for voice (long responses are bad for voice UX)
-  if (voiceText.length > 600) {
+  // Bound length for voice — but ONLY as a pathological-case guard, never
+  // a mid-thought slicer. The old 600-char / 5-sentence cap cut long
+  // replies off mid-sentence (the "she stops early" bug). ~2000 chars is
+  // roughly a minute of speech; beyond that the response genuinely is too
+  // long for voice and gets trimmed at a sentence boundary.
+  if (voiceText.length > 2000) {
     const sentences = voiceText.split(/[.!?]+/).filter(s => s.trim());
-    voiceText = sentences.slice(0, 5).join('. ').trim();
+    let kept = '';
+    for (const s of sentences.slice(0, 12)) {
+      const candidate = (kept + ' ' + s).trim();
+      if (candidate.length > 1900) break;
+      kept = candidate;
+    }
+    voiceText = (kept || sentences.slice(0, 3).join('. ')).trim();
     if (!voiceText.endsWith('.') && !voiceText.endsWith('!') && !voiceText.endsWith('?')) {
       voiceText += '.';
     }

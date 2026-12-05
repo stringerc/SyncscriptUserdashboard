@@ -428,7 +428,13 @@ class ProgressivePlayer {
       try { audio = await decoded; } catch { /* swallow */ }
       if (!audio || this.aborted) { this.segmentDone(); return; }
 
-      await this.ctx.resume().catch(() => {});
+      // Suspended contexts never advance currentTime — bound the resume
+      // and skip the segment when it can't run (caller falls back).
+      await Promise.race([
+        this.ctx.resume().catch(() => {}),
+        new Promise((r) => setTimeout(r, 800)),
+      ]);
+      if (this.ctx.state !== 'running') { this.segmentDone(); return; }
 
       if (!this.firstPlayFired) {
         this.firstPlayFired = true;
@@ -1165,7 +1171,20 @@ export function NexusVoiceCallProvider({ children }: { children: ReactNode }) {
       let nexusMsgAdded = false;
       let canRevealText = false;
       let processingCleared = false;
-      let ttsFetchChain: Promise<unknown> = Promise.resolve();
+      // Bounded TTS prefetch: the old ttsFetchChain serialized EVERY fetch,
+      // leaving a full synthesis gap between sentences; unbounded bursts
+      // triggered upstream 504s. A 2-deep window keeps audio buffered ahead
+      // of playback without the burst.
+      let ttsInflight = 0;
+      const ttsWaiters: Array<() => void> = [];
+      const acquireTts = async () => {
+        while (ttsInflight >= 2) await new Promise<void>((r) => ttsWaiters.push(r));
+        ttsInflight += 1;
+      };
+      const releaseTts = () => {
+        ttsInflight = Math.max(0, ttsInflight - 1);
+        ttsWaiters.shift()?.();
+      };
 
       const showNexusText = (text: string) => {
         const display = cleanForDisplay(text);
@@ -1195,9 +1214,14 @@ export function NexusVoiceCallProvider({ children }: { children: ReactNode }) {
         const styleProfile =
           assistantTurnsRef.current < FUTURE_WARM_TURNS ? FUTURE_GUIDE_PROFILE : FUTURE_BALANCED_PROFILE;
         const seg = toProsodySegmentWithProfile(sentence, styleProfile);
-        // Queue TTS fetches to avoid burst-parallel requests that can trigger 504s upstream.
-        const queued = ttsFetchChain.then(() => fetchTTSBuffer(seg, ac.signal));
-        ttsFetchChain = queued.then(() => undefined, () => undefined);
+        const queued = (async () => {
+          await acquireTts();
+          try {
+            return await fetchTTSBuffer(seg, ac.signal);
+          } finally {
+            releaseTts();
+          }
+        })();
         player.feed(queued);
       };
 

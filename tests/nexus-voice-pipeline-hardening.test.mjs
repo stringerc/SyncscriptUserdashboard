@@ -14,7 +14,7 @@ test('Nexus voice: AudioContext resume + Kokoro direct fallback (no browser Spee
   const ctx = read('src/contexts/NexusVoiceCallContext.tsx');
   const markers = [
     'didAudioPlay()',
-    'await this.ctx.resume()',
+    'this.ctx.resume()',
     'await ctx.resume()',
     'ttsVoiceCandidates',
     'fetchDirectKokoroBuffer',

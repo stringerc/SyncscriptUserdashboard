@@ -4624,17 +4624,9 @@ function apiProxyPlugin(): Plugin {
           { name: 'voicestudio-tts', url: voiceStudioUrl ? `${voiceStudioUrl}/v1/models` : 'http://127.0.0.1:3900/v1/models' },
           { name: 'ollama-brain', url: 'http://127.0.0.1:11434/api/tags' },
           { name: 'free-claude-code', url: 'http://127.0.0.1:8082/health' },
-          // Pocket TTS (:8911) serves the `cortana` conversational voice.
-          // A bare health ping doesn't load synthesis weights — a tiny real
-          // POST does, so the first voice turn doesn't pay a multi-second
-          // cold start. 10-min cadence keeps it resident at negligible cost.
-          ...(cortanaPocketUrl ? [{
-            name: 'cortana-pocket-tts',
-            url: `${cortanaPocketUrl}/tts`,
-            method: 'POST' as const,
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-            body: 'text=hi',
-          }] : []),
+          // Pocket TTS warm moved below the generic loop — the /tts API
+          // wants multipart FormData, not urlencoded (the old body was
+          // rejected, so weights silently went cold every 10 min).
         ];
 
         for (const target of targets) {
@@ -4663,6 +4655,49 @@ function apiProxyPlugin(): Plugin {
             };
           }
         }
+
+        // Pocket TTS warm — real synthesis pings so weights stay resident.
+        // :8911 serves plain `cortana`; :8912 serves the emotion personas.
+        // The emotion warm sends voice_url for the `warm` embedding so the
+        // safetensors file is loaded too, not just the base model — that
+        // file fetch + embed load is the expensive cold-start path.
+        const warmPocket = async (name: string, base: string, voiceUrl?: string) => {
+          if (!base) return;
+          const t0 = performance.now();
+          try {
+            recordConnectionAudit(`${base}/tts`, '/api/cortex/daemon/keep-warm', 'POST');
+            const fd = new FormData();
+            fd.append('text', 'Ready.');
+            if (voiceUrl) fd.append('voice_url', voiceUrl);
+            const res = await fetch(`${base}/tts`, {
+              method: 'POST',
+              body: fd,
+              signal: AbortSignal.timeout(20_000),
+            });
+            // Drain the body — pocket streams the WAV; an unread body can
+            // leave the worker mid-generation.
+            await res.arrayBuffer().catch(() => {});
+            keepWarmRegistry.services[name] = {
+              lastPing: Date.now(),
+              ok: res.ok,
+              latencyMs: Math.round(performance.now() - t0),
+            };
+          } catch (err: any) {
+            keepWarmRegistry.services[name] = {
+              lastPing: Date.now(),
+              ok: false,
+              latencyMs: Math.round(performance.now() - t0),
+              error: err.name === 'TimeoutError' ? 'Timeout' : err.message || 'Offline',
+            };
+          }
+        };
+        const warmPort = process.env.PORT ? parseInt(process.env.PORT, 10) : 5173;
+        await warmPocket('cortana-pocket-tts', cortanaPocketUrl);
+        await warmPocket(
+          'cortana-emotion-pocket-tts',
+          cortanaEmotionUrl,
+          `http://127.0.0.1:${warmPort}/api/cortex/voice-file/cortana_warm.safetensors`,
+        );
 
         // Dead-man's-switch: HEALTHCHECKS_PING_URL points at a healthchecks.io
         // (or compatible) check. Success pings the base URL every cadence;

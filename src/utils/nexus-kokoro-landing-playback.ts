@@ -110,7 +110,18 @@ class NexusLandingProgressivePlayer {
         return;
       }
 
-      await this.ctx.resume().catch(() => {});
+      // A suspended AudioContext never advances currentTime — scheduled
+      // sources would never fire onended and waitUntilDone hangs until
+      // abort. Bound the resume and bail to the caller's fallback when
+      // the context can't run (proactive speech with no recent gesture).
+      await Promise.race([
+        this.ctx.resume().catch(() => {}),
+        new Promise((r) => setTimeout(r, 800)),
+      ]);
+      if (this.ctx.state !== 'running') {
+        this.segmentDone();
+        return;
+      }
 
       if (!this.firstPlayFired) {
         this.firstPlayFired = true;
@@ -197,9 +208,35 @@ export async function playNexusLandingKokoroTTS(
 
   const player = new NexusLandingProgressivePlayer(signal, setTtsOutputLevel);
 
+  // Bounded prefetch: firing every segment's synthesis at once made pocket
+  // serialize N requests internally — the first chunk's TTFB inflated by
+  // the whole queue. A 2-deep window keeps the pipeline fed without the
+  // burst. feed() order still matches segment order, so playback stays
+  // gapless.
+  const MAX_INFLIGHT_FETCHES = 2;
+  let inflightFetches = 0;
+  const fetchWaiters: Array<() => void> = [];
+  const acquireFetchSlot = async () => {
+    while (inflightFetches >= MAX_INFLIGHT_FETCHES) {
+      await new Promise<void>((resolve) => fetchWaiters.push(resolve));
+    }
+    inflightFetches += 1;
+  };
+  const releaseFetchSlot = () => {
+    inflightFetches = Math.max(0, inflightFetches - 1);
+    fetchWaiters.shift()?.();
+  };
+
   for (const seg of segments) {
     if (signal.aborted) break;
-    player.feed(fetchKokoroBufferForNexusSegment(seg, signal));
+    player.feed((async () => {
+      await acquireFetchSlot();
+      try {
+        return await fetchKokoroBufferForNexusSegment(seg, signal);
+      } finally {
+        releaseFetchSlot();
+      }
+    })());
   }
   player.seal();
   await player.waitUntilDone();

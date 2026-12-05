@@ -1478,8 +1478,18 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     const bargeInAllowed = (echoMatchRatio: number, wordCount: number, hasInterrupt: boolean): boolean => {
       if (hasInterrupt) return true; // explicit "stop"-class words always work
       const speechAge = state.speakingSince ? performance.now() - state.speakingSince : Infinity;
-      if (speechAge < 1200) return wordCount >= 4 && echoMatchRatio < 0.15;
-      return wordCount >= 3 && echoMatchRatio < 0.35;
+      // While she is speaking, STT mis-transcriptions of her own voice
+      // produce DIVERGENT tokens (low echoMatchRatio) — the old 3-word /
+      // 0.35 bar let speaker bleed cut her off mid-reply. Tightened:
+      // 4+ words AND near-zero corpus overlap, stricter still in the
+      // first 1.2s where her phonemes are loudest and AGC is settling.
+      if (speechAge < 1200) return wordCount >= 5 && echoMatchRatio < 0.10;
+      return wordCount >= 4 && echoMatchRatio < 0.25;
+    };
+    const logBargeDecision = (text: string, echo: { isEcho: boolean; matchRatio: number }, wordCount: number, interrupt: boolean, allowed: boolean) => {
+      try {
+        console.info(`[barge] ${allowed ? 'ALLOWED' : 'denied'} words=${wordCount} echo=${echo.isEcho} ratio=${echo.matchRatio.toFixed(2)} interrupt=${interrupt} "${text.slice(0, 60).replace(/\s+/g, ' ')}"`);
+      } catch {}
     };
     // Two-tier speech finish window (instant control commands vs 850ms conversational buffer)
     const speechFinishTimerRef = { current: null as any };
@@ -1533,7 +1543,15 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     /** Speak one cleaned sentence through the shared gapless TTS queue. */
     const speakSentence = (text: string, isFinal: boolean, meta = false, thinking = false) => {
       const clean = cleanSpeech(text);
-      if (!clean || cancelled) return;
+      if (!clean || cancelled) {
+        // Drop-reason telemetry: a sentence that cleans to '' vanishes
+        // silently — log it so truncation debugging can distinguish
+        // "model stopped" from "sanitizer ate the sentence".
+        if (!clean && text.trim()) {
+          console.info(`[speech] dropped clean→empty (${cancelled ? 'cancelled' : 'sanitized'}): "${text.slice(0, 60).replace(/\s+/g, ' ')}"`);
+        }
+        return;
+      }
       // Thinking delivery: meta/filler utterances keep hesitation punctuation
       // (… beats) and run ~6% slower — the audible "she's thinking" quality.
       const think = meta || thinking;
@@ -1675,6 +1693,7 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     const speakUnlessEmpty = (s: string, isFinal: boolean) => {
       touchProgress();
       if (!EMPTY_RESPONSE_RE.test(s)) speakSentence(s, isFinal);
+      else console.info('[speech] suppressed EMPTY_RESPONSE marker:', s.slice(0, 60));
     };
     const agenticReply = async (): Promise<string | null> => {
       const signal = turnAbortRef.current?.signal;
@@ -3004,7 +3023,9 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // Cortex is saying — mis-transcribed TTS (names, numbers, accents)
         // produces ≥3 "novel" words and was cutting replies off mid-sentence.
         // Speech-age grace tightens the bar during the first 1.2s.
-        if (aiSpeaking && bargeInAllowed(echo.matchRatio, fw.length, fInterrupt)) {
+        const fAllowed = bargeInAllowed(echo.matchRatio, fw.length, fInterrupt);
+        logBargeDecision(text, echo, fw.length, fInterrupt, fAllowed);
+        if (aiSpeaking && fAllowed) {
           vsRef.current.stopSpeaking();
           state.interruptRequested = true;
           state.wakeBypassUntil = Date.now() + WAKE_BYPASS_MS;
@@ -3203,7 +3224,9 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // cut Cortex off mid-sentence.
         const words = text.split(/\s+/).filter(Boolean);
         const hasInterrupt = words.some((w) => INTERRUPT_COMMANDS.has(w.toLowerCase()));
-        if (aiSpeaking && bargeInAllowed(echo.matchRatio, words.length, hasInterrupt)) {
+        const allowed = bargeInAllowed(echo.matchRatio, words.length, hasInterrupt);
+        logBargeDecision(text, echo, words.length, hasInterrupt, allowed);
+        if (aiSpeaking && allowed) {
           vsRef.current.stopSpeaking();
           state.interruptRequested = true;
           state.wakeBypassUntil = Date.now() + WAKE_BYPASS_MS;

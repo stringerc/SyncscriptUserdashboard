@@ -8,10 +8,17 @@ import { normalizeTechnicalTokensForSpeech } from './tts-lexicon';
 export const NEXUS_LANDING_KOKORO_VOICE_ID = 'cortana';
 
 /** Emotional Cortana personas — cloned from the urgent/vulnerable Halo 2
- *  stem on the second Pocket instance. Per-utterance choices (thinking
- *  fillers, personas); sticky-voice pinning must never leak one into a
- *  normal cortana sentence or vice versa. */
-export const NEXUS_EMOTION_TTS_VOICES = new Set(['cortana_tactical', 'cortana_curious', 'cortana_ce']);
+ *  stem on the second Pocket instance (:8912), plus the tactical/curious/ce
+ *  set on :8911. Per-utterance choices (thinking fillers, personas);
+ *  sticky-voice pinning must never leak one into a normal cortana sentence
+ *  or vice versa. MUST stay in sync with HER_EMOTION_PROSODY in
+ *  vite.config.ts — a missing voice here lets a pinned emotional voice
+ *  leak into plain cortana requests for the 90s sticky window. */
+export const NEXUS_EMOTION_TTS_VOICES = new Set([
+  'cortana_tactical', 'cortana_curious', 'cortana_ce',
+  'cortana_tender', 'cortana_intimate', 'cortana_warm', 'cortana_playful',
+  'cortana_excited', 'cortana_urgent', 'cortana_weary', 'cortana_reflective', 'cortana_calm',
+]);
 
 type SentenceKind = 'exclamation' | 'question' | 'statement';
 

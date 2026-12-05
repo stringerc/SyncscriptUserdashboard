@@ -127,13 +127,21 @@ let ttsWarmupFired = false;
 function warmTtsEngine() {
   if (ttsWarmupFired || typeof fetch !== 'function') return;
   ttsWarmupFired = true;
-  try {
-    void fetch('/api/ai/tts', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ text: 'Ready.', voice: 'cortana', speed: 1.0 }),
-    }).then((r) => r.arrayBuffer()).catch(() => {});
-  } catch { /* warmup is best-effort */ }
+  // Two warm pings: plain cortana (:8911 pocket clone) AND an emotion
+  // persona (:8912 + voice-file embedding). The old single cortana ping
+  // left the emotion path cold — the first emotional utterance paid the
+  // safetensors fetch + embed load on the critical path.
+  const warm = (voice: string) => {
+    try {
+      void fetch('/api/ai/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'Ready.', voice, speed: 1.0 }),
+      }).then((r) => r.arrayBuffer()).catch(() => {});
+    } catch { /* warmup is best-effort */ }
+  };
+  warm('cortana');
+  warm('cortana_warm');
 }
 
 /** Monolithic Kokoro via Vercel proxy with transient 502/503/504 retries (cold ONNX / tunnel blips). */
@@ -239,7 +247,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   const speechArbiter = (arbiterRef.current ??= createSpeechArbiter(`vs-${Math.random().toString(36).slice(2, 10)}`));
   // Set after stopSpeaking is defined; heartbeat 'stolen' triggers it for
   // cross-tab/cross-instance barge-in.
-  const stopSpeakingRef = useRef<() => void>(() => {});
+  const stopSpeakingRef = useRef<(opts?: { preserveQueue?: boolean }) => void>(() => {});
 
   // State
   const [state, setState] = useState<VoiceEngineState>({
@@ -303,6 +311,11 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   const streamEpochRef = useRef<number>(0);
   const streamTtsAbortRef = useRef<AbortController | null>(null);
   const streamFetchesActiveRef = useRef(0);
+  // Stashed unplayed sentences across arbiter-initiated stops — restored
+  // below only if the speech lock is free 1.5s later (false steal).
+  const stashedStreamQueueRef = useRef<StreamSentenceItem[]>([]);
+  const stashRestoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queueRestoreCountRef = useRef(0);
 
   // Gapless stream playback: decoded buffers are scheduled back-to-back on a
   // shared AudioContext (72ms inter-chunk tail trim, same as the landing
@@ -1023,7 +1036,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
           || gaplessSourcesRef.current.size > 0
           || !!activeAudioRef.current;
         if (!alive) { clearInterval(stolenWatch); return; }
-        if (speechArbiter.heartbeat() === 'stolen') stopSpeakingRef.current?.();
+        if (speechArbiter.heartbeat() === 'stolen') stopSpeakingRef.current?.({ preserveQueue: true });
       } catch { clearInterval(stolenWatch); }
     }, 900);
     speechEpochRef.current += 1;
@@ -1276,8 +1289,11 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       }
       analyser.getByteTimeDomainData(data);
       if (speechArbiter.heartbeat() === 'stolen') {
-        // Another surface/tab barged in — yield immediately.
-        stopSpeakingRef.current();
+        // Another surface/tab barged in — yield immediately. Preserve the
+        // queue: if the thief releases fast (false steal), the restore
+        // timer re-queues what wasn't played yet.
+        console.info('[tts-arbiter] speech lock stolen — yielding with queue preserved');
+        stopSpeakingRef.current({ preserveQueue: true });
       }
       let sum = 0;
       for (let i = 0; i < data.length; i++) {
@@ -1390,12 +1406,27 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         streamFetchesActiveRef.current = Math.max(0, streamFetchesActiveRef.current - 1);
       };
       try {
-        const res = await fetch('/api/ai/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: item.text, voice: streamVoiceFor(item.voice || 'cortana'), speed: item.speed || 1.0 }),
-          signal: streamTtsAbortRef.current?.signal,
-        });
+        // Header-phase timeout: the fallback chain can otherwise hold this
+        // fetch pending ~98s (pocket 55s → cortana-render 15s → …) while
+        // isSpeaking is already true = dead air. The timer is cleared the
+        // moment headers arrive; body stalls are covered by the idle
+        // watchdog inside pumpWavToPcm instead, so a legitimately long
+        // synthesis is never killed mid-stream.
+        const headerCtl = new AbortController();
+        const headerTimer = setTimeout(() => headerCtl.abort(), 45_000);
+        let res: Response;
+        try {
+          res = await fetch('/api/ai/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: item.text, voice: streamVoiceFor(item.voice || 'cortana'), speed: item.speed || 1.0 }),
+            signal: streamTtsAbortRef.current
+              ? AbortSignal.any([streamTtsAbortRef.current.signal, headerCtl.signal])
+              : headerCtl.signal,
+          });
+        } finally {
+          clearTimeout(headerTimer);
+        }
         const ct = res.headers.get('content-type') || '';
         if (!res.ok || !res.body || !ct.includes('audio')) {
           release();
@@ -1477,13 +1508,15 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         // a small cushion before each flush so arrival jitter is absorbed
         // into contiguous scheduled blocks. Tail flush after the loop
         // covers whatever remains under the cushion.
-        // First-flush cushion is deliberately small (0.3s): the old 1.0s
-        // hold delayed first audio until a full second of PCM had ARRIVED —
+        // First-flush cushion is deliberately small: a full-second hold
+        // delayed first audio until a full second of PCM had ARRIVED —
         // on cold pocket-tts that's 1.5-3s of dead air after the UI already
         // shows 'speaking', which reads as Cortex cutting out at the
-        // beginning of every reply. 0.3s still smooths burst jitter while
-        // keeping time-to-first-audio under ~600ms.
-        const cushion = scheduled === 0 ? 0.3 : 0.6;
+        // beginning of every reply. 0.45s keeps time-to-first-audio under
+        // ~700ms while absorbing pocket-tts's ~1s burst jitter; steady-state
+        // 0.9s holds enough contiguous PCM to ride out inter-burst holes
+        // without starving the playback clock.
+        const cushion = scheduled === 0 ? 0.45 : 0.9;
         if (pendingSecs < cushion) continue;
         for (const c of pending.splice(0)) scheduleOne(c);
         pendingSecs = 0;
@@ -1534,7 +1567,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     while (streamSentenceQueueRef.current.length > 0) {
       if (streamEpochRef.current !== currentEpoch) break;
       if (speechArbiter.heartbeat() === 'stolen') {
-        stopSpeakingRef.current();
+        stopSpeakingRef.current({ preserveQueue: true });
         break;
       }
       const item = streamSentenceQueueRef.current.shift()!;
@@ -1647,6 +1680,14 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       streamSentenceQueueRef.current = [];
       lastStreamItemRef.current = null;
       streamTtsAbortRef.current = new AbortController();
+      // A fresh stream supersedes any stashed restore — drop it so a
+      // pending timer can't resurrect sentences from a previous turn.
+      stashedStreamQueueRef.current = [];
+      queueRestoreCountRef.current = 0;
+      if (stashRestoreTimerRef.current) {
+        clearTimeout(stashRestoreTimerRef.current);
+        stashRestoreTimerRef.current = null;
+      }
       isSpeakingRef.current = true;
       setIsSpeaking(true);
       setState(prev => ({ ...prev, status: 'speaking' }));
@@ -1710,10 +1751,64 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     }
   }, [speechArbiter]);
 
-  const stopSpeaking = useCallback(() => {
+  const stopSpeaking = useCallback((opts?: { preserveQueue?: boolean }) => {
     speechEpochRef.current += 1;
     streamEpochRef.current += 1;
+    // Preserve unplayed sentences across ARBITER-initiated stops only: a
+    // stolen lock can be a false positive (cross-surface echo, transient
+    // claim), and dropping the queue truncates her reply mid-thought. The
+    // restore timer re-queues them only if the lock is free 1.5s later —
+    // a real barge-in holder keeps it and the stash is discarded. Explicit
+        // stops (stop button, new typed turn, watchdog) pass no flag and
+        // drop the queue exactly as before.
+    const dropped = streamSentenceQueueRef.current;
     streamSentenceQueueRef.current = [];
+    if (dropped.length > 0) {
+      console.info(`[tts-queue] stopSpeaking ${opts?.preserveQueue ? 'stashed' : 'dropped'} ${dropped.length} unplayed sentence(s)${opts?.preserveQueue ? ' (arbiter steal — restore pending)' : ' (explicit stop)'}`);
+    }
+    if (opts?.preserveQueue && dropped.length > 0) {
+      stashedStreamQueueRef.current = dropped.slice(0, 6);
+      if (stashRestoreTimerRef.current) clearTimeout(stashRestoreTimerRef.current);
+      stashRestoreTimerRef.current = setTimeout(() => {
+        stashRestoreTimerRef.current = null;
+        const stash = stashedStreamQueueRef.current;
+        stashedStreamQueueRef.current = [];
+        if (!stash.length) return;
+        if (isSpeakingRef.current || streamSentenceQueueRef.current.length > 0) return;
+        if (queueRestoreCountRef.current >= 2) {
+          console.info(`[tts-queue] stash discarded — restore budget exhausted (${stash.length} sentences)`);
+          return;
+        }
+        if (!speechArbiter.tryClaim()) {
+          console.info(`[tts-queue] stash discarded — lock still held by barge-in owner (${stash.length} sentences)`);
+          return;
+        }
+        queueRestoreCountRef.current += 1;
+        console.info(`[tts-queue] false-steal restore — re-queued ${stash.length} sentence(s)`);
+        streamEpochRef.current += 1;
+        streamTtsAbortRef.current = new AbortController();
+        for (const item of stash) {
+          // In-flight fetches died with the old abort controller — clear
+          // the promises so prefetch re-issues them (the server TTS cache
+          // makes the refetch cheap).
+          item.streamPromise = undefined;
+          item.fetchPromise = undefined;
+          item.queuedAt = Date.now();
+          streamSentenceQueueRef.current.push(item);
+        }
+        isSpeakingRef.current = true;
+        setIsSpeaking(true);
+        setState(prev => ({ ...prev, status: 'speaking' }));
+        onStatusChangeRef.current?.('speaking');
+        void drainStreamQueue();
+      }, 1500);
+    } else {
+      stashedStreamQueueRef.current = [];
+      if (stashRestoreTimerRef.current) {
+        clearTimeout(stashRestoreTimerRef.current);
+        stashRestoreTimerRef.current = null;
+      }
+    }
     isDrainingStreamRef.current = false;
     if (inFlightFetchAbortRef.current) {
       inFlightFetchAbortRef.current.abort();
@@ -1756,7 +1851,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       onStatusChangeRef.current?.('idle');
     }
     speechArbiter.release();
-  }, [cleanupTtsAnalyzer, state.status, speechArbiter]);
+  }, [cleanupTtsAnalyzer, state.status, speechArbiter, drainStreamQueue]);
   stopSpeakingRef.current = stopSpeaking;
 
   // ==========================================================================
