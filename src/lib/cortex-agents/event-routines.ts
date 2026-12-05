@@ -25,9 +25,14 @@ import {
   type ContextSource,
 } from './context-aggregator';
 import { attachContextPassport, createContextPassport } from './context-passport';
+import { parseLegalOrActionSignal, triageSignalToGoalAndPlan } from './signal-triage';
 
-const STATE_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
-const FILE = path.join(STATE_DIR, 'event-routines.json');
+function getStateDir(): string {
+  return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+}
+function getRulesFile(): string {
+  return path.join(getStateDir(), 'event-routines.json');
+}
 const MAX_RULES = 50;
 const MAX_FIRED_KEYS = 500;
 const DEFAULT_COOLDOWN_MS = 30 * 60_000;
@@ -71,14 +76,14 @@ interface RulesFile {
 
 function load(): RulesFile {
   try {
-    const j = JSON.parse(fs.readFileSync(FILE, 'utf8'));
+    const j = JSON.parse(fs.readFileSync(getRulesFile(), 'utf8'));
     return { rules: Array.isArray(j?.rules) ? j.rules : [], firedKeys: Array.isArray(j?.firedKeys) ? j.firedKeys : [] };
   } catch { return { rules: [], firedKeys: [] }; }
 }
 function save(f: RulesFile) {
   try {
-    fs.mkdirSync(STATE_DIR, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify({ rules: f.rules.slice(-MAX_RULES), firedKeys: f.firedKeys.slice(-MAX_FIRED_KEYS) }, null, 1));
+    fs.mkdirSync(getStateDir(), { recursive: true });
+    fs.writeFileSync(getRulesFile(), JSON.stringify({ rules: f.rules.slice(-MAX_RULES), firedKeys: f.firedKeys.slice(-MAX_FIRED_KEYS) }, null, 1));
   } catch {}
 }
 
@@ -146,12 +151,14 @@ const TEMPORAL_DRIFT_RE = /(calendar|gcal|meeting|schedule|commitment|deadline|t
 
 /** Fire matching rules for a batch of events. Returns dispatch results —
  *  submitTask dedupes/budgets, so a flood can't hurt the fleet. */
-export function fireEventRoutines(runtime: AgentRuntime, events: IncomingEvent[]): { fired: number; driftInvalidated: number; tasks: { rule: string; agentId: string; taskId?: string; error?: string }[] } {
-  if (!events.length) return { fired: 0, driftInvalidated: 0, tasks: [] };
+export function fireEventRoutines(runtime: AgentRuntime, events: IncomingEvent[]): { fired: number; driftInvalidated: number; triaged: number; tasks: { rule: string; agentId: string; taskId?: string; error?: string }[] } {
+  if (!events.length) return { fired: 0, driftInvalidated: 0, triaged: 0, tasks: [] };
 
-  // Automatic Temporal Drift Detection: purge stale temporal cache entries
-  // whenever calendar, commitment, or schedule changes arrive via radar/webhook.
+  // Automatic Temporal Drift Detection & Autonomous Signal-to-Goal Triage:
+  // purge stale temporal cache on calendar shifts AND auto-spawn goals+DAGs
+  // when high-signal legal motions or urgent action items arrive via email/SMS.
   let driftInvalidated = 0;
+  let triaged = 0;
   for (const ev of events) {
     const sig = `${ev.source || ''} ${ev.type || ''} ${ev.title || ''}`;
     if (TEMPORAL_DRIFT_RE.test(sig)) {
@@ -168,6 +175,24 @@ export function fireEventRoutines(runtime: AgentRuntime, events: IncomingEvent[]
           reason: `webhook:${ev.source}:${ev.type}`,
         }).invalidated;
       }
+    }
+
+    const parsed = parseLegalOrActionSignal({
+      source: ev.source,
+      ref: ev.ref,
+      from: ev.from,
+      title: ev.title,
+      text: ev.text,
+    });
+    if (parsed.isLegalMotion || (parsed.isActionable && (parsed.urgency === 'critical' || parsed.urgency === 'high'))) {
+      triaged++;
+      triageSignalToGoalAndPlan({
+        source: ev.source,
+        ref: ev.ref,
+        from: ev.from,
+        subject: ev.title,
+        text: ev.text,
+      }, { runtime }).catch(() => {});
     }
   }
 
@@ -238,7 +263,7 @@ export function fireEventRoutines(runtime: AgentRuntime, events: IncomingEvent[]
     }
   }
   if (dirty) save(f);
-  return { fired: tasks.filter((t) => t.taskId).length, driftInvalidated, tasks };
+  return { fired: tasks.filter((t) => t.taskId).length, driftInvalidated, triaged, tasks };
 }
 
 /** Map radar LifeEvents into the generic event shape. LifeEvent fields:

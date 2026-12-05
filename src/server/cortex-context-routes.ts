@@ -35,6 +35,10 @@ import {
 import { getPassportTelemetry, recoverEmergencyContext, flushContextTelemetry } from '../lib/cortex-agents/context-passport';
 import { readEvents } from '../lib/cortex-agents/eventlog';
 import { recallCortexMemory } from '../lib/cortex-memory';
+import { compileDailyMission, getAutonomousShiftWindow, loadDailyMission } from '../lib/cortex-agents/daily-mission';
+import { triageSignalToGoalAndPlan } from '../lib/cortex-agents/signal-triage';
+import { compileEveningPresentation, loadEveningPresentation } from '../lib/cortex-agents/evening-presentation';
+import { listPlans } from '../lib/cortex-agents/plan';
 
 interface Deps {
   setCortexCors: (req: any, res: any) => boolean;
@@ -226,6 +230,133 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
         Promise.resolve(meta.runMetaArchitecture()),
       ]);
       sendJson(res, 200, { dream, plasticity });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // GET /api/cortex/daily/mission — current Daily Goal, Tasks DAG, & 8am-6pm autonomous shift state
+  server.middlewares.use('/api/cortex/daily/mission', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'GET only' });
+    try {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const dayKey = url.searchParams.get('dayKey') || undefined;
+      const autocompile = url.searchParams.get('autocompile') === '1';
+      let mission = loadDailyMission(dayKey);
+      if (!mission && autocompile) {
+        mission = await compileDailyMission();
+      }
+      const plan = mission?.planId ? listPlans().find((p) => p.id === mission!.planId) : null;
+      sendJson(res, 200, {
+        ok: true,
+        shift: getAutonomousShiftWindow(),
+        mission,
+        plan,
+      });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/daily/compile — compile or refresh today's Daily North-Star Goal & plan DAG
+  server.middlewares.use('/api/cortex/daily/compile', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      const mission = await compileDailyMission({
+        force: parsed?.force !== false,
+        focus: typeof parsed?.focus === 'string' ? parsed.focus : undefined,
+        researchTopic: typeof parsed?.researchTopic === 'string' ? parsed.researchTopic : undefined,
+        externalSignals: Array.isArray(parsed?.externalSignals) ? parsed.externalSignals : undefined,
+      });
+      sendJson(res, 200, { ok: true, shift: getAutonomousShiftWindow(), mission });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/daily/triage — open Gmail thread (optional) + read PDF + create sub-goal & plan DAG
+  server.middlewares.use('/api/cortex/daily/triage', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      let payload = {
+        source: String(parsed?.source || 'email'),
+        ref: typeof parsed?.ref === 'string' ? parsed.ref : undefined,
+        from: typeof parsed?.from === 'string' ? parsed.from : undefined,
+        subject: typeof parsed?.subject === 'string' ? parsed.subject : undefined,
+        title: typeof parsed?.title === 'string' ? parsed.title : undefined,
+        body: typeof parsed?.body === 'string' ? parsed.body : undefined,
+        text: typeof parsed?.text === 'string' ? parsed.text : undefined,
+        attachments: Array.isArray(parsed?.attachments) ? parsed.attachments : undefined,
+        attachmentPaths: Array.isArray(parsed?.attachmentPaths) ? parsed.attachmentPaths : undefined,
+      };
+      if (parsed?.openGmailQuery && !payload.body) {
+        const gmailScript = await import('../../scripts/cortex-gmail-live.mjs');
+        const liveThread = await gmailScript.openGmailThreadAndAttachments(parsed.openGmailQuery);
+        if (liveThread?.found) {
+          payload = {
+            ...payload,
+            source: 'gmail',
+            from: payload.from || liveThread.from,
+            subject: payload.subject || liveThread.subject,
+            body: liveThread.body,
+            attachments: liveThread.attachments || payload.attachments,
+          };
+        }
+      }
+      const result = await triageSignalToGoalAndPlan(payload, { force: Boolean(parsed?.force) });
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // GET /api/cortex/presentation/latest — load today's or latest 6:30 PM proof-of-work presentation
+  server.middlewares.use('/api/cortex/presentation/latest', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'GET only' });
+    try {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const dayKey = url.searchParams.get('dayKey') || undefined;
+      let presentation = loadEveningPresentation(dayKey);
+      if (!presentation && url.searchParams.get('autocompile') === '1') {
+        presentation = await compileEveningPresentation({ dayKey });
+      }
+      sendJson(res, 200, { ok: true, presentation });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/presentation/compile — compile fresh 6:30 PM interactive presentation
+  server.middlewares.use('/api/cortex/presentation/compile', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      const presentation = await compileEveningPresentation({
+        dayKey: typeof parsed?.dayKey === 'string' ? parsed.dayKey : undefined,
+        repos: Array.isArray(parsed?.repos) ? parsed.repos : undefined,
+        sinceIso: typeof parsed?.sinceIso === 'string' ? parsed.sinceIso : undefined,
+      });
+      sendJson(res, 200, { ok: true, presentation });
     } catch (err) {
       sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
     }

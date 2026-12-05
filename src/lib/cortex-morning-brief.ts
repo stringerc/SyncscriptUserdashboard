@@ -122,11 +122,28 @@ export interface BriefSpotlight {
   ageDays: number;
 }
 
+export interface BriefDailyMission {
+  dailyGoalTitle: string;
+  parentGoalTitle?: string;
+  trackedByDrift?: boolean;
+  rationale: string;
+  shiftWindow?: string;
+  tasks: Array<{
+    agentId: string;
+    title: string;
+    why: string;
+    autonomy: string;
+    dependsOn: string[];
+  }>;
+  subGoals?: Array<{ title: string; source: string }>;
+}
+
 export interface BriefData {
   dayKey: string;               // '2026-11-17'
   longDate: string;             // 'Tuesday, November 17'
   greeting: string;
   decisions: BriefDecision[];   // ≤5
+  dailyMission?: BriefDailyMission;
   events: BriefEvent[];         // today, time-ordered
   energyPeak?: { start: string; end: string; label: string };
   stats: BriefTaskStat;
@@ -215,7 +232,7 @@ function formatPhoneLine(sectionKey: string, line: string, index: number): strin
 }
 
 function renderPhoneText(header: string, sections: ComposedBrief['sections'], footer: string): { text: string; dropped: number } {
-  const protectedKeys = new Set(['decisions', 'shape', 'accomplishments', 'signoff']);
+  const protectedKeys = new Set(['decisions', 'daily', 'shape', 'accomplishments', 'signoff']);
   const blocks = sections.map((sec) => ({
     key: sec.key,
     text: [sec.title, ...sec.lines.map((line, i) => formatPhoneLine(sec.key, line, i)).filter(Boolean)].join('\n'),
@@ -257,6 +274,32 @@ export function composeBrief(d: BriefData): ComposedBrief {
       title: 'DECISIONS NEEDED',
       lines: decisions.map((x) =>
         `• ${x.text}${x.deadline ? ` — ${x.deadline}` : ''} _(${x.source})_`),
+    });
+  }
+
+  // 2b. TODAY'S DAILY GOAL & EXECUTION PLAN (optional; present when compiled)
+  if (d.dailyMission) {
+    const dm = d.dailyMission;
+    const driftTag = dm.trackedByDrift === false ? 'untracked/dormant goal rescued' : 'drift-tracked goal';
+    const dailyLines: string[] = [
+      `• Goal: ${dm.dailyGoalTitle}${dm.parentGoalTitle ? ` — from "${dm.parentGoalTitle}" (${driftTag})` : ` (${driftTag})`}`,
+      `• Why: ${dm.rationale}`,
+    ];
+    if (dm.shiftWindow) dailyLines.push(`• Shift Window: ${dm.shiftWindow}`);
+    for (const t of dm.tasks.slice(0, 6)) {
+      const depsStr = t.dependsOn.length ? ` [after ${t.dependsOn.join(', ')}]` : '';
+      const tierStr = t.autonomy === 'tier2-approval' ? ' [Tier-2 approval]' : ' [auto]';
+      dailyLines.push(`• [${t.agentId}] ${t.title}${tierStr}${depsStr} — ${t.why}`);
+    }
+    if (dm.subGoals?.length) {
+      for (const sg of dm.subGoals.slice(0, 3)) {
+        dailyLines.push(`• + Sub-goal (${sg.source}): ${sg.title}`);
+      }
+    }
+    sections.push({
+      key: 'daily',
+      title: "TODAY'S DAILY GOAL & EXECUTION PLAN",
+      lines: dailyLines,
     });
   }
 
@@ -407,6 +450,8 @@ function headlineForSection(sec: BriefSection, d: BriefData): string {
       const n = sec.lines.length;
       return `${n} decision${n === 1 ? '' : 's'} need${n === 1 ? 's' : ''} the Chief's call`;
     }
+    case 'daily':
+      return d.dailyMission?.dailyGoalTitle || "Today's North-Star Daily Goal & DAG";
     case 'shape':
       return d.energyPeak ? `Peak focus ${d.energyPeak.label}` : `Today's shape is set`;
     case 'accomplishments':
@@ -466,6 +511,7 @@ function renderLeadStory(sec: BriefSection, d: BriefData): string {
 function renderPrintHtml(d: BriefData, sections: ComposedBrief['sections'], footer: string): string {
   const byKey = (key: string) => sections.find((sec) => sec.key === key);
   const decisions = byKey('decisions');
+  const daily = byKey('daily');
   const shape = byKey('shape');
   const prep = byKey('prep');
   const accomplishments = byKey('accomplishments');
@@ -473,7 +519,7 @@ function renderPrintHtml(d: BriefData, sections: ComposedBrief['sections'], foot
   const radar = byKey('radar');
   const spotlight = byKey('spotlight');
   const signoff = byKey('signoff');
-  const lead = decisions ?? shape ?? accomplishments ?? signoff;
+  const lead = decisions ?? daily ?? shape ?? accomplishments ?? signoff;
   const leadKey = lead?.key;
 
   const desk = (sec: BriefSection | undefined, kicker: string, className = '') =>
@@ -482,6 +528,7 @@ function renderPrintHtml(d: BriefData, sections: ComposedBrief['sections'], foot
   const main: string[] = [];
   const rail: string[] = [];
   if (lead) main.push(renderLeadStory(lead, d));
+  main.push(desk(daily, 'DAILY NORTH-STAR & TASKS', 'daily'));
   main.push(desk(shape, 'TODAY', 'today'));
   main.push(desk(accomplishments, 'OVERNIGHT WIRE', 'overnight'));
   if (watch && watch.key !== leadKey) main.push(renderWatchDesk(watch, d));

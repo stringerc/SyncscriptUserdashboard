@@ -24,9 +24,14 @@ import { runEveningFleetDebrief } from './standup';
 import { readJsonlTail } from '../jsonl-tail';
 import { gatherFieldsCached, agentDependencyProvider, type ContextBundle, type ContextSource } from './context-aggregator';
 import { createContextPassport, hydrateContextPassport } from './context-passport';
+import { compileEveningPresentation } from './evening-presentation';
 
-const RUNTIME_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
-const DEBRIEFS_DIR = path.join(RUNTIME_DIR, 'debriefs');
+function getRuntimeDir(): string {
+  return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+}
+function getDebriefsDir(): string {
+  return path.join(getRuntimeDir(), 'debriefs');
+}
 const DAY_MS = 86_400_000;
 const GAP_MIN_AGE_MS = 3 * 3600_000;
 function readJson<T>(file: string, fallback: T): T {
@@ -52,7 +57,8 @@ async function gatherDebriefData(now: number): Promise<{ data: DebriefData; raw:
   const degradedSources: string[] = [];
 
   // ── §1 LEDGER: today's verified vs attempted ──
-  const tasks = readJsonl<TaskRow>(path.join(RUNTIME_DIR, 'task-archive.jsonl'));
+  const runtimeDir = getRuntimeDir();
+  const tasks = readJsonl<TaskRow>(path.join(runtimeDir, 'task-archive.jsonl'));
   const todayTasks = tasks.filter((t) => (t.createdAt ?? 0) >= start && (t.createdAt ?? 0) < end);
   const completed = todayTasks.filter((t) => t.status === 'completed');
   const verifiedRows = completed.filter((t) => t.result?.status === 'verified' || t.result?.verified === true);
@@ -85,7 +91,7 @@ async function gatherDebriefData(now: number): Promise<{ data: DebriefData; raw:
   }
 
   // 2b. Incidents that fired today
-  const incidents = readJson<{ incidents?: any[] }>(path.join(RUNTIME_DIR, 'incidents.json'), { incidents: [] });
+  const incidents = readJson<{ incidents?: any[] }>(path.join(runtimeDir, 'incidents.json'), { incidents: [] });
   const todayInc = (incidents.incidents || []).filter((i: any) => {
     const t = i?.firstSeenAt ?? i?.createdAt ?? 0;
     return t >= start && t < end;
@@ -109,10 +115,10 @@ async function gatherDebriefData(now: number): Promise<{ data: DebriefData; raw:
   // 2d. Tomorrow events lacking prep (computed below, merged after)
 
   // ── §3 TOMORROW: events + prep status ──
-  const calFeed = readJson<{ events?: any[] }>(path.join(RUNTIME_DIR, 'calendar-upcoming.json'), { events: [] });
+  const calFeed = readJson<{ events?: any[] }>(path.join(runtimeDir, 'calendar-upcoming.json'), { events: [] });
   const tomorrowStart = start + DAY_MS;
   const tomorrowEnd = start + 2 * DAY_MS;
-  const prepDir = path.join(RUNTIME_DIR, 'prep-briefs');
+  const prepDir = path.join(runtimeDir, 'prep-briefs');
   let prepFiles: string[] = [];
   try { prepFiles = fs.readdirSync(prepDir).filter((f) => f.endsWith('.md')); } catch {}
   const prepFor = (title: string) => {
@@ -168,19 +174,20 @@ async function gatherDebriefData(now: number): Promise<{ data: DebriefData; raw:
   for (const t of failed.slice(0, 2)) openLoops.push(`failed: ${String(t.title || t.kind || '').slice(0, 40)}`);
 
   // ── One-thing + shutdown: anti-repeat via state files ──
-  fs.mkdirSync(DEBRIEFS_DIR, { recursive: true });
-  const qState = readJson<{ recent: string[] }>(path.join(DEBRIEFS_DIR, 'one-thing-state.json'), { recent: [] });
+  const debriefsDir = getDebriefsDir();
+  fs.mkdirSync(debriefsDir, { recursive: true });
+  const qState = readJson<{ recent: string[] }>(path.join(debriefsDir, 'one-thing-state.json'), { recent: [] });
   const oneThing = pickOneThing(dayKey, qState.recent || []);
-  fs.writeFileSync(path.join(DEBRIEFS_DIR, 'one-thing-state.json'), JSON.stringify({ recent: [oneThing, ...(qState.recent || [])].slice(0, 14) }));
+  fs.writeFileSync(path.join(debriefsDir, 'one-thing-state.json'), JSON.stringify({ recent: [oneThing, ...(qState.recent || [])].slice(0, 14) }));
 
-  const sState = readJson<{ recent: string[] }>(path.join(DEBRIEFS_DIR, 'shutdown-state.json'), { recent: [] });
+  const sState = readJson<{ recent: string[] }>(path.join(debriefsDir, 'shutdown-state.json'), { recent: [] });
   const shutdown = pickShutdown(dayKey, sState.recent || []);
-  fs.writeFileSync(path.join(DEBRIEFS_DIR, 'shutdown-state.json'), JSON.stringify({ recent: [shutdown, ...(sState.recent || [])].slice(0, 14) }));
+  fs.writeFileSync(path.join(debriefsDir, 'shutdown-state.json'), JSON.stringify({ recent: [shutdown, ...(sState.recent || [])].slice(0, 14) }));
 
   // ── Yesterday's answers (Discord reply capture → answers.jsonl) ──
   const answers: string[] = [];
   try {
-    const lines = fs.readFileSync(path.join(DEBRIEFS_DIR, 'answers.jsonl'), 'utf8').split('\n').filter(Boolean).slice(-40);
+    const lines = fs.readFileSync(path.join(debriefsDir, 'answers.jsonl'), 'utf8').split('\n').filter(Boolean).slice(-40);
     for (const l of lines) {
       try {
         const a = JSON.parse(l);
@@ -190,7 +197,7 @@ async function gatherDebriefData(now: number): Promise<{ data: DebriefData; raw:
   } catch {}
 
   // ── Degraded sources: last radar sweep coverage ──
-  const radarLedger = readJson<{ coverage?: { source: string; ok: boolean; note?: string }[] }>(path.join(RUNTIME_DIR, 'life-events.json'), {});
+  const radarLedger = readJson<{ coverage?: { source: string; ok: boolean; note?: string }[] }>(path.join(runtimeDir, 'life-events.json'), {});
   for (const c of radarLedger.coverage || []) {
     if (!c.ok) degradedSources.push(`${c.source}${c.note ? ` (${c.note.slice(0, 40)})` : ''}`);
   }
@@ -218,9 +225,10 @@ export function makeDebriefWorker(deps: {
     const now = deps.now?.() ?? Date.now();
     ctx.progress(0.15);
     const incomingPassport = hydrateContextPassport(ctx.task?.input, now, { agent: 'debrief' });
-    const [{ data, raw }, depFieldBundle] = await Promise.all([
+    const [{ data, raw }, depFieldBundle, presentation] = await Promise.all([
       gatherDebriefData(now),
       gatherFieldsCached([{ kind: 'agent-dependencies', name: 'edges' }], [agentDependencyProvider()]).catch(() => null),
+      compileEveningPresentation({ now }).catch(() => null),
     ]);
     const depEdge = depFieldBundle?.byKey.get('agent-dependencies:edges');
     const depGraph = depEdge?.value as any;
@@ -235,13 +243,14 @@ export function makeDebriefWorker(deps: {
     ctx.progress(0.8);
 
     // Persist artifacts
+    const debriefsDir = getDebriefsDir();
     const dayKey = data.dayKey;
-    const jsonPath = path.join(DEBRIEFS_DIR, `${dayKey}.json`);
-    const mdPath = path.join(DEBRIEFS_DIR, `${dayKey}.md`);
-    fs.mkdirSync(DEBRIEFS_DIR, { recursive: true });
+    const jsonPath = path.join(debriefsDir, `${dayKey}.json`);
+    const mdPath = path.join(debriefsDir, `${dayKey}.md`);
+    fs.mkdirSync(debriefsDir, { recursive: true });
     fs.writeFileSync(jsonPath, JSON.stringify({ data, phoneText: debrief.phoneText }, null, 1));
     fs.writeFileSync(mdPath, debrief.markdown);
-    fs.writeFileSync(path.join(DEBRIEFS_DIR, 'latest.json'), JSON.stringify({ dayKey, jsonPath, mdPath, generatedAt: now }));
+    fs.writeFileSync(path.join(debriefsDir, 'latest.json'), JSON.stringify({ dayKey, jsonPath, mdPath, generatedAt: now }));
     ctx.progress(0.9);
 
     // Discord push
@@ -276,7 +285,7 @@ export function makeDebriefWorker(deps: {
       imessage = { ok: r.ok, ...(r.ok ? {} : { error: r.error }) };
     } else {
       try {
-        fs.writeFileSync(path.join(DEBRIEFS_DIR, 'imessage-pending.txt'), debrief.phoneText);
+        fs.writeFileSync(path.join(debriefsDir, 'imessage-pending.txt'), debrief.phoneText);
       } catch (e: any) {
         imessage = { ok: false, error: `queue write failed: ${String(e?.message || e).slice(0, 80)}` };
       }
@@ -318,6 +327,11 @@ export function makeDebriefWorker(deps: {
       imessage,
       degradedSources: data.degradedSources,
       inputs: raw,
+      presentation: presentation ? {
+        slideCount: presentation.slides.length,
+        scoreboard: presentation.scoreboard,
+        artifacts: presentation.artifacts,
+      } : undefined,
       contextPassport,
     };
   };

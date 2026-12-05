@@ -10,6 +10,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { openSurfacePanel } from '../../lib/cortex-surfaces';
+import { CortexEveningDeck } from './CortexEveningDeck';
 
 const MONO = "'IBM Plex Mono', monospace";
 const INK = '#e0f2fe';
@@ -53,10 +54,12 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
   const [question, setQuestion] = useState('');
   const [lane, setLane] = useState<'contained' | 'reversible' | 'hard'>('reversible');
   const [busy, setBusy] = useState(false);
+  const [dailyInfo, setDailyInfo] = useState<{ mission?: any; shift?: any } | null>(null);
+  const [deckOpen, setDeckOpen] = useState(false);
 
   const refresh = async () => {
     try {
-      const [towerRes, telRes, depRes] = await Promise.all([
+      const [towerRes, telRes, depRes, dailyRes] = await Promise.all([
         fetch('/api/cortex/tower', { cache: 'no-store' }).then((r) => r.json()),
         fetch('/api/cortex/context/telemetry', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
         post('/api/cortex/context/fields', {
@@ -65,11 +68,13 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
             { kind: 'agent-dependencies', name: 'cascade-risks' },
           ],
         }).catch(() => null),
+        fetch('/api/cortex/daily/mission', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       if (towerRes.ok) { setData(towerRes); setError(null); }
       else setError(towerRes.error || 'tower read failed');
       if (telRes) setFabricTel(telRes);
       if (Array.isArray(depRes?.fields)) setDepFields(depRes.fields);
+      if (dailyRes?.ok) setDailyInfo(dailyRes);
     } catch (e: any) {
       setError(e?.message || 'tower unreachable');
     }
@@ -129,13 +134,52 @@ export const CortexTowerPanel: React.FC<{ onClose: () => void }> = ({ onClose })
               {data?.worldState?.header || 'ACQUIRING TELEMETRY…'}
             </div>
           </div>
-          <button onClick={onClose} style={{
-            background: 'none', border: '1px solid rgba(103,232,249,0.3)', color: DIM,
-            fontFamily: MONO, fontSize: 9, letterSpacing: '0.2em', padding: '4px 10px',
-            cursor: 'pointer', borderRadius: 2,
-          }}>✕ CLOSE</button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <button onClick={() => setDeckOpen(true)} style={{
+              background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.45)', color: '#bae6fd',
+              fontFamily: MONO, fontSize: 9, letterSpacing: '0.16em', padding: '4px 10px',
+              cursor: 'pointer', borderRadius: 2,
+            }}>6:30 PM DECK</button>
+            <button onClick={onClose} style={{
+              background: 'none', border: '1px solid rgba(103,232,249,0.3)', color: DIM,
+              fontFamily: MONO, fontSize: 9, letterSpacing: '0.2em', padding: '4px 10px',
+              cursor: 'pointer', borderRadius: 2,
+            }}>✕ CLOSE</button>
+          </div>
         </div>
         {error && <div style={{ fontSize: 9, color: 'var(--ss-danger)', margin: '6px 0' }}>TELEMETRY ERROR: {error}</div>}
+        {deckOpen && <CortexEveningDeck onClose={() => setDeckOpen(false)} />}
+
+        {/* Daily Goal & 8AM-6PM Shift Bar */}
+        <Section title="DAILY NORTH-STAR & 8 AM – 6 PM SHIFT" right={
+          <button
+            disabled={busy}
+            onClick={async () => { setBusy(true); try { await post('/api/cortex/daily/compile', { force: true }); await refresh(); } finally { setBusy(false); } }}
+            style={btnStyle('#38bdf8', busy)}
+          >
+            {dailyInfo?.mission ? '↻ RECOMPILE GOAL' : '+ COMPILE DAILY GOAL'}
+          </button>
+        }>
+          {dailyInfo?.mission ? (
+            <div style={{ fontSize: 8, color: INK, display: 'grid', gap: 3 }}>
+              <div>
+                <span style={{ color: '#38bdf8', fontWeight: 700 }}>{dailyInfo.mission.dailyGoalTitle}</span>
+                {' '}·{' '}
+                <span style={{ color: DIM }}>
+                  SHIFT {dailyInfo.shift?.mode || '8-18'} ({String(dailyInfo.shift?.phase || '').replace(/_/g, ' ')})
+                </span>
+              </div>
+              <div style={{ color: DIM }}>WHY: {dailyInfo.mission.rationale}</div>
+              <div style={{ color: '#34d399' }}>
+                {dailyInfo.mission.tasks?.length || 0} DAG step(s) · {dailyInfo.mission.subGoals?.length || 0} triaged sub-goal(s)
+              </div>
+            </div>
+          ) : (
+            <div style={{ fontSize: 8, color: DIM }}>
+              No daily mission compiled for today yet — click + COMPILE DAILY GOAL or run Morning Brief.
+            </div>
+          )}
+        </Section>
 
         {/* The Crew */}
         <Section title="THE CREW (YOU, CHRIS)" right={<span style={{ fontSize: 7, color: 'var(--ss-warning)', letterSpacing: '0.15em' }}>● FINAL GO / NO-GO AUTHORITY</span>}>

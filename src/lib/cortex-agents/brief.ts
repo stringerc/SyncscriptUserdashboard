@@ -27,6 +27,7 @@ import { readJsonlTail } from '../jsonl-tail';
 import { planCoherence } from '../cortex-agent/plan-coherence';
 import { gatherFieldsCached, agentDependencyProvider, type ContextBundle, type ContextSource } from './context-aggregator';
 import { createContextPassport, hydrateContextPassport } from './context-passport';
+import { compileDailyMission, getAutonomousShiftWindow } from './daily-mission';
 
 const RUNTIME_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const BRIEFS_DIR = path.join(RUNTIME_DIR, 'briefs');
@@ -342,10 +343,29 @@ export function makeBriefWorker(deps: {
     const now = deps.now?.() ?? Date.now();
     ctx.progress(0.15);
     const incomingPassport = hydrateContextPassport(ctx.task?.input, now, { agent: 'brief' });
-    const [{ data, raw }, depFieldBundle] = await Promise.all([
+    const [{ data, raw }, depFieldBundle, compiledMission] = await Promise.all([
       gatherBriefData(now),
       gatherFieldsCached([{ kind: 'agent-dependencies', name: 'edges' }], [agentDependencyProvider()]).catch(() => null),
+      compileDailyMission({ now }).catch(() => null),
     ]);
+    if (compiledMission) {
+      const shift = getAutonomousShiftWindow(now);
+      data.dailyMission = {
+        dailyGoalTitle: compiledMission.dailyGoalTitle,
+        parentGoalTitle: compiledMission.parentGoalTitle,
+        trackedByDrift: compiledMission.trackedByDrift,
+        rationale: compiledMission.rationale,
+        shiftWindow: `${shift.mode} (${shift.phase.replace(/_/g, ' ')}) · ${shift.nextMilestone}`,
+        tasks: compiledMission.tasks.map((t) => ({
+          agentId: t.agentId,
+          title: t.title,
+          why: t.why,
+          autonomy: t.autonomy,
+          dependsOn: t.dependsOn,
+        })),
+        subGoals: compiledMission.subGoals.map((sg) => ({ title: sg.title, source: sg.source })),
+      };
+    }
     const depEdge = depFieldBundle?.byKey.get('agent-dependencies:edges');
     const depGraph = depEdge?.value as any;
     if (depGraph && (depGraph.blockedItems > 0 || depGraph.cascadeRisks?.length > 0)) {

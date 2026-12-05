@@ -267,4 +267,70 @@ describe('/api/cortex/context/fields concurrent load & cache stress', () => {
     expect(results).toHaveLength(30);
     expect(results.every((r) => r.status === 200)).toBe(true);
   });
+
+  it('sustains 60 concurrent HTTP requests across /daily/compile, /daily/mission, /daily/triage (with dedupe), and /presentation/compile', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cortex-daily-stress-'));
+    const prevStateDir = process.env.CORTEX_AGENTS_STATE_DIR;
+    process.env.CORTEX_AGENTS_STATE_DIR = tmpDir;
+
+    try {
+      const getJson = (url: string): Promise<{ status: number; data: any }> =>
+        new Promise((resolve, reject) => {
+          const req = http.get(url, (res) => {
+            let raw = '';
+            res.on('data', (c) => (raw += c));
+            res.on('end', () => resolve({ status: res.statusCode || 0, data: JSON.parse(raw || '{}') }));
+          });
+          req.on('error', reject);
+        });
+
+      // Prime the DailyMission before bursting concurrent triage & presentation calls
+      const seed = await postJson(`${baseUrl}/api/cortex/daily/compile`, {
+        force: true,
+        focus: 'Launch Mobile Detailing Enterprise',
+      });
+      expect(seed.status).toBe(200);
+
+      const calls: Promise<{ status: number; data: any }>[] = [];
+      for (let i = 0; i < 10; i++) {
+        calls.push(postJson(`${baseUrl}/api/cortex/daily/compile`, {
+          force: false,
+          focus: 'Launch Mobile Detailing Enterprise',
+        }));
+      }
+      for (let i = 0; i < 20; i++) {
+        calls.push(getJson(`${baseUrl}/api/cortex/daily/mission`));
+      }
+      for (let i = 0; i < 20; i++) {
+        // 4 unique refs x 5 overlapping copies each to stress atomic dedupe
+        calls.push(postJson(`${baseUrl}/api/cortex/daily/triage`, {
+          source: 'email',
+          ref: `stress-trant-${i % 4}`,
+          from: 'Trant',
+          subject: `Motion to Compel #${i % 4}`,
+          body: 'Opposition due by December 19, 2026.',
+        }));
+      }
+      for (let i = 0; i < 10; i++) {
+        calls.push(postJson(`${baseUrl}/api/cortex/presentation/compile`, {}));
+      }
+
+      const results = await Promise.all(calls);
+      expect(results).toHaveLength(60);
+      expect(results.every((r) => r.status === 200)).toBe(true);
+
+      // Post-burst check: atomic dedupe guaranteed exactly 4 unique deliverables/sub-goals
+      const finalPres = await postJson(`${baseUrl}/api/cortex/presentation/compile`, {});
+      expect(finalPres.status).toBe(200);
+      expect(finalPres.data?.presentation?.scoreboard?.deliverablesCreated).toBe(4);
+      expect(finalPres.data?.presentation?.scoreboard?.subGoalsTriaged).toBe(4);
+    } finally {
+      if (prevStateDir !== undefined) process.env.CORTEX_AGENTS_STATE_DIR = prevStateDir;
+      else delete process.env.CORTEX_AGENTS_STATE_DIR;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

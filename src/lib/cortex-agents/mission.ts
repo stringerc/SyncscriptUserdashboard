@@ -13,8 +13,12 @@ import path from 'path';
 import { readArchive } from './archive';
 import { fileBudgetProposal, fileBudgetTrimProposal } from './strategy-proposals';
 
-const STATE_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
-const MISSION_PATH = path.join(STATE_DIR, 'mission.json');
+function getStateDir(): string {
+  return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+}
+function getMissionPath(): string {
+  return path.join(getStateDir(), 'mission.json');
+}
 
 // ---------------------------------------------------------------- types
 
@@ -131,7 +135,7 @@ function emptyState(): MissionState {
 
 export function loadMission(): MissionState {
   try {
-    const raw = JSON.parse(fs.readFileSync(MISSION_PATH, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(getMissionPath(), 'utf8'));
     return { ...emptyState(), ...raw, prefs: { ...emptyState().prefs, ...(raw.prefs || {}) } };
   } catch {
     return emptyState();
@@ -140,9 +144,9 @@ export function loadMission(): MissionState {
 
 export function saveMission(state: MissionState): void {
   try {
-    fs.mkdirSync(STATE_DIR, { recursive: true });
+    fs.mkdirSync(getStateDir(), { recursive: true });
     state.updatedAt = Date.now();
-    fs.writeFileSync(MISSION_PATH, JSON.stringify(state, null, 2));
+    fs.writeFileSync(getMissionPath(), JSON.stringify(state, null, 2));
   } catch { /* persistence best-effort */ }
 }
 
@@ -474,7 +478,7 @@ export function runMissionPlan(now = Date.now()) {
 
   const readJson = (name: string, key: string): any[] => {
     try {
-      const raw = JSON.parse(fs.readFileSync(path.join(STATE_DIR, name), 'utf8'));
+      const raw = JSON.parse(fs.readFileSync(path.join(getStateDir(), name), 'utf8'));
       return Array.isArray(raw?.[key]) ? raw[key] : [];
     } catch { return []; }
   };

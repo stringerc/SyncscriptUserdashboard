@@ -914,6 +914,8 @@ export function registerAgentWorkers(runtime: AgentRuntime) {
     // Mission planner: keeps UP NEXT filled — user-task mirrors + daily
     // goal reviews. Self-deduping; safe to run every 6h.
     { agentId: 'prep', kind: 'mission_plan', title: 'Prep: mission day planner (360m)', everyMinutes: 360 },
+    // 8 AM - 6 PM autonomous work shift + 6:30 PM presentation compiler
+    { agentId: 'prep', kind: 'shift_cycle', title: 'Prep: 8am-6pm autonomous shift & 6:30pm presentation check (15m)', everyMinutes: 15 },
     // ECC-evolution routines: instinct mining, skill audit, eval-gated
     // tuning, verification gate. All proposal-governed — nothing self-
     // modifies; every artifact lands in the Crew's INBOX first.
