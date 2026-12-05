@@ -1,0 +1,695 @@
+/**
+ * context-passport.ts — Context-Aware Agent Handoff Protocol ("Context Passport").
+ *
+ * When an upstream agent (FORECASTER, PREP, Execution Coach, or Session Handoff)
+ * delegates work via `submitTask`, it can serialize its already-gathered
+ * ContextBundle / FieldBundle into a bounded, TTL-stamped ContextPassport.
+ *
+ * The receiving agent calls `hydrateContextPassport(taskInput)` to reuse
+ * fresh cited sources and typed fields immediately, skipping redundant
+ * provider calls for needs already covered by the passport.
+ */
+
+import crypto from 'node:crypto';
+import { readEvents } from './eventlog';
+import type {
+  ContextBundle,
+  ContextField,
+  ContextFieldNeed,
+  ContextNeed,
+  ContextSource,
+  FieldBundle,
+} from './context-aggregator';
+
+export interface PassportSource {
+  kind: string;
+  ref: string;
+  label: string;
+  text: string;
+}
+
+export interface PassportField {
+  provider: string;
+  name: string;
+  label: string;
+  value: unknown;
+  text: string;
+}
+
+export interface PassportChainHop {
+  passportId: string;
+  fromAgent: string;
+  toAgent: string;
+  digestHash: string;
+  issuedAtMs: number;
+  leafHash: string;
+}
+
+export interface ContextPassport {
+  version: 1;
+  passportId: string;
+  fromAgent: string;
+  toAgent: string;
+  issuedAtMs: number;
+  expiresAtMs: number;
+  digestHash: string;
+  digest: string;
+  sources: PassportSource[];
+  fields: PassportField[];
+  coveredNeeds: Array<{ kind: string; query?: string; ref?: string }>;
+  coveredFieldNeeds: Array<{ kind: string; name: string }>;
+  /** Cryptographic provenance chain across multi-hop handoffs. */
+  chain?: PassportChainHop[];
+  merkleRoot?: string;
+  signature?: string;
+  hopCount?: number;
+  compressed?: boolean;
+  dedupedRefs?: number;
+}
+
+export const DEFAULT_PASSPORT_TTL_MS = 120_000;
+export const MAX_DIGEST_CHARS = 4000;
+const MAX_SOURCES = 12;
+const MAX_FIELDS = 8;
+
+export interface BoundaryPassportStats {
+  boundary: string;
+  fromAgent: string;
+  toAgent: string;
+  hits: number;
+  misses: number;
+  expired: number;
+  sourcesReused: number;
+  fieldsReused: number;
+  needsSkipped: number;
+  estimatedCharsSaved: number;
+  lastSeenAtMs: number;
+}
+
+const passportStats = {
+  issued: 0,
+  hits: 0,
+  misses: 0,
+  expired: 0,
+  sourcesReused: 0,
+  fieldsReused: 0,
+  needsSkipped: 0,
+  estimatedCharsSaved: 0,
+};
+
+const boundaryStats = new Map<string, BoundaryPassportStats>();
+
+function getOrCreateBoundary(fromAgent: string, toAgent: string): BoundaryPassportStats {
+  const from = fromAgent || 'unknown';
+  const to = toAgent || 'unknown';
+  const boundary = `${from}->${to}`;
+  let entry = boundaryStats.get(boundary);
+  if (!entry) {
+    entry = {
+      boundary,
+      fromAgent: from,
+      toAgent: to,
+      hits: 0,
+      misses: 0,
+      expired: 0,
+      sourcesReused: 0,
+      fieldsReused: 0,
+      needsSkipped: 0,
+      estimatedCharsSaved: 0,
+      lastSeenAtMs: Date.now(),
+    };
+    boundaryStats.set(boundary, entry);
+  }
+  return entry;
+}
+
+export function clearPassportTelemetry(): void {
+  passportStats.issued = 0;
+  passportStats.hits = 0;
+  passportStats.misses = 0;
+  passportStats.expired = 0;
+  passportStats.sourcesReused = 0;
+  passportStats.fieldsReused = 0;
+  passportStats.needsSkipped = 0;
+  passportStats.estimatedCharsSaved = 0;
+  boundaryStats.clear();
+}
+
+export function getPassportTelemetry() {
+  const attempts = passportStats.hits + passportStats.misses + passportStats.expired;
+  return {
+    totals: {
+      ...passportStats,
+      attempts,
+      hitRate: attempts > 0 ? Number((passportStats.hits / attempts).toFixed(4)) : 0,
+    },
+    byBoundary: Array.from(boundaryStats.values()).map((b) => {
+      const bAttempts = b.hits + b.misses + b.expired;
+      return {
+        ...b,
+        attempts: bAttempts,
+        hitRate: bAttempts > 0 ? Number((b.hits / bAttempts).toFixed(4)) : 0,
+      };
+    }),
+  };
+}
+
+function hashDigest(text: string): string {
+  return crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
+}
+
+function passportSecret(): string {
+  return process.env.CORTEX_PASSPORT_SECRET || 'cortex-passport-hmac-key';
+}
+
+function computeHopLeaf(hop: Omit<PassportChainHop, 'leafHash'>): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${hop.passportId}|${hop.fromAgent}|${hop.toAgent}|${hop.digestHash}|${hop.issuedAtMs}`)
+    .digest('hex')
+    .slice(0, 24);
+}
+
+export function computeMerkleRoot(leaves: string[]): string {
+  if (!leaves.length) return hashDigest('empty-chain');
+  let level = leaves.slice();
+  while (level.length > 1) {
+    const next: string[] = [];
+    for (let i = 0; i < level.length; i += 2) {
+      const left = level[i];
+      const right = level[i + 1] ?? left;
+      next.push(
+        crypto.createHash('sha256').update(`${left}:${right}`).digest('hex').slice(0, 24),
+      );
+    }
+    level = next;
+  }
+  return level[0];
+}
+
+function signPassportRoot(passportId: string, digestHash: string, merkleRoot: string): string {
+  return crypto
+    .createHmac('sha256', passportSecret())
+    .update(`${passportId}|${digestHash}|${merkleRoot}`)
+    .digest('hex')
+    .slice(0, 32);
+}
+
+/**
+ * Deduplicate sources/fields by canonical key and delta-compress repeated
+ * text across long multi-hop chains so digest stays within MAX_DIGEST_CHARS.
+ */
+export function compressPassportPayload(
+  sources: PassportSource[],
+  fields: PassportField[],
+  maxDigestChars = MAX_DIGEST_CHARS,
+  explicitDigest?: string,
+): {
+  sources: PassportSource[];
+  fields: PassportField[];
+  digest: string;
+  dedupedRefs: number;
+  compressed: boolean;
+} {
+  let dedupedRefs = 0;
+  const sourceMap = new Map<string, PassportSource>();
+  for (const s of sources) {
+    const key = `${s.kind}:${s.ref}`;
+    if (sourceMap.has(key)) dedupedRefs += 1;
+    sourceMap.set(key, {
+      kind: String(s.kind),
+      ref: String(s.ref),
+      label: String(s.label).slice(0, 120),
+      text: String(s.text).replace(/\s+/g, ' ').trim().slice(0, 500),
+    });
+  }
+  const dedupedSources = Array.from(sourceMap.values()).slice(-MAX_SOURCES);
+
+  const fieldMap = new Map<string, PassportField>();
+  for (const f of fields) {
+    const key = `${f.provider}:${f.name}`;
+    if (fieldMap.has(key)) dedupedRefs += 1;
+    fieldMap.set(key, {
+      provider: String(f.provider),
+      name: String(f.name),
+      label: String(f.label).slice(0, 120),
+      value: f.value,
+      text: String(f.text).replace(/\s+/g, ' ').trim().slice(0, 500),
+    });
+  }
+  const dedupedFields = Array.from(fieldMap.values()).slice(-MAX_FIELDS);
+
+  const rawDigest = explicitDigest && explicitDigest.length <= maxDigestChars
+    ? explicitDigest
+    : [
+        ...dedupedSources.map((s) => `[${s.kind}:${s.ref}] ${s.label}: ${s.text}`),
+        ...dedupedFields.map((f) => `## ${f.provider}:${f.name}\n${f.text}`),
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+  let digest = rawDigest;
+  let compressed = dedupedRefs > 0;
+  if (digest.length > maxDigestChars) {
+    compressed = true;
+    // Delta-compact: preserve full refs + proportional slice of each source
+    const perSlot = Math.max(80, Math.floor((maxDigestChars - 120) / Math.max(1, dedupedSources.length + dedupedFields.length)));
+    digest = [
+      ...dedupedSources.map((s) => `[${s.kind}:${s.ref}] ${s.text.slice(0, perSlot)}`),
+      ...dedupedFields.map((f) => `## ${f.provider}:${f.name} ${f.text.slice(0, perSlot)}`),
+    ]
+      .join('\n')
+      .slice(0, maxDigestChars);
+  }
+
+  return {
+    sources: dedupedSources,
+    fields: dedupedFields,
+    digest,
+    dedupedRefs,
+    compressed,
+  };
+}
+
+export function verifyPassportChain(passport: unknown): {
+  valid: boolean;
+  reason?: string;
+  hops: number;
+} {
+  if (!passport || typeof passport !== 'object') {
+    return { valid: false, reason: 'not an object', hops: 0 };
+  }
+  const p = passport as Partial<ContextPassport>;
+  const chain = Array.isArray(p.chain) ? p.chain : [];
+  if (!chain.length) {
+    return { valid: false, reason: 'missing provenance chain', hops: 0 };
+  }
+  for (let i = 0; i < chain.length; i++) {
+    const hop = chain[i];
+    const expectedLeaf = computeHopLeaf({
+      passportId: hop.passportId,
+      fromAgent: hop.fromAgent,
+      toAgent: hop.toAgent,
+      digestHash: hop.digestHash,
+      issuedAtMs: hop.issuedAtMs,
+    });
+    if (hop.leafHash !== expectedLeaf) {
+      return { valid: false, reason: `tampered leaf at hop ${i}`, hops: chain.length };
+    }
+  }
+  const tip = chain[chain.length - 1];
+  if (tip.passportId !== p.passportId || tip.digestHash !== p.digestHash) {
+    return { valid: false, reason: 'chain tip mismatch', hops: chain.length };
+  }
+  const computedRoot = computeMerkleRoot(chain.map((h) => h.leafHash));
+  if (p.merkleRoot !== computedRoot) {
+    return { valid: false, reason: 'merkle root mismatch', hops: chain.length };
+  }
+  const expectedSig = signPassportRoot(String(p.passportId), String(p.digestHash), computedRoot);
+  if (typeof p.signature !== 'string' || p.signature.length !== expectedSig.length) {
+    return { valid: false, reason: 'invalid signature length', hops: chain.length };
+  }
+  const ok = crypto.timingSafeEqual(Buffer.from(p.signature), Buffer.from(expectedSig));
+  return ok
+    ? { valid: true, hops: chain.length }
+    : { valid: false, reason: 'signature verification failed', hops: chain.length };
+}
+
+export function createContextPassport(opts: {
+  fromAgent: string;
+  toAgent: string;
+  contextBundle?: ContextBundle | null;
+  fieldBundle?: FieldBundle | null;
+  needs?: ContextNeed[];
+  fieldNeeds?: ContextFieldNeed[];
+  ttlMs?: number;
+}): ContextPassport {
+  const now = Date.now();
+  const ttlMs = Math.max(5_000, Math.min(opts.ttlMs ?? DEFAULT_PASSPORT_TTL_MS, 600_000));
+
+  const rawSources: PassportSource[] = (opts.contextBundle?.sources ?? []).map((s: ContextSource) => ({
+    kind: String(s.kind),
+    ref: String(s.ref),
+    label: String(s.label).slice(0, 120),
+    text: String(s.text).slice(0, 500),
+  }));
+
+  const rawFields: PassportField[] = (opts.fieldBundle?.fields ?? []).map((f: ContextField) => ({
+    provider: String(f.provider),
+    name: String(f.name),
+    label: String(f.label).slice(0, 120),
+    value: f.value,
+    text: String(f.text).slice(0, 500),
+  }));
+
+  const explicitDigest = [
+    opts.contextBundle?.digest || '',
+    opts.fieldBundle?.digest || '',
+  ]
+    .filter(Boolean)
+    .join('\n\n---\n\n');
+
+  const compacted = compressPassportPayload(rawSources, rawFields, MAX_DIGEST_CHARS, explicitDigest);
+  const passportId = `pass-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const digestHash = hashDigest(compacted.digest || `${compacted.sources.length}:${compacted.fields.length}`);
+  const hopBase = {
+    passportId,
+    fromAgent: opts.fromAgent,
+    toAgent: opts.toAgent,
+    digestHash,
+    issuedAtMs: now,
+  };
+  const chain: PassportChainHop[] = [{ ...hopBase, leafHash: computeHopLeaf(hopBase) }];
+  const merkleRoot = computeMerkleRoot(chain.map((h) => h.leafHash));
+  const signature = signPassportRoot(passportId, digestHash, merkleRoot);
+
+  passportStats.issued += 1;
+
+  return {
+    version: 1,
+    passportId,
+    fromAgent: opts.fromAgent,
+    toAgent: opts.toAgent,
+    issuedAtMs: now,
+    expiresAtMs: now + ttlMs,
+    digestHash,
+    digest: compacted.digest,
+    sources: compacted.sources,
+    fields: compacted.fields,
+    coveredNeeds: (opts.needs ?? []).slice(0, 24).map((n) => ({
+      kind: n.kind,
+      ...(n.query ? { query: n.query } : {}),
+      ...(n.ref ? { ref: n.ref } : {}),
+    })),
+    coveredFieldNeeds: (opts.fieldNeeds ?? []).slice(0, 24).map((n) => ({
+      kind: n.kind,
+      name: n.name,
+    })),
+    chain,
+    merkleRoot,
+    signature,
+    hopCount: 1,
+    compressed: compacted.compressed,
+    dedupedRefs: compacted.dedupedRefs,
+  };
+}
+
+/**
+ * Forward an existing ContextPassport to the next agent in a multi-hop workflow,
+ * validating the parent chain, delta-compressing sources/fields, and appending
+ * a new cryptographically signed Merkle hop.
+ */
+export function forwardContextPassport(opts: {
+  parent: ContextPassport;
+  toAgent: string;
+  contextBundle?: ContextBundle | null;
+  fieldBundle?: FieldBundle | null;
+  needs?: ContextNeed[];
+  fieldNeeds?: ContextFieldNeed[];
+  ttlMs?: number;
+}): ContextPassport {
+  if (opts.parent.chain?.length || opts.parent.signature) {
+    const check = verifyPassportChain(opts.parent);
+    if (!check.valid) {
+      throw new Error(`Cannot forward invalid passport chain: ${check.reason}`);
+    }
+  }
+
+  const now = Date.now();
+  const ttlMs = Math.max(5_000, Math.min(opts.ttlMs ?? DEFAULT_PASSPORT_TTL_MS, 600_000));
+
+  const mergedSources: PassportSource[] = [
+    ...opts.parent.sources,
+    ...(opts.contextBundle?.sources ?? []).map((s: ContextSource) => ({
+      kind: String(s.kind),
+      ref: String(s.ref),
+      label: String(s.label).slice(0, 120),
+      text: String(s.text).slice(0, 500),
+    })),
+  ];
+  const mergedFields: PassportField[] = [
+    ...opts.parent.fields,
+    ...(opts.fieldBundle?.fields ?? []).map((f: ContextField) => ({
+      provider: String(f.provider),
+      name: String(f.name),
+      label: String(f.label).slice(0, 120),
+      value: f.value,
+      text: String(f.text).slice(0, 500),
+    })),
+  ];
+
+  const compacted = compressPassportPayload(mergedSources, mergedFields, MAX_DIGEST_CHARS);
+  const passportId = `pass-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const digestHash = hashDigest(compacted.digest || `${compacted.sources.length}:${compacted.fields.length}`);
+
+  const parentChain: PassportChainHop[] = opts.parent.chain?.length
+    ? opts.parent.chain
+    : [{
+        passportId: opts.parent.passportId,
+        fromAgent: opts.parent.fromAgent,
+        toAgent: opts.parent.toAgent,
+        digestHash: opts.parent.digestHash,
+        issuedAtMs: opts.parent.issuedAtMs,
+        leafHash: computeHopLeaf({
+          passportId: opts.parent.passportId,
+          fromAgent: opts.parent.fromAgent,
+          toAgent: opts.parent.toAgent,
+          digestHash: opts.parent.digestHash,
+          issuedAtMs: opts.parent.issuedAtMs,
+        }),
+      }];
+
+  const newHopBase = {
+    passportId,
+    fromAgent: opts.parent.toAgent,
+    toAgent: opts.toAgent,
+    digestHash,
+    issuedAtMs: now,
+  };
+  const chain = [...parentChain, { ...newHopBase, leafHash: computeHopLeaf(newHopBase) }];
+  const merkleRoot = computeMerkleRoot(chain.map((h) => h.leafHash));
+  const signature = signPassportRoot(passportId, digestHash, merkleRoot);
+
+  const coveredNeedMap = new Map<string, { kind: string; query?: string; ref?: string }>();
+  for (const n of opts.parent.coveredNeeds) {
+    coveredNeedMap.set(`${n.kind}|${n.query || ''}|${n.ref || ''}`, n);
+  }
+  for (const n of opts.needs ?? []) {
+    coveredNeedMap.set(`${n.kind}|${n.query || ''}|${n.ref || ''}`, {
+      kind: n.kind,
+      ...(n.query ? { query: n.query } : {}),
+      ...(n.ref ? { ref: n.ref } : {}),
+    });
+  }
+
+  const coveredFieldMap = new Map<string, { kind: string; name: string }>();
+  for (const n of [...opts.parent.coveredFieldNeeds, ...(opts.fieldNeeds ?? [])]) {
+    coveredFieldMap.set(`${n.kind}:${n.name}`, { kind: n.kind, name: n.name });
+  }
+
+  passportStats.issued += 1;
+
+  return {
+    version: 1,
+    passportId,
+    fromAgent: opts.parent.toAgent,
+    toAgent: opts.toAgent,
+    issuedAtMs: now,
+    expiresAtMs: now + ttlMs,
+    digestHash,
+    digest: compacted.digest,
+    sources: compacted.sources,
+    fields: compacted.fields,
+    coveredNeeds: Array.from(coveredNeedMap.values()).slice(0, 24),
+    coveredFieldNeeds: Array.from(coveredFieldMap.values()).slice(0, 24),
+    chain,
+    merkleRoot,
+    signature,
+    hopCount: chain.length,
+    compressed: compacted.compressed,
+    dedupedRefs: (opts.parent.dedupedRefs ?? 0) + compacted.dedupedRefs,
+  };
+}
+
+/**
+ * Emergency Context Recovery — reconstructs a bounded ContextPassport from
+ * recent eventlog snapshots when cached/upstream context has expired during a
+ * critical operation. Returns honest-empty sources if eventlog has no records.
+ */
+export async function recoverEmergencyContext(opts: {
+  agent: string;
+  query?: string;
+  limit?: number;
+  readEventsFn?: (o?: { limit?: number }) => Promise<any[]>;
+}): Promise<{ recovered: boolean; passport: ContextPassport; eventCount: number }> {
+  const limit = Math.max(1, Math.min(opts.limit ?? 10, 30));
+  const reader = opts.readEventsFn ?? ((o?: { limit?: number }) => readEvents(o as any));
+  let events: any[] = [];
+  try {
+    events = await reader({ limit });
+  } catch {
+    events = [];
+  }
+
+  const needle = (opts.query || '').toLowerCase();
+  const filtered = needle
+    ? events.filter((e) => JSON.stringify(e).toLowerCase().includes(needle))
+    : events;
+  const selected = (filtered.length ? filtered : events).slice(-limit);
+
+  const sources: ContextSource[] = selected.map((e, i) => ({
+    kind: 'event',
+    ref: `emergency-${e?.id || e?.ts || i}`,
+    label: String(e?.type || e?.kind || 'event-snapshot'),
+    text: String(e?.summary || e?.message || JSON.stringify(e)).slice(0, 400),
+  }));
+
+  const digest = sources
+    .map((s) => `[${s.kind}:${s.ref}] ${s.label}: ${s.text}`)
+    .join('\n')
+    .slice(0, MAX_DIGEST_CHARS);
+
+  const bundle: ContextBundle = {
+    sources,
+    known: new Map(sources.map((s) => [`${s.kind}:${s.ref}`, s])),
+    byKind: sources.length ? { event: sources } : {},
+    errors: [],
+    digest,
+    elapsedMs: 0,
+  };
+
+  const passport = createContextPassport({
+    fromAgent: 'emergency-recovery',
+    toAgent: opts.agent,
+    contextBundle: bundle,
+    needs: [{ kind: 'event', query: opts.query || 'emergency-snapshot' }],
+    ttlMs: 30_000,
+  });
+
+  return {
+    recovered: sources.length > 0,
+    passport,
+    eventCount: sources.length,
+  };
+}
+
+export function attachContextPassport(
+  input: Record<string, unknown> | undefined,
+  passport: ContextPassport,
+): Record<string, unknown> {
+  return {
+    ...(input || {}),
+    contextPassport: passport,
+  };
+}
+
+export function isPassportFresh(passport: unknown, now = Date.now()): passport is ContextPassport {
+  if (!passport || typeof passport !== 'object') return false;
+  const p = passport as Partial<ContextPassport>;
+  return (
+    p.version === 1 &&
+    typeof p.passportId === 'string' &&
+    typeof p.expiresAtMs === 'number' &&
+    now < p.expiresAtMs &&
+    Array.isArray(p.sources) &&
+    Array.isArray(p.fields)
+  );
+}
+
+export interface HydratedPassport {
+  fresh: boolean;
+  passport: ContextPassport | null;
+  digest: string;
+  sources: PassportSource[];
+  fields: PassportField[];
+}
+
+export function hydrateContextPassport(
+  input: Record<string, unknown> | undefined,
+  now = Date.now(),
+  opts?: { agent?: string },
+): HydratedPassport {
+  const raw = input?.contextPassport as Partial<ContextPassport> | undefined;
+  if (!isPassportFresh(raw, now)) {
+    const isExpiredOrMalformed = raw !== undefined && raw !== null;
+    if (isExpiredOrMalformed) {
+      const from = typeof raw?.fromAgent === 'string' ? raw.fromAgent : 'unknown';
+      const to = opts?.agent || (typeof raw?.toAgent === 'string' ? raw.toAgent : 'unknown');
+      const b = getOrCreateBoundary(from, to);
+      if (typeof raw?.expiresAtMs === 'number' && now >= raw.expiresAtMs) {
+        passportStats.expired += 1;
+        b.expired += 1;
+      } else {
+        passportStats.misses += 1;
+        b.misses += 1;
+      }
+      b.lastSeenAtMs = now;
+    } else if (opts?.agent) {
+      passportStats.misses += 1;
+      const b = getOrCreateBoundary('unknown', opts.agent);
+      b.misses += 1;
+      b.lastSeenAtMs = now;
+    }
+    return { fresh: false, passport: null, digest: '', sources: [], fields: [] };
+  }
+
+  // Verify cryptographic Merkle chain if present
+  if (raw.chain?.length || raw.signature) {
+    const check = verifyPassportChain(raw);
+    if (!check.valid) {
+      passportStats.misses += 1;
+      const b = getOrCreateBoundary(raw.fromAgent, opts?.agent || raw.toAgent);
+      b.misses += 1;
+      b.lastSeenAtMs = now;
+      return { fresh: false, passport: null, digest: '', sources: [], fields: [] };
+    }
+  }
+
+  passportStats.hits += 1;
+  passportStats.sourcesReused += raw.sources.length;
+  passportStats.fieldsReused += raw.fields.length;
+  passportStats.estimatedCharsSaved += raw.digest.length;
+
+  const b = getOrCreateBoundary(raw.fromAgent, opts?.agent || raw.toAgent);
+  b.hits += 1;
+  b.sourcesReused += raw.sources.length;
+  b.fieldsReused += raw.fields.length;
+  b.estimatedCharsSaved += raw.digest.length;
+  b.lastSeenAtMs = now;
+
+  return {
+    fresh: true,
+    passport: raw,
+    digest: raw.digest,
+    sources: raw.sources,
+    fields: raw.fields,
+  };
+}
+
+/**
+ * Filter out ContextNeeds already satisfied by a fresh passport so the
+ * receiving agent only queries incremental/missing context.
+ */
+export function filterMissingNeeds(
+  needs: ContextNeed[],
+  passport: ContextPassport | null,
+  opts?: { agent?: string },
+): ContextNeed[] {
+  if (!passport) return needs;
+  const covered = new Set(
+    passport.coveredNeeds.map(
+      (n) => `${n.kind}|${(n.query || '').toLowerCase()}|${(n.ref || '').toLowerCase()}`,
+    ),
+  );
+  const missing = needs.filter((n) => {
+    const key = `${n.kind}|${(n.query || '').toLowerCase()}|${(n.ref || '').toLowerCase()}`;
+    return !covered.has(key);
+  });
+  const skipped = needs.length - missing.length;
+  if (skipped > 0) {
+    passportStats.needsSkipped += skipped;
+    const b = getOrCreateBoundary(passport.fromAgent, opts?.agent || passport.toAgent);
+    b.needsSkipped += skipped;
+  }
+  return missing;
+}

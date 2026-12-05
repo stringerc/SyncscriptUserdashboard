@@ -20,6 +20,16 @@ import { registerWardenWorker } from './warden';
 import { registerDistributorWorker } from './distribution';
 import { runForecastCycle, type RoutedForecast, type ProbeDeps } from './forecaster';
 import { makePrepWorker } from './prep';
+import {
+  gatherContextCached,
+  gatherFieldsCached,
+  temporalContextProvider,
+  eventlogContextProvider,
+  signalsFieldProvider,
+  agentGraphFieldProvider,
+} from './context-aggregator';
+import { readEvents } from './eventlog';
+import { createContextPassport, attachContextPassport } from './context-passport';
 import { makeBriefWorker } from './brief';
 import { makeDebriefWorker } from './debrief';
 import { makeStrategistWorker } from './strategist';
@@ -704,10 +714,41 @@ const forecasterWorker = (runtime: AgentRuntime): WorkerHandler => async (ctx) =
   // govern whether the handoff actually runs — FORECASTER never forces it.
   let prepsDispatched = 0;
   const handoffErrors: string[] = [];
+  const hasHandoffs = result.routed.some((r) => Boolean(r.handoff));
+  let sharedCtxBundle: Awaited<ReturnType<typeof gatherContextCached>> | null = null;
+  let sharedFldBundle: Awaited<ReturnType<typeof gatherFieldsCached>> | null = null;
+  const passportNeeds = [
+    { kind: 'temporal', query: 'commitments', limit: 4 },
+    { kind: 'temporal', query: 'calendar', limit: 4 },
+    { kind: 'event', query: 'task.transition,agent.status', limit: 6 },
+  ];
+  const passportFieldNeeds = [
+    { kind: 'signals', name: 'ambient' },
+    { kind: 'agent_graph', name: 'roster' },
+  ];
+  if (hasHandoffs) {
+    try {
+      [sharedCtxBundle, sharedFldBundle] = await Promise.all([
+        gatherContextCached(passportNeeds, [temporalContextProvider(), eventlogContextProvider((opts) => readEvents(opts))]),
+        gatherFieldsCached(passportFieldNeeds, [signalsFieldProvider(), agentGraphFieldProvider()]),
+      ]);
+    } catch { /* best-effort passport; handoff still dispatches */ }
+  }
   for (const r of result.routed) {
     if (!r.handoff) continue;
     try {
-      const sub = runtime.submitTask(r.handoff.agent as AgentId, r.handoff.kind, r.handoff.title, r.handoff.input);
+      const passport = (sharedCtxBundle || sharedFldBundle)
+        ? createContextPassport({
+            fromAgent: 'forecaster',
+            toAgent: r.handoff.agent,
+            contextBundle: sharedCtxBundle,
+            fieldBundle: sharedFldBundle,
+            needs: passportNeeds,
+            fieldNeeds: passportFieldNeeds,
+          })
+        : null;
+      const payload = passport ? attachContextPassport(r.handoff.input, passport) : r.handoff.input;
+      const sub = runtime.submitTask(r.handoff.agent as AgentId, r.handoff.kind, r.handoff.title, payload);
       if (sub.ok) prepsDispatched++; else handoffErrors.push(`${r.handoff.agent}: ${sub.error || 'rejected'}`);
     } catch (e) {
       handoffErrors.push(`${r.handoff.agent}: ${e instanceof Error ? e.message : String(e)}`);

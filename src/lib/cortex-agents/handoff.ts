@@ -12,6 +12,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import type { ContextPassport } from './context-passport';
 
 export interface SessionHandoff {
   id: string;
@@ -26,6 +27,7 @@ export interface SessionHandoff {
   knownBlockers?: string;
   verifyCommand: string;
   contextSummary?: string;
+  contextPassport?: ContextPassport;
   status: 'pending' | 'claimed' | 'completed';
 }
 

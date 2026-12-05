@@ -23,9 +23,14 @@ import {
   recipientGraphFieldProvider,
   forecasterStateFieldProvider,
   agentGraphFieldProvider,
+  agentDependencyProvider,
+  getContextCacheStats,
+  invalidateContextCache,
+  detectTemporalDrift,
   type ContextNeed,
   type ContextFieldNeed,
 } from '../lib/cortex-agents/context-aggregator';
+import { getPassportTelemetry, recoverEmergencyContext } from '../lib/cortex-agents/context-passport';
 import { readEvents } from '../lib/cortex-agents/eventlog';
 import { recallCortexMemory } from '../lib/cortex-memory';
 
@@ -79,6 +84,7 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
     recipientGraphFieldProvider(),
     forecasterStateFieldProvider(),
     agentGraphFieldProvider(),
+    agentDependencyProvider(),
   ];
 
   // POST /api/cortex/context/gather — { needs: ContextNeed[], ttlMs? }
@@ -130,6 +136,66 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
         errors: bundle.errors,
         elapsedMs: bundle.elapsedMs,
       });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // GET /api/cortex/context/telemetry — adaptive cache TTLs + passport boundary stats
+  server.middlewares.use('/api/cortex/context/telemetry', (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'GET only' });
+    sendJson(res, 200, {
+      cache: getContextCacheStats(),
+      passport: getPassportTelemetry(),
+    });
+  });
+
+  // POST /api/cortex/context/invalidate — webhook/event hook for temporal drift & selective invalidation
+  server.middlewares.use('/api/cortex/context/invalidate', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      if (typeof parsed?.temporalMarker === 'string' && parsed.temporalMarker) {
+        const drift = detectTemporalDrift({
+          currentMarker: parsed.temporalMarker,
+          reason: typeof parsed.reason === 'string' ? parsed.reason : undefined,
+        });
+        return sendJson(res, 200, drift);
+      }
+      const result = invalidateContextCache({
+        kind: typeof parsed?.kind === 'string' ? parsed.kind : undefined,
+        query: typeof parsed?.query === 'string' ? parsed.query : undefined,
+        reason: typeof parsed?.reason === 'string' ? parsed.reason : undefined,
+      });
+      sendJson(res, 200, result);
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/context/recover — emergency context reconstruction from eventlog snapshots
+  server.middlewares.use('/api/cortex/context/recover', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      const agent = typeof parsed?.agent === 'string' && parsed.agent ? parsed.agent : 'unknown';
+      const result = await recoverEmergencyContext({
+        agent,
+        query: typeof parsed?.query === 'string' ? parsed.query : undefined,
+        limit: typeof parsed?.limit === 'number' ? parsed.limit : undefined,
+      });
+      sendJson(res, 200, result);
     } catch (err) {
       sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
     }

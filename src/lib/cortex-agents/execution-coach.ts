@@ -34,8 +34,16 @@ import {
   memoryContextProvider,
   gmailContextProvider,
   eventlogContextProvider,
+  type ContextBundle,
   type ContextNeed,
+  type ContextSource,
 } from './context-aggregator';
+import {
+  createContextPassport,
+  filterMissingNeeds,
+  hydrateContextPassport,
+  type ContextPassport,
+} from './context-passport';
 import { readEvents } from './eventlog';
 import type { EvidenceRef } from './forecaster';
 
@@ -63,6 +71,8 @@ export interface CoachAction {
    *  revise-and-recheck loop: the recheck verdict reports whether the
    *  simulated reception actually improved. */
   revisionOf?: number;
+  /** Optional warm ContextPassport from an upstream agent or prior coach pass. */
+  contextPassport?: ContextPassport | unknown;
 }
 
 export interface CoachFinding {
@@ -90,6 +100,8 @@ export interface CoachVerdict {
    *  verdict being revised. improved=null means stances weren't
    *  comparable (e.g. prior was 'unknown'). */
   revision?: { of: number; stanceBefore: string; stanceAfter: string; improved: boolean | null };
+  /** Warm ContextPassport minted from gathered/hydrated context for reuse in revision loops. */
+  contextPassport?: ContextPassport;
 }
 
 // ── Injectable deps ─────────────────────────────────────────────────────────
@@ -174,6 +186,7 @@ async function defaultFetchInbox(): Promise<{ threads?: any[] } | null> {
 interface GatheredContext {
   digest: string;
   sources: { kind: string; ref: string; label: string }[];
+  passport?: ContextPassport;
 }
 
 async function gatherRecipientContext(
@@ -196,14 +209,68 @@ async function gatherRecipientContext(
     // sees events that landed between verdict and revision.
     { kind: 'event', query: 'task.transition,agent.status', limit: 6 },
   ];
-  const bundle = await aggregateContext(needs, [
-    memoryContextProvider((q) => deps.searchMemory(q)),
-    gmailContextProvider(deps.fetchInbox),
-    eventlogContextProvider((opts) => readEvents(opts)),
-  ]);
+
+  const hydrated = hydrateContextPassport(
+    action.contextPassport ? { contextPassport: action.contextPassport } : undefined,
+    Date.now(),
+    { agent: 'execution-coach' },
+  );
+
+  let missingNeeds = hydrated.fresh
+    ? filterMissingNeeds(needs, hydrated.passport, { agent: 'execution-coach' })
+    : needs;
+
+  // During a revise-and-recheck loop, always refresh the eventlog temporal anchor
+  // so the recheck sees any events that landed between verdict and revision.
+  if (typeof action.revisionOf === 'number' && !missingNeeds.some((n) => n.kind === 'event')) {
+    const eventNeed = needs.find((n) => n.kind === 'event');
+    if (eventNeed) missingNeeds = [...missingNeeds, eventNeed];
+  }
+
+  const bundle: ContextBundle = missingNeeds.length > 0
+    ? await aggregateContext(missingNeeds, [
+        memoryContextProvider((q) => deps.searchMemory(q)),
+        gmailContextProvider(deps.fetchInbox),
+        eventlogContextProvider((opts) => readEvents(opts)),
+      ])
+    : {
+        digest: '',
+        sources: [],
+        known: new Map(),
+        byKind: {},
+        errors: [],
+        elapsedMs: 0,
+      };
+
+  const mergedMap = new Map<string, ContextSource>();
+  for (const s of hydrated.sources) {
+    mergedMap.set(`${s.kind}:${s.ref}`, { kind: s.kind, ref: s.ref, label: s.label, text: s.text });
+  }
+  for (const s of bundle.sources) {
+    mergedMap.set(`${s.kind}:${s.ref}`, s);
+  }
+  const mergedSources = Array.from(mergedMap.values());
+  const combinedDigest = [hydrated.digest, bundle.digest].filter(Boolean).join('\n\n').slice(0, 4000);
+
+  const passportBundle: ContextBundle = {
+    digest: combinedDigest,
+    sources: mergedSources,
+    known: new Map(mergedSources.map((s) => [`${s.kind}:${s.ref}`, s])),
+    byKind: bundle.byKind,
+    errors: bundle.errors,
+    elapsedMs: bundle.elapsedMs,
+  };
+  const passport = createContextPassport({
+    fromAgent: 'execution-coach',
+    toAgent: 'execution-coach',
+    contextBundle: passportBundle,
+    needs,
+  });
+
   return {
-    digest: bundle.digest.slice(0, 4000),
-    sources: bundle.sources.map((s) => ({ kind: s.kind, ref: s.ref, label: s.label })),
+    digest: combinedDigest,
+    sources: mergedSources.map((s) => ({ kind: s.kind, ref: s.ref, label: s.label })),
+    passport,
   };
 }
 
@@ -616,6 +683,9 @@ export async function coachAction(action: CoachAction, deps: CoachDeps = {}): Pr
   const deliberationMode = String(process.env.COACH_DELIBERATION || 'simulated').toLowerCase();
   try {
     const ctx = await gatherRecipientContext(action, profile, { searchMemory, fetchInbox });
+    if (ctx.passport) {
+      base.contextPassport = ctx.passport;
+    }
     let preDeliberation: { persona: string; position: string }[] | undefined;
     if (deliberationMode === 'full') {
       try {

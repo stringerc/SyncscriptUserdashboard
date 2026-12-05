@@ -31,7 +31,17 @@
 
 import type { AgentContext, AgentRuntime } from './runtime';
 import type { AgentId } from './types';
-import { gatherContext, hindsightContextProvider } from './context-aggregator';
+import {
+  gatherContext,
+  hindsightContextProvider,
+  type ContextBundle,
+  type ContextSource,
+} from './context-aggregator';
+import {
+  attachContextPassport,
+  createContextPassport,
+  hydrateContextPassport,
+} from './context-passport';
 import {
   attachPersonas,
   filePosition,
@@ -134,10 +144,21 @@ export async function runCounselPersonas(ctx: AgentContext, runtime: AgentRuntim
   }
 
   ctx.progress(0.2);
-  // Ground the panel in real project memory when Hindsight is reachable.
-  const memories = await hindsightRecall(`${s.question} ${s.context || ''}`.slice(0, 300));
-  const grounded = memories.length
-    ? { ...s, context: `${s.context || ''}\n\nPROJECT MEMORY (Hindsight recall):\n${memories.map((m) => `- ${m}`).join('\n')}`.slice(0, 3900) }
+  // Hydrate any incoming ContextPassport from an upstream agent; only query
+  // Hindsight if the passport did not already carry hindsight sources.
+  const incoming = hydrateContextPassport(ctx.task?.input, Date.now(), { agent: 'counsel-personas' });
+  const passportHindsight = incoming.sources.filter((src) => src.kind === 'hindsight').map((src) => src.text);
+  const memories = passportHindsight.length
+    ? passportHindsight
+    : await hindsightRecall(`${s.question} ${s.context || ''}`.slice(0, 300));
+  const extraWarm = incoming.fresh && incoming.digest
+    ? `\n\nWARM HANDOFF CONTEXT:\n${incoming.digest.slice(0, 1500)}`
+    : '';
+  const memoryLines = memories.length
+    ? `\n\nPROJECT MEMORY (Hindsight recall):\n${memories.map((m) => `- ${m}`).join('\n')}`
+    : '';
+  const grounded = (memoryLines || extraWarm)
+    ? { ...s, context: `${s.context || ''}${memoryLines}${extraWarm}`.slice(0, 3900) }
     : s;
 
   const text = await ctx.llm({
@@ -158,14 +179,43 @@ export async function runCounselPersonas(ctx: AgentContext, runtime: AgentRuntim
 
   // Dispatch one position task per persona — STRATEGIST hosts ephemeral
   // personas (it generated them; scout's small daily budget must not be
-  // able to stall a deliberation mid-session).
+  // able to stall a deliberation mid-session). Attach a ContextPassport so
+  // all personas inherit warm Hindsight + upstream context without re-querying.
   const round = attached.session.status === 'rebuttal' ? 2 : 1;
   const pending = (attached.session.personas || []).filter(
     (p) => !attached.session!.positions.some((x) => x.member === p.id && x.round === round),
   );
+  const handoffSources: ContextSource[] = [
+    ...incoming.sources.map((src) => ({ kind: src.kind, ref: src.ref, label: src.label, text: src.text })),
+    ...(passportHindsight.length
+      ? []
+      : memories.map((m, idx) => ({
+          kind: 'hindsight',
+          ref: `session:${sessionId}:h${idx}`,
+          label: 'Hindsight recall',
+          text: m,
+        }))),
+  ];
+  const passportBundle: ContextBundle = {
+    digest: [
+      incoming.digest,
+      memories.length ? `PROJECT MEMORY:\n${memories.map((m) => `- ${m}`).join('\n')}` : '',
+    ].filter(Boolean).join('\n\n').slice(0, 4000),
+    sources: handoffSources,
+    known: new Map(handoffSources.map((src) => [`${src.kind}:${src.ref}`, src])),
+    byKind: {},
+    errors: [],
+    elapsedMs: 0,
+  };
+  const handoffPassport = createContextPassport({
+    fromAgent: 'counsel-personas',
+    toAgent: 'counsel-persona-positions',
+    contextBundle: passportBundle,
+    needs: [{ kind: 'hindsight', query: s.question.slice(0, 200) }],
+  });
   const sub = runtime.submitTask('strategist' as AgentId, 'counsel_persona_positions',
     `Persona panel ${sessionId} R${round}: ${s.question.slice(0, 60)}`,
-    { sessionId });
+    attachContextPassport({ sessionId }, handoffPassport));
   const dispatched = sub.ok ? pending.length : 0;
 
   ctx.progress(1);
@@ -210,11 +260,21 @@ async function personaPositionAttempt(
   const isRebuttal = round === 2;
   const premortem = s.mode === 'premortem';
 
-  // Per-persona grounding: recall memories relevant to THIS lens so each
-  // advisor cites real project state, not generic worry.
-  const memories = await hindsightRecall(`${persona.axis} ${s.question}`.slice(0, 300), 4);
+  // Per-persona grounding: reuse warm ContextPassport sources when present
+  // to avoid redundant Hindsight cold-starts across 3-5 personas; fall back
+  // to lens-specific recall only when no hindsight sources arrived in the passport.
+  const passportCtx = hydrateContextPassport(ctx.task?.input, Date.now(), { agent: 'counsel-persona-positions' });
+  const passportMemories = passportCtx.sources
+    .filter((src) => src.kind === 'hindsight')
+    .map((src) => src.text);
+  const memories = passportMemories.length
+    ? passportMemories
+    : await hindsightRecall(`${persona.axis} ${s.question}`.slice(0, 300), 4);
   const memoryBlock = memories.length
     ? `PROJECT MEMORY relevant to your lens:\n${memories.map((m) => `- ${m}`).join('\n')}`
+    : '';
+  const warmHandoffBlock = passportCtx.fresh && passportCtx.digest && !passportMemories.length
+    ? `WARM HANDOFF CONTEXT:\n${passportCtx.digest.slice(0, 1200)}`
     : '';
 
   const stanceGuide = premortem
@@ -227,6 +287,7 @@ async function personaPositionAttempt(
     `You are an ephemeral advisor on a Go/No-Go counsel poll — NOT a Cortex staff agent. Stay in persona; do not cite staff-agent authority.`,
     `Decision under deliberation: "${s.question}"`,
     s.context ? `BRIEF (auto-assembled evidence):\n${s.context.slice(0, 2000)}` : '',
+    warmHandoffBlock,
     memoryBlock,
     `Lane: ${s.lane}. Mode: ${s.mode || 'standard'}.`,
     stanceGuide,

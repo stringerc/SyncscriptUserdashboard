@@ -20,6 +20,7 @@ import {
   gmailContextProvider,
   type ContextNeed,
 } from './context-aggregator';
+import { hydrateContextPassport, filterMissingNeeds } from './context-passport';
 import { rulesBlock } from './rules';
 import { drainSafePending, listProposals, isSafeAutoProposal } from '../cortex-initiative-ledger';
 import { autoApproveSafeStrategyProposals } from './strategy-proposals';
@@ -94,26 +95,32 @@ function sourcesFromContext(contexts: { kind: PrepSource['kind']; ref: string; l
  *  context aggregator. Each channel returns PrepSource entries; empty
  *  channels contribute nothing (honest silence). */
 async function gatherContext(
-  meeting: { title: string; attendees: string[]; start?: number },
+  meeting: { title: string; attendees: string[]; start?: number; contextPassport?: unknown },
   deps: {
     searchMemory: (query: string) => Promise<unknown>;
     fetchInbox: () => Promise<{ threads?: any[] } | null>;
   },
 ): Promise<ReturnType<typeof sourcesFromContext>> {
+  const hydrated = hydrateContextPassport({ contextPassport: meeting.contextPassport });
   const attendees = meeting.attendees.slice(0, 4).filter(Boolean);
-  const needs: ContextNeed[] = [
+  const allNeeds: ContextNeed[] = [
     ...attendees.map((a) => ({ kind: 'memory', query: a })),
     ...(meeting.title ? [{ kind: 'memory', query: meeting.title }] : []),
     ...attendees.map((a) => ({ kind: 'gmail', query: a })),
   ];
+  const needs = filterMissingNeeds(allNeeds, hydrated.passport);
 
-  const bundle = await aggregateContext(needs, [
-    memoryContextProvider((q) => deps.searchMemory(q)),
-    gmailContextProvider(deps.fetchInbox),
-  ]);
+  const bundle = needs.length > 0
+    ? await aggregateContext(needs, [
+        memoryContextProvider((q) => deps.searchMemory(q)),
+        gmailContextProvider(deps.fetchInbox),
+      ])
+    : { sources: [], digest: '', errors: [], elapsedMs: 0 };
 
-  const contexts: { kind: PrepSource['kind']; ref: string; label: string; text: string }[] =
-    bundle.sources.map((s) => ({ kind: s.kind as PrepSource['kind'], ref: s.ref, label: s.label, text: s.text }));
+  const contexts: { kind: PrepSource['kind']; ref: string; label: string; text: string }[] = [
+    ...hydrated.sources.map((s) => ({ kind: s.kind as PrepSource['kind'], ref: s.ref, label: s.label, text: s.text })),
+    ...bundle.sources.map((s) => ({ kind: s.kind as PrepSource['kind'], ref: s.ref, label: s.label, text: s.text })),
+  ];
 
   if (meeting.start) {
     contexts.push({
@@ -183,10 +190,16 @@ export function makePrepWorker(deps: {
   async function buildMeetingBrief(ctx: any, meeting: { title: string; attendees: string[]; start?: number }) {
     ctx.progress(0.15);
 
-    const gathered = await gatherContext(meeting, {
-      searchMemory: (q) => deps.toolExecute('cortex_memory', { action: 'search', query: q, limit: 6 }, 20_000, ctx.telemetry),
-      fetchInbox: deps.fetchInbox,
-    });
+    const gathered = await gatherContext(
+      {
+        ...meeting,
+        contextPassport: ctx.task?.input?.contextPassport,
+      },
+      {
+        searchMemory: (q) => deps.toolExecute('cortex_memory', { action: 'search', query: q, limit: 6 }, 20_000, ctx.telemetry),
+        fetchInbox: deps.fetchInbox,
+      },
+    );
     ctx.progress(0.45);
 
     if (!gathered.sources.length) {

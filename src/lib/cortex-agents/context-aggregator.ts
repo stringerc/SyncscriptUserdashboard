@@ -583,20 +583,247 @@ function evictOldest<T>(map: Map<string, CacheEntry<T>>) {
   if (oldestKey) map.delete(oldestKey);
 }
 
+export const DEFAULT_CACHE_TTL_MS = 45_000;
+export const MIN_ADAPTIVE_TTL_MS = 15_000;
+export const MAX_ADAPTIVE_TTL_MS = 120_000;
+
+export interface TtlTelemetry {
+  lastHash: string;
+  volatility: number;
+  ttlMs: number;
+  predictedTtlMs: number;
+  avgChangeIntervalMs: number | null;
+  lastChangeAt: number;
+  updates: number;
+  lastUpdatedAt: number;
+}
+
+export interface DriftEvent {
+  at: number;
+  kind: string;
+  reason: string;
+  invalidated: number;
+}
+
+const ttlTelemetry = new Map<string, TtlTelemetry>();
+const driftEvents: DriftEvent[] = [];
+let lastTemporalMarker: string | null = null;
+
+function fastHash(input: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16);
+}
+
+function evictOldestTelemetry() {
+  if (ttlTelemetry.size <= CACHE_MAX) return;
+  let oldestKey: string | null = null;
+  let oldestAt = Infinity;
+  for (const [k, v] of ttlTelemetry) {
+    if (v.lastUpdatedAt < oldestAt) { oldestAt = v.lastUpdatedAt; oldestKey = k; }
+  }
+  if (oldestKey) ttlTelemetry.delete(oldestKey);
+}
+
+/**
+ * Lightweight online predictor over ttlTelemetry: estimates the next change
+ * window from the EMA of observed change intervals and volatility, tightening
+ * TTL proactively as the expected change boundary approaches.
+ */
+export function predictOptimalTtl(key: string, now = Date.now()): number {
+  const t = ttlTelemetry.get(key);
+  if (!t) return DEFAULT_CACHE_TTL_MS;
+  if (!t.avgChangeIntervalMs || t.avgChangeIntervalMs <= 0) {
+    return t.ttlMs;
+  }
+  const elapsedSinceChange = Math.max(0, now - t.lastChangeAt);
+  const remainingWindow = Math.max(0, t.avgChangeIntervalMs - elapsedSinceChange);
+  // Target 60% of the remaining expected stability window, penalized by volatility.
+  const volatilityFactor = 1 - Math.min(0.6, t.volatility * 0.6);
+  const predicted = Math.round(
+    Math.min(t.ttlMs, Math.max(MIN_ADAPTIVE_TTL_MS, remainingWindow * 0.6 * volatilityFactor)),
+  );
+  return Math.max(MIN_ADAPTIVE_TTL_MS, Math.min(MAX_ADAPTIVE_TTL_MS, predicted));
+}
+
+/**
+ * Adjust cache TTL for a key based on whether the resolved bundle changed:
+ * - Changed payload: volatility spikes, TTL shrinks toward MIN_ADAPTIVE_TTL_MS (15s).
+ * - Unchanged payload: volatility decays, TTL expands toward MAX_ADAPTIVE_TTL_MS (120s).
+ */
+export function computeAdaptiveTtl(key: string, digest: string): number {
+  const hash = fastHash(digest);
+  const prev = ttlTelemetry.get(key);
+  const now = Date.now();
+  if (!prev) {
+    ttlTelemetry.set(key, {
+      lastHash: hash,
+      volatility: 0,
+      ttlMs: DEFAULT_CACHE_TTL_MS,
+      predictedTtlMs: DEFAULT_CACHE_TTL_MS,
+      avgChangeIntervalMs: null,
+      lastChangeAt: now,
+      updates: 1,
+      lastUpdatedAt: now,
+    });
+    evictOldestTelemetry();
+    return DEFAULT_CACHE_TTL_MS;
+  }
+
+  const changed = prev.lastHash !== hash;
+  const volatility = changed
+    ? Math.min(1, prev.volatility * 0.5 + 0.5)
+    : Math.max(0, prev.volatility * 0.6);
+  const ttlMs = changed
+    ? Math.max(MIN_ADAPTIVE_TTL_MS, Math.round(prev.ttlMs * 0.65))
+    : Math.min(MAX_ADAPTIVE_TTL_MS, Math.round(prev.ttlMs * 1.35));
+
+  let avgChangeIntervalMs = prev.avgChangeIntervalMs;
+  let lastChangeAt = prev.lastChangeAt;
+  if (changed) {
+    const interval = Math.max(1_000, now - prev.lastChangeAt);
+    avgChangeIntervalMs = prev.avgChangeIntervalMs
+      ? Math.round(0.4 * interval + 0.6 * prev.avgChangeIntervalMs)
+      : interval;
+    lastChangeAt = now;
+  }
+
+  const next: TtlTelemetry = {
+    lastHash: hash,
+    volatility,
+    ttlMs,
+    predictedTtlMs: ttlMs,
+    avgChangeIntervalMs,
+    lastChangeAt,
+    updates: prev.updates + 1,
+    lastUpdatedAt: now,
+  };
+  ttlTelemetry.set(key, next);
+  next.predictedTtlMs = predictOptimalTtl(key, now);
+  evictOldestTelemetry();
+  return ttlMs;
+}
+
+/**
+ * Selectively invalidate cached context/field entries matching a provider kind
+ * or query substring (e.g. when a calendar webhook or commitment update lands).
+ */
+export function invalidateContextCache(opts: {
+  kind?: string;
+  query?: string;
+  reason?: string;
+} = {}): { invalidated: number; keys: string[] } {
+  const kindNeedle = (opts.kind || '').toLowerCase();
+  const queryNeedle = (opts.query || '').toLowerCase();
+  const keys: string[] = [];
+
+  const matches = (k: string) => {
+    const lower = k.toLowerCase();
+    if (!kindNeedle && !queryNeedle) return true;
+    if (kindNeedle && !lower.includes(kindNeedle)) return false;
+    if (queryNeedle && !lower.includes(queryNeedle)) return false;
+    return true;
+  };
+
+  for (const k of Array.from(contextCache.keys())) {
+    if (matches(k)) {
+      contextCache.delete(k);
+      ttlTelemetry.delete(k);
+      keys.push(k);
+    }
+  }
+  for (const k of Array.from(fieldCache.keys())) {
+    if (matches(k)) {
+      fieldCache.delete(k);
+      ttlTelemetry.delete(k);
+      keys.push(k);
+    }
+  }
+
+  if (keys.length > 0 || opts.reason) {
+    driftEvents.push({
+      at: Date.now(),
+      kind: opts.kind || 'all',
+      reason: opts.reason || 'manual-invalidation',
+      invalidated: keys.length,
+    });
+    if (driftEvents.length > 50) driftEvents.shift();
+  }
+  return { invalidated: keys.length, keys };
+}
+
+/**
+ * Compare an external temporal marker (e.g. calendar ETag, commitment revision,
+ * or event marker) against the last observed marker and selectively invalidate
+ * cached temporal/calendar context when drift is detected.
+ */
+export function detectTemporalDrift(opts: {
+  currentMarker: string;
+  reason?: string;
+}): { drifted: boolean; invalidated: number; previousMarker: string | null } {
+  const prev = lastTemporalMarker;
+  if (prev === null) {
+    lastTemporalMarker = opts.currentMarker;
+    return { drifted: false, invalidated: 0, previousMarker: null };
+  }
+  if (prev === opts.currentMarker) {
+    return { drifted: false, invalidated: 0, previousMarker: prev };
+  }
+  lastTemporalMarker = opts.currentMarker;
+  const res = invalidateContextCache({
+    kind: 'temporal',
+    reason: opts.reason || `temporal-drift:${prev}->${opts.currentMarker}`,
+  });
+  return { drifted: true, invalidated: res.invalidated, previousMarker: prev };
+}
+
+export function clearContextCache(): void {
+  contextCache.clear();
+  fieldCache.clear();
+  ttlTelemetry.clear();
+  driftEvents.length = 0;
+  lastTemporalMarker = null;
+}
+
+export function getContextCacheStats() {
+  return {
+    contextEntries: contextCache.size,
+    fieldEntries: fieldCache.size,
+    adaptiveEntries: Array.from(ttlTelemetry.entries()).map(([key, t]) => ({ key, ...t })),
+    driftEvents: driftEvents.slice(-20),
+  };
+}
+
 export function gatherContextCached(
   needs: ContextNeed[],
   providers: ContextProvider[] | Record<string, ContextProvider>,
-  opts: { timeoutMs?: number; sourceMaxChars?: number; ttlMs?: number } = {},
+  opts: { timeoutMs?: number; sourceMaxChars?: number; ttlMs?: number; adaptive?: boolean } = {},
 ): Promise<ContextBundle> {
-  const ttlMs = opts.ttlMs ?? 45_000;
-  if (ttlMs <= 0) return gatherContext(needs, providers, opts);
+  if (opts.ttlMs !== undefined && opts.ttlMs <= 0) return gatherContext(needs, providers, opts);
   const kinds = (Array.isArray(providers) ? providers : Object.values(providers)).map((p) => p.kind);
   const key = cacheKey('ctx', needs, kinds);
+  const useAdaptive = opts.adaptive === true || opts.ttlMs === undefined;
+  const effectiveTtl = useAdaptive
+    ? (ttlTelemetry.has(key) ? predictOptimalTtl(key) : (opts.ttlMs ?? DEFAULT_CACHE_TTL_MS))
+    : opts.ttlMs!;
   const hit = contextCache.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) {
+  if (hit && Date.now() - hit.at < effectiveTtl) {
     return hit.promise.then((b) => ({ ...b, cacheHit: true }));
   }
-  const promise = gatherContext(needs, providers, opts);
+  const promise = gatherContext(needs, providers, opts)
+    .then((bundle) => {
+      if (useAdaptive) {
+        computeAdaptiveTtl(key, bundle.digest);
+      }
+      return bundle;
+    })
+    .catch((err) => {
+      contextCache.delete(key);
+      throw err;
+    });
   contextCache.set(key, { at: Date.now(), promise });
   evictOldest(contextCache);
   return promise;
@@ -605,17 +832,31 @@ export function gatherContextCached(
 export function gatherFieldsCached(
   needs: ContextFieldNeed[],
   providers: ContextFieldProvider[] | Record<string, ContextFieldProvider>,
-  opts: { timeoutMs?: number; ttlMs?: number } = {},
+  opts: { timeoutMs?: number; ttlMs?: number; adaptive?: boolean } = {},
 ): Promise<FieldBundle> {
-  const ttlMs = opts.ttlMs ?? 45_000;
-  if (ttlMs <= 0) return gatherFields(needs, providers, opts);
+  if (opts.ttlMs !== undefined && opts.ttlMs <= 0) return gatherFields(needs, providers, opts);
   const kinds = (Array.isArray(providers) ? providers : Object.values(providers)).map((p) => p.kind);
   const key = cacheKey('fld', needs, kinds);
+  const useAdaptive = opts.adaptive === true || opts.ttlMs === undefined;
+  const effectiveTtl = useAdaptive
+    ? (ttlTelemetry.has(key) ? predictOptimalTtl(key) : (opts.ttlMs ?? DEFAULT_CACHE_TTL_MS))
+    : opts.ttlMs!;
   const hit = fieldCache.get(key);
-  if (hit && Date.now() - hit.at < ttlMs) {
+  if (hit && Date.now() - hit.at < effectiveTtl) {
     return hit.promise.then((b) => ({ ...b, cacheHit: true }));
   }
-  const promise = gatherFields(needs, providers, opts);
+  const promise = gatherFields(needs, providers, opts)
+    .then((bundle) => {
+      if (useAdaptive) {
+        const fingerprint = bundle.digest || JSON.stringify(bundle.fields.map((f) => [f.provider, f.name, f.value]));
+        computeAdaptiveTtl(key, fingerprint);
+      }
+      return bundle;
+    })
+    .catch((err) => {
+      fieldCache.delete(key);
+      throw err;
+    });
   fieldCache.set(key, { at: Date.now(), promise });
   evictOldest(fieldCache);
   return promise;
@@ -763,6 +1004,150 @@ async function defaultAgentGraphReaders(): Promise<Required<AgentGraphReaders>> 
   };
 }
 
+export interface DependencyEdge {
+  planId: string;
+  agentId: string;
+  itemId: string;
+  dependsOnId: string;
+  targetAgentId?: string;
+  blocked: boolean;
+  failedUpstream: boolean;
+}
+
+export interface AgentDependencyGraph {
+  edges: DependencyEdge[];
+  blockedItems: number;
+  cascadeRisks: Array<{ upstreamId: string; upstreamAgentId: string; impactedItems: string[] }>;
+  byAgent: Record<string, { inboundDeps: number; outboundDeps: number; blocked: number }>;
+}
+
+/**
+ * Extract directed dependency edges, blocked items, and failure-cascade risks
+ * from agent plans (items[].dependsOn) for orchestration and load balancing.
+ */
+export function buildAgentDependencyGraph(plans: any[]): AgentDependencyGraph {
+  const itemById = new Map<string, { agentId: string; status: string }>();
+  for (const p of plans) {
+    const agentId = String(p?.agentId || '?');
+    for (const it of p?.items || []) {
+      if (it?.id) {
+        itemById.set(String(it.id), { agentId, status: String(it?.status || 'pending') });
+      }
+    }
+  }
+
+  const edges: DependencyEdge[] = [];
+  const byAgent: Record<string, { inboundDeps: number; outboundDeps: number; blocked: number }> = {};
+  const cascadeMap = new Map<string, { upstreamAgentId: string; impactedItems: Set<string> }>();
+  let blockedItems = 0;
+
+  const ensureAgent = (id: string) => {
+    if (!byAgent[id]) byAgent[id] = { inboundDeps: 0, outboundDeps: 0, blocked: 0 };
+    return byAgent[id];
+  };
+
+  for (const p of plans) {
+    const planId = String(p?.id || '');
+    const agentId = String(p?.agentId || '?');
+    for (const it of p?.items || []) {
+      const itemId = String(it?.id || '');
+      const status = String(it?.status || 'pending');
+      const deps: string[] = Array.isArray(it?.dependsOn) ? it.dependsOn.map(String) : [];
+      if (!deps.length) continue;
+
+      let itemBlocked = false;
+      for (const depId of deps) {
+        const target = itemById.get(depId);
+        const failedUpstream = target?.status === 'failed';
+        const blocked = status !== 'completed' && status !== 'failed' && target?.status !== 'completed';
+        if (blocked) itemBlocked = true;
+
+        edges.push({
+          planId,
+          agentId,
+          itemId,
+          dependsOnId: depId,
+          ...(target?.agentId ? { targetAgentId: target.agentId } : {}),
+          blocked,
+          failedUpstream,
+        });
+
+        ensureAgent(agentId).outboundDeps += 1;
+        if (target?.agentId) ensureAgent(target.agentId).inboundDeps += 1;
+
+        if (failedUpstream && itemId) {
+          let entry = cascadeMap.get(depId);
+          if (!entry) {
+            entry = { upstreamAgentId: target?.agentId || '?', impactedItems: new Set() };
+            cascadeMap.set(depId, entry);
+          }
+          entry.impactedItems.add(itemId);
+        }
+      }
+      if (itemBlocked) {
+        blockedItems += 1;
+        ensureAgent(agentId).blocked += 1;
+      }
+    }
+  }
+
+  const cascadeRisks = Array.from(cascadeMap.entries()).map(([upstreamId, v]) => ({
+    upstreamId,
+    upstreamAgentId: v.upstreamAgentId,
+    impactedItems: Array.from(v.impactedItems),
+  }));
+
+  return { edges, blockedItems, cascadeRisks, byAgent };
+}
+
+function formatDependencyField(provider: string, name: string, plans: any[]): ContextField {
+  const graph = buildAgentDependencyGraph(plans);
+  const edgeLines = graph.edges.slice(0, 12).map((e) => {
+    const target = e.targetAgentId ? `${e.targetAgentId}:${e.dependsOnId}` : e.dependsOnId;
+    const flag = e.failedUpstream ? ' [CASCADE-RISK]' : e.blocked ? ' [BLOCKED]' : '';
+    return `${e.agentId}:${e.itemId} -> ${target}${flag}`;
+  });
+  return {
+    provider,
+    name,
+    label: `${graph.edges.length} dependency edges (${graph.blockedItems} blocked, ${graph.cascadeRisks.length} cascade risks)`,
+    value: graph,
+    text: edgeLines.join('\n') || 'no plan dependency edges',
+  };
+}
+
+/**
+ * Cross-Agent Dependency Graph Provider — exposes plan dependency edges,
+ * blocked items, and failure-cascade risks as typed ContextFields.
+ */
+export function agentDependencyProvider(readers?: AgentGraphReaders): ContextFieldProvider {
+  return {
+    kind: 'agent-dependencies',
+    async fetchAll(needs) {
+      const r = readers ?? await defaultAgentGraphReaders();
+      const plans: any[] = await r.readPlans?.() ?? [];
+      const out: ContextField[] = [];
+      for (const need of needs) {
+        try {
+          if (need.name === 'edges' || need.name === 'graph' || need.name === 'dependencies') {
+            out.push(formatDependencyField('agent-dependencies', need.name, plans));
+          } else if (need.name === 'cascade-risks') {
+            const graph = buildAgentDependencyGraph(plans);
+            out.push({
+              provider: 'agent-dependencies',
+              name: 'cascade-risks',
+              label: `${graph.cascadeRisks.length} failure cascade risks`,
+              value: graph.cascadeRisks,
+              text: graph.cascadeRisks.map((c) => `${c.upstreamAgentId}:${c.upstreamId} -> impacts [${c.impactedItems.join(', ')}]`).join('\n') || 'no cascade risks',
+            });
+          }
+        } catch { /* honest-empty per need */ }
+      }
+      return out;
+    },
+  };
+}
+
 /**
  * Agent-graph fields — the cross-agent dependency/traffic picture as
  * typed state: roster, per-kind flux performance, plan dependency edges
@@ -818,6 +1203,9 @@ export function agentGraphFieldProvider(readers?: AgentGraphReaders): ContextFie
                 `${p.agentId}: "${p.title}" — ${p.items} items, ${p.edges} deps, ${p.failed} failed`,
               ).join('\n'),
             });
+          } else if (need.name === 'dependencies') {
+            const plans: any[] = await r.readPlans?.() ?? [];
+            out.push(formatDependencyField('agent-graph', 'dependencies', plans));
           } else if (need.name === 'traffic') {
             const msgs: any[] = await r.readMessages() ?? [];
             const recent = msgs.slice(-30);
