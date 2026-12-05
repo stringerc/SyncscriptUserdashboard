@@ -31,6 +31,7 @@
 
 import type { AgentContext, AgentRuntime } from './runtime';
 import type { AgentId } from './types';
+import { gatherContext, hindsightContextProvider } from './context-aggregator';
 import {
   attachPersonas,
   filePosition,
@@ -51,23 +52,12 @@ const MAX_PERSONAS = 5;
  *  failure — grounding is additive, never a hard dependency. */
 export async function hindsightRecall(query: string, maxChars = 1200): Promise<string[]> {
   try {
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), 5000);
-    const res = await fetch(`${HINDSIGHT_URL}/v1/default/banks/${HINDSIGHT_BANK}/memories/recall`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: query.slice(0, 400), budget: HINDSIGHT_BUDGET }),
-      signal: ctl.signal,
-    });
-    clearTimeout(t);
-    if (!res.ok) return [];
-    const data: any = await res.json();
-    const results = Array.isArray(data?.results) ? data.results : [];
-    return results
-      .map((r: any) => String(r?.text || '').trim())
-      .filter(Boolean)
-      .slice(0, 6)
-      .map((t: string) => t.slice(0, 300));
+    const bundle = await gatherContext(
+      [{ kind: 'hindsight', query: query.slice(0, 400), limit: 6, maxChars: 300 }],
+      [hindsightContextProvider({ url: HINDSIGHT_URL, bank: HINDSIGHT_BANK, budget: HINDSIGHT_BUDGET, timeoutMs: 5000 })],
+      { timeoutMs: 5000 },
+    );
+    return bundle.sources.map((s) => s.text).slice(0, 6);
   } catch {
     return [];
   }

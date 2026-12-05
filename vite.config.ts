@@ -50,6 +50,7 @@ import { registerCortexStrategicRoutes } from './src/server/cortex-strategic-rou
 import { registerCortexOpsRoutes } from './src/server/cortex-ops-routes';
 
 import { registerCortexAmbientContextRoute } from './src/server/cortex-ambient-context-route';
+import { registerCortexContextRoutes } from './src/server/cortex-context-routes';
 
 import { registerCortexVitalsRoutes } from './src/server/cortex-vitals-routes';
 
@@ -4831,6 +4832,9 @@ function apiProxyPlugin(): Plugin {
       // ── Ambient macOS context sensor ──
       // Extracted to src/server/cortex-ambient-context-route.ts.
       registerCortexAmbientContextRoute(server, { setCortexCors });
+
+      // ── Unified context gather (cross-domain aggregator service) ──
+      registerCortexContextRoutes(server, { setCortexCors });
 
       // ── Vitals routes: world-state / vigilance / gev-url ──
       // Extracted to src/server/cortex-vitals-routes.ts.

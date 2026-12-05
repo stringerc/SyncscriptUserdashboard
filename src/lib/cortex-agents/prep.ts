@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
 import {
-  gatherContext as aggregateContext,
+  gatherContextCached as aggregateContext,
   memoryContextProvider,
   gmailContextProvider,
   type ContextNeed,

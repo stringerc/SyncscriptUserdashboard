@@ -178,3 +178,137 @@ describe('gmailContextProvider', () => {
     expect(out).toHaveLength(3);
   });
 });
+
+describe('eventlogContextProvider', () => {
+  it('maps persisted events to citable sources with type#seq refs', async () => {
+    const { eventlogContextProvider } = await import('./context-aggregator');
+    const events = [
+      { seq: 7, type: 'agent.run.completed', agentId: 'counsel', at: 1 },
+      { seq: 8, type: 'task.failed', at: 2 },
+    ];
+    const provider = eventlogContextProvider(() => events);
+    const out = await provider.fetchAll([{ kind: 'event', query: 'agent.run.completed,task.failed', limit: 10 }]);
+    expect(out).toHaveLength(2);
+    expect(out[0].ref).toBe('agent.run.completed#7');
+    expect(out[0].kind).toBe('event');
+  });
+
+  it('passes agentId filter through to the reader', async () => {
+    const { eventlogContextProvider } = await import('./context-aggregator');
+    let seen: any = null;
+    const provider = eventlogContextProvider((opts) => { seen = opts; return []; });
+    await provider.fetchAll([{ kind: 'event', ref: 'forecaster', limit: 5 }]);
+    expect(seen.agentId).toBe('forecaster');
+    expect(seen.limit).toBe(5);
+  });
+});
+
+describe('hindsightContextProvider', () => {
+  it('POSTs recall and maps results to hindsight sources', async () => {
+    const { hindsightContextProvider } = await import('./context-aggregator');
+    const calls: any[] = [];
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async (url: any, init: any) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({
+        results: [{ text: 'dana prefers async updates' }, { text: '' }, { text: 'second hit' }],
+      }), { status: 200 });
+    }) as any;
+    try {
+      const provider = hindsightContextProvider({ url: 'http://hs.test', bank: 'cortex', budget: 'low', timeoutMs: 2000 });
+      const out = await provider.fetchAll([{ kind: 'hindsight', query: 'dana prefs', limit: 6 }]);
+      expect(calls).toHaveLength(1);
+      expect(calls[0].url).toBe('http://hs.test/v1/default/banks/cortex/memories/recall');
+      expect(calls[0].body.query).toBe('dana prefs');
+      expect(out).toHaveLength(2); // empty text skipped
+      expect(out[0].kind).toBe('hindsight');
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
+  it('returns honest-empty on engine failure', async () => {
+    const { hindsightContextProvider } = await import('./context-aggregator');
+    const orig = globalThis.fetch;
+    globalThis.fetch = (async () => new Response('err', { status: 500 })) as any;
+    try {
+      const provider = hindsightContextProvider({ url: 'http://hs.test', timeoutMs: 2000 });
+      const out = await provider.fetchAll([{ kind: 'hindsight', query: 'q' }]);
+      expect(out).toEqual([]);
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+});
+
+describe('gatherFields + built-in field providers', () => {
+  const fieldProvider = {
+    kind: 'test-state',
+    async fetchAll(needs: any[]) {
+      return needs.map((n) => ({
+        provider: 'test-state', name: n.name, label: `field ${n.name}`,
+        value: { n: n.name, arg: n.args?.x }, text: `text:${n.name}`,
+      }));
+    },
+  };
+
+  it('groups needs by kind and exposes byKey lookup + digest', async () => {
+    const { gatherFields } = await import('./context-aggregator');
+    const bundle = await gatherFields(
+      [{ kind: 'test-state', name: 'alpha', args: { x: 1 } }, { kind: 'test-state', name: 'beta' }],
+      [fieldProvider],
+    );
+    expect(bundle.fields).toHaveLength(2);
+    expect(bundle.byKey.get('test-state:alpha')?.value).toEqual({ n: 'alpha', arg: 1 });
+    expect(bundle.digest).toContain('## test-state:alpha');
+    expect(bundle.errors).toEqual([]);
+  });
+
+  it('records no-provider errors honestly', async () => {
+    const { gatherFields } = await import('./context-aggregator');
+    const bundle = await gatherFields([{ kind: 'missing', name: 'x' }], [fieldProvider]);
+    expect(bundle.fields).toEqual([]);
+    expect(bundle.errors[0]).toMatchObject({ kind: 'missing', name: 'x', error: 'no-provider' });
+  });
+
+  it('recipientGraphFieldProvider returns typed profiles + digest text', async () => {
+    process.env.CORTEX_AGENTS_STATE_DIR = `${process.cwd()}/.cortex-runtime-test-fields`;
+    const { recipientGraphFieldProvider } = await import('./context-aggregator');
+    const provider = recipientGraphFieldProvider();
+    const out = await provider.fetchAll([{ kind: 'recipient-graph', name: 'profile', args: { ref: 'nobody@example.com' } }]);
+    expect(out).toHaveLength(1);
+    expect(out[0].name).toBe('profile:nobody@example.com');
+    expect(out[0].text).toContain('NO HISTORY');
+  });
+});
+
+describe('gatherContextCached / gatherFieldsCached', () => {
+  it('serves identical need-sets from cache within TTL', async () => {
+    const { gatherContextCached } = await import('./context-aggregator');
+    let calls = 0;
+    const counting: ContextProvider = {
+      kind: 'counting',
+      async fetchAll() { calls++; return [src('counting', 'a')]; },
+    };
+    const needs = [{ kind: 'counting', query: 'q' }];
+    const b1 = await gatherContextCached(needs, [counting], { ttlMs: 60_000 });
+    const b2 = await gatherContextCached(needs, [counting], { ttlMs: 60_000 });
+    expect(calls).toBe(1);
+    expect(b2.sources).toEqual(b1.sources);
+    // ttlMs: 0 bypasses cache
+    await gatherContextCached(needs, [counting], { ttlMs: 0 });
+    expect(calls).toBe(2);
+  });
+
+  it('different need-sets do not collide', async () => {
+    const { gatherContextCached } = await import('./context-aggregator');
+    let calls = 0;
+    const counting: ContextProvider = {
+      kind: 'counting2',
+      async fetchAll() { calls++; return []; },
+    };
+    await gatherContextCached([{ kind: 'counting2', query: 'a' }], [counting], { ttlMs: 60_000 });
+    await gatherContextCached([{ kind: 'counting2', query: 'b' }], [counting], { ttlMs: 60_000 });
+    expect(calls).toBe(2);
+  });
+});

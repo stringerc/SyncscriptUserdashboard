@@ -30,7 +30,7 @@ import {
   type RecipientProfile,
 } from './recipient-graph';
 import {
-  gatherContext as aggregateContext,
+  gatherContextCached as aggregateContext,
   memoryContextProvider,
   gmailContextProvider,
   type ContextNeed,
