@@ -103,12 +103,13 @@ async function probe(node: FleetNode): Promise<void> {
 
 function clamp01(x: number): number { return Math.min(1, Math.max(0, x)); }
 
-// GPD/PWM tail fit over a latency sample set. Returns null when the sample
-// count is too small for a stable exceedance pool.
-function computeTailHealth(latencies: number[]) {
-  if (latencies.length < 50) return null;
+// GPD/PWM tail fit over a latency sample set. tailFrac sets the exceedance
+// quantile (0.05 = 95th-pct threshold, matching the pooled metric); a higher
+// tailFrac trades tail depth for more exceedances on small windows.
+function computeTailHealth(latencies: number[], tailFrac = 0.05, minSamples = 50) {
+  if (latencies.length < minSamples) return null;
   const sorted = [...latencies].sort((a, b) => a - b);
-  const threshold = sorted[Math.floor(sorted.length * 0.95)] ?? sorted[sorted.length - 1];
+  const threshold = sorted[Math.floor(sorted.length * (1 - tailFrac))] ?? sorted[sorted.length - 1];
   const exceedances = sorted.filter(x => x > threshold).map(x => x - threshold);
   try {
     const fit = fitGPD_PWM(exceedances, threshold, exceedances.length / latencies.length);
@@ -186,7 +187,7 @@ function computeMetrics() {
   const tailHealthScore = pooled?.score ?? null;
   const gpd = pooled?.gpd ?? null;
   const tailQuantiles = pooled?.quantiles ?? null;
-  const tailByNode: Record<string, { score: number; q99: number }> = {};
+  const tailByNode: Record<string, { score: number | null; q99: number | null; recentScore: number | null }> = {};
   for (const n of FLEET) {
     const lats = state.get(n.name)!.latencies;
     // Per-node buffers cap at LAT_BUFFER=240 and fitGPD_PWM needs ≥10
@@ -194,13 +195,22 @@ function computeMetrics() {
     // (~33 min uptime) before a per-node fit is even possible.
     if (lats.length < 200) continue;
     const t = computeTailHealth(lats);
+    // Recent-window fit for the trigger path: last 120 samples (~20 min) at
+    // a 90th-pct threshold gives ~12 exceedances — halves the ~40min memory
+    // of the full-window score so a transient spike stops flagging sooner.
+    const recent = computeTailHealth(lats.slice(-120), 0.10);
     // Per-node fits run on ~12 exceedances — PWM can explode (xi>3,
     // q99~1e100) on outlier-dominated pools and pin score=0 for ~40min,
     // which is alarm fatigue, not signal. A degenerate fit means "can't
-    // model this node's tail", not "node is dead" — exclude it rather
-    // than attribute falsely. Pooled fit keeps its data volume and stays.
-    if (t && (t.gpd.xi > 3 || t.quantiles.q99 > 1_000_000)) continue;
-    if (t) tailByNode[n.name] = { score: +t.score.toFixed(4), q99: t.quantiles.q99 };
+    // model this node's tail", not "node is dead" — null that window
+    // rather than attribute falsely. Pooled fit keeps its volume, stays.
+    const degenerate = (f: any) => f && (f.gpd.xi > 3 || f.quantiles.q99 > 1_000_000);
+    if (degenerate(t) && degenerate(recent)) continue;
+    tailByNode[n.name] = {
+      score: t && !degenerate(t) ? +t.score.toFixed(4) : null,
+      q99: t && !degenerate(t) ? t.quantiles.q99 : null,
+      recentScore: recent && !degenerate(recent) ? +recent.score.toFixed(4) : null,
+    };
   }
 
   // ── Aggregate (equal weights; timing skipped — no dep graph in v1) ──
@@ -288,20 +298,23 @@ function deriveRecommendations(snap: any): Recommendation[] {
   // worst per-node tail fit rather than the slowest node: a chronically slow
   // node (mlx-lm ~600ms baseline) dominates the pooled exceedances and would
   // absorb blame for another node's event-loop saturation.
-  const perNodeTails = (r.tailByNode ?? {}) as Record<string, { score: number; q99: number }>;
-  const worstNodeEntry = Object.entries(perNodeTails).sort((a, b) => a[1].score - b[1].score)[0];
+  const perNodeTails = (r.tailByNode ?? {}) as Record<string, { score: number | null; q99: number | null; recentScore: number | null }>;
+  const worstNodeEntry = (Object.entries(perNodeTails) as [string, { score: number | null; q99: number | null; recentScore: number | null }][])
+    .map(([name, e]) => ({ name, trig: nodeTriggerScore(e), e }))
+    .filter(x => x.trig !== null)
+    .sort((a, b) => (a.trig as number) - (b.trig as number))[0];
   // Fire on pooled degradation OR a single node's tail collapsing — pooled
   // dilutes one bad node across ~2k samples, so per-node must be able to
   // trigger on its own (harsher 0.4 bar to keep single-node noise quiet).
   const pooledBad = r.tailHealthScore !== null && r.tailHealthScore < 0.5;
-  const nodeBad = !!worstNodeEntry && worstNodeEntry[1].score < 0.4;
+  const nodeBad = !!worstNodeEntry && (worstNodeEntry.trig as number) < 0.4;
   if (pooledBad || nodeBad) {
-    const worstScore = worstNodeEntry?.[1].score ?? null;
+    const worstScore = worstNodeEntry?.trig ?? null;
     const effScore = worstScore !== null ? Math.min(r.tailHealthScore ?? 1, worstScore) : (r.tailHealthScore ?? 0.5);
     const sev = effScore < 0.3 ? 'critical' : 'warn';
-    const tailTarget = nodeBad ? worstNodeEntry![0] : (worstScore !== null && worstScore < 0.5 ? worstNodeEntry![0] : slowest);
+    const tailTarget = nodeBad ? worstNodeEntry!.name : (worstScore !== null && worstScore < 0.5 ? worstNodeEntry!.name : slowest);
     const attribution = worstNodeEntry
-      ? `worst per-node tail: ${worstNodeEntry[0]} score=${worstNodeEntry[1].score} Q99=${worstNodeEntry[1].q99}ms`
+      ? `worst per-node tail: ${worstNodeEntry.name} trig=${worstNodeEntry.trig} stable=${worstNodeEntry.e.score ?? 'n/a'} Q99=${worstNodeEntry.e.q99 ?? '?'}ms`
       : 'no per-node attribution yet (nodes warming)';
     recs.push({
       id: 'tail-degraded', severity: sev, actuator: 'prewarm', target: tailTarget,
@@ -360,10 +373,20 @@ function deriveRecommendations(snap: any): Recommendation[] {
   return recs;
 }
 
+// Trigger-effective per-node score: prefer the recent 20-min window so a
+// transient spike stops flagging sooner; fall back to the stable window.
+function nodeTriggerScore(entry: { score: number | null; recentScore?: number | null } | undefined): number | null {
+  if (!entry) return null;
+  return entry.recentScore ?? entry.score;
+}
+
 function worstTailNodeName(snap: any): string | null {
-  const perNode = (snap?.resonance?.tailByNode ?? {}) as Record<string, { score: number }>;
-  const worst = Object.entries(perNode).sort((a, b) => a[1].score - b[1].score)[0];
-  return worst && worst[1].score < 0.5 ? worst[0] : null;
+  const perNode = (snap?.resonance?.tailByNode ?? {}) as Record<string, { score: number | null; recentScore?: number | null }>;
+  const worst = Object.entries(perNode)
+    .map(([name, e]) => [name, nodeTriggerScore(e)] as const)
+    .filter((x): x is readonly [string, number] => x[1] !== null)
+    .sort((a, b) => a[1] - b[1])[0];
+  return worst && worst[1] < 0.5 ? worst[0] : null;
 }
 
 // Recommendation-set change detection — log only on transitions so
