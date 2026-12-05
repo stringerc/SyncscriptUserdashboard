@@ -325,6 +325,10 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   const gaplessAnalyserRef = useRef<AnalyserNode | null>(null);
   const gaplessSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const gaplessNextStartRef = useRef(0);
+  // Adaptive playback-rate state for the gapless timeline — persists
+  // across sentences (a starvation dip mid-reply shouldn't reset at every
+  // sentence boundary) and resets whenever the timeline is killed.
+  const gaplessPlaybackRateRef = useRef(1);
   const gaplessVuRafRef = useRef<number | null>(null);
 
   // ==========================================================================
@@ -1058,6 +1062,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       try { src.stop(); } catch {}
     }
     gaplessNextStartRef.current = 0;
+    gaplessPlaybackRateRef.current = 1;
     if (gaplessVuRafRef.current != null) {
       cancelAnimationFrame(gaplessVuRafRef.current);
       gaplessVuRafRef.current = null;
@@ -1374,7 +1379,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
       src.connect(analyser);
-      const when = Math.max(ctx.currentTime + 0.03, gaplessNextStartRef.current);
+      const when = Math.max(ctx.currentTime + 0.015, gaplessNextStartRef.current);
       src.start(when);
       // 72ms tail trim — same as the landing player, kills inter-chunk echo.
       // Floor at 20ms advance so a sub-72ms buffer can't schedule backwards.
@@ -1458,12 +1463,21 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
    *  failed mid-sentence (caller must rewind + re-speak via blob), false
    *  when nothing could be scheduled. First audio lands ~300ms into
    *  synthesis. */
-  const schedulePcmQueue = useCallback(async (queue: PcmQueue, epoch: number): Promise<{ status: 'full' | 'partial' | false; sources: AudioBufferSourceNode[] }> => {
+  const schedulePcmQueue = useCallback(async (queue: PcmQueue, epoch: number, label?: string): Promise<{ status: 'full' | 'partial' | false; sources: AudioBufferSourceNode[] }> => {
     const none = { status: false as const, sources: [] as AudioBufferSourceNode[] };
     const graph = await ensureGaplessGraph();
     if (!graph) return none;
     const { ctx, analyser } = graph;
     let scheduled = 0;
+    let gapEvents = 0;
+    // Adaptive playback-rate dip: when pocket-tts's arrival clock falls
+    // behind the playback clock (sub-realtime synthesis under host CPU
+    // contention), scheduled chunks would otherwise start late and every
+    // boundary becomes an audible gap. Slowing playback ~3% stretches the
+    // buffer back toward the arrival rate; pitch shift is below the
+    // perceptual threshold for a cloned voice and it recovers to 1.0 as
+    // soon as ~0.5s of runway is rebuilt. State lives in
+    // gaplessPlaybackRateRef so it persists across sentence boundaries.
     const mine: AudioBufferSourceNode[] = [];
     const pending: PcmChunk[] = [];
     let pendingSecs = 0;
@@ -1473,14 +1487,29 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       const src = ctx.createBufferSource();
       src.buffer = audioBuf;
       src.connect(analyser);
-      const when = Math.max(ctx.currentTime + 0.03, gaplessNextStartRef.current);
+      const ahead = gaplessNextStartRef.current - ctx.currentTime;
+      const dipFloor = gaplessPlaybackRateRef.current < 1 ? 0.5 : 0.15;
+      const targetRate = ahead < dipFloor ? 0.97 : 1;
+      gaplessPlaybackRateRef.current += (targetRate - gaplessPlaybackRateRef.current) * 0.35;
+      if (Math.abs(gaplessPlaybackRateRef.current - targetRate) < 0.005) gaplessPlaybackRateRef.current = targetRate;
+      src.playbackRate.value = gaplessPlaybackRateRef.current;
+      // Starvation telemetry: when the contiguous point has fallen behind
+      // the playback clock, this chunk starts late = an audible gap.
+      // Log the first few per sentence so choppy-onset reports carry
+      // real gap sizes/timing instead of guesses.
+      const gap = gaplessNextStartRef.current - ctx.currentTime;
+      const when = Math.max(ctx.currentTime + 0.015, gaplessNextStartRef.current);
+      if (gap < -0.04 && gapEvents < 6) {
+        gapEvents += 1;
+        console.info(`[tts-gap] starvation ${Math.round(-gap * 1000)}ms at chunk ${scheduled} rate=${gaplessPlaybackRateRef.current.toFixed(2)} (sentence "${(label || '?').slice(0, 32)}…")`);
+      }
       src.start(when);
       // PCM chunks are contiguous slices of ONE generation — schedule them
       // exactly back-to-back. The 72ms tail trim is only correct for
       // separately-generated sentence blobs; applied per ~340ms chunk it
       // removed ~21% of the audio and overlapped every boundary 3-4x/sec =
       // the "shaken sentence" warble.
-      gaplessNextStartRef.current = when + audioBuf.duration;
+      gaplessNextStartRef.current = when + audioBuf.duration / gaplessPlaybackRateRef.current;
       gaplessSourcesRef.current.add(src);
       mine.push(src);
       src.onended = () => {
@@ -1512,11 +1541,12 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         // delayed first audio until a full second of PCM had ARRIVED —
         // on cold pocket-tts that's 1.5-3s of dead air after the UI already
         // shows 'speaking', which reads as Cortex cutting out at the
-        // beginning of every reply. 0.45s keeps time-to-first-audio under
-        // ~700ms while absorbing pocket-tts's ~1s burst jitter; steady-state
-        // 0.9s holds enough contiguous PCM to ride out inter-burst holes
-        // without starving the playback clock.
-        const cushion = scheduled === 0 ? 0.45 : 0.9;
+        // beginning of every reply. 0.6s keeps time-to-first-audio under
+        // ~800ms while giving the first scheduled block enough runway to
+        // survive pocket-tts's ~500ms inter-burst deserts; steady-state
+        // 0.9s holds a deeper cushion so playback never catches the
+        // arrival clock during a desert.
+        const cushion = scheduled === 0 ? 0.6 : 0.9;
         if (pendingSecs < cushion) continue;
         for (const c of pending.splice(0)) scheduleOne(c);
         pendingSecs = 0;
@@ -1588,7 +1618,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         // a truncated stream rewinds here so the blob retry re-speaks
         // the whole sentence instead of leaving a mid-word hole.
         const timelineMark = gaplessNextStartRef.current;
-        const r = await schedulePcmQueue(streamQueue, currentEpoch);
+        const r = await schedulePcmQueue(streamQueue, currentEpoch, item.text);
         if (streamEpochRef.current !== currentEpoch) break;
         if (r.status === 'full') {
           logSpokenSentence(item, 'stream', Date.now() - item.queuedAt);
@@ -1645,6 +1675,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
           try { src.stop(); } catch {}
         }
         gaplessNextStartRef.current = 0;
+        gaplessPlaybackRateRef.current = 1;
         setTtsOutputLevel(0);
         try {
           await speakBrowserFallback(
@@ -1828,6 +1859,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       gaplessSourcesRef.current.delete(src);
     }
     gaplessNextStartRef.current = 0;
+    gaplessPlaybackRateRef.current = 1;
     setTtsOutputLevel(0);
     if (activeAudioRef.current) {
       activeAudioRef.current.pause();

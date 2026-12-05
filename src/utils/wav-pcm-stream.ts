@@ -228,7 +228,10 @@ function pcmToFloat32(
   return out;
 }
 
-const PCM_BLOCK_BYTES = 16384; // ~340ms at 24kHz mono — smooth scheduling granularity
+// ~170ms at 24kHz mono — finer granularity than the old 341ms blocks so
+// the gapless scheduler can place audio closer to arrival times and the
+// first cushion flush needs less accumulated audio.
+const PCM_BLOCK_BYTES = 8192;
 
 /**
  * Pump a WAV byte stream into a PcmQueue of Float32 mono chunks.
