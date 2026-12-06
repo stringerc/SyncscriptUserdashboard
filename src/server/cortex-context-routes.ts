@@ -38,6 +38,7 @@ import { recallCortexMemory } from '../lib/cortex-memory';
 import { compileDailyMission, getAutonomousShiftWindow, loadDailyMission } from '../lib/cortex-agents/daily-mission';
 import { triageSignalToGoalAndPlan, queryDocumentIndex, type DocumentPageIndex } from '../lib/cortex-agents/signal-triage';
 import { compileEveningPresentation, loadEveningPresentation } from '../lib/cortex-agents/evening-presentation';
+import { renderBragVideo } from '../lib/cortex-agents/brag-presentation';
 import { prepareRepoWorktree, inspectRepoWorktree, mergeRepoWorktree, discardRepoWorktree } from '../lib/cortex-agents/repo-worktrees';
 import { listPlans } from '../lib/cortex-agents/plan';
 import fs from 'node:fs';
@@ -359,10 +360,100 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
         dayKey: typeof parsed?.dayKey === 'string' ? parsed.dayKey : undefined,
         repos: Array.isArray(parsed?.repos) ? parsed.repos : undefined,
         sinceIso: typeof parsed?.sinceIso === 'string' ? parsed.sinceIso : undefined,
+        renderVideo: Boolean(parsed?.renderVideo),
+        bragDurationSec: typeof parsed?.bragDurationSec === 'number' ? parsed.bragDurationSec : undefined,
       });
       sendJson(res, 200, { ok: true, presentation });
     } catch (err) {
       sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // POST /api/cortex/presentation/render-brag — render 6:30 PM Brag video (.mp4 + poster) via Chromium + ffmpeg
+  server.middlewares.use('/api/cortex/presentation/render-brag', async (req: any, res: any) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (!setCortexCors(req, res)) return sendJson(res, 403, { error: 'Cross-origin access forbidden' });
+    if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'POST only' });
+    try {
+      const body = await readBody(req, MAX_BODY);
+      const parsed = JSON.parse(body || '{}');
+      const dayKey = typeof parsed?.dayKey === 'string' ? parsed.dayKey : undefined;
+      let presentation = loadEveningPresentation(dayKey);
+      if (!presentation) {
+        presentation = await compileEveningPresentation({ dayKey });
+      }
+      const brag = await renderBragVideo(presentation, {
+        durationSec: typeof parsed?.durationSec === 'number' ? parsed.durationSec : undefined,
+        fps: typeof parsed?.fps === 'number' ? parsed.fps : undefined,
+        width: typeof parsed?.width === 'number' ? parsed.width : undefined,
+        height: typeof parsed?.height === 'number' ? parsed.height : undefined,
+      });
+      presentation.brag = brag;
+      fs.writeFileSync(presentation.artifacts.jsonPath, JSON.stringify(presentation, null, 2));
+      fs.writeFileSync(path.join(path.dirname(presentation.artifacts.jsonPath), 'latest.json'), JSON.stringify(presentation, null, 2));
+      sendJson(res, 200, { ok: true, brag, presentation });
+    } catch (err) {
+      sendJson(res, 500, { error: String((err as Error)?.message || err).slice(0, 200) });
+    }
+  });
+
+  // GET /api/cortex/presentation/media/... — serve brag.mp4, brag.jpg, composition/index.html & bundled audio safely
+  server.middlewares.use('/api/cortex/presentation/media', (req: any, res: any) => {
+    if (!setCortexCors(req, res)) { res.statusCode = 403; return res.end('Forbidden'); }
+    if (req.method !== 'GET' && req.method !== 'HEAD') { res.statusCode = 405; return res.end('GET only'); }
+    try {
+      const url = new URL(req.url || '/', 'http://localhost');
+      const strippedPath = url.pathname.replace(/^\/api\/cortex\/presentation\/media\/?/, '');
+      const rawRel = decodeURIComponent((url.searchParams.get('file') || strippedPath || 'brag.mp4').replace(/^\/+/, ''));
+      const stateDir = path.resolve(process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime'));
+      const bragRoot = path.resolve(path.join(stateDir, 'presentations', 'brag'));
+      const target = path.resolve(bragRoot, rawRel || 'brag.mp4');
+      if (target !== bragRoot && !target.startsWith(bragRoot + path.sep)) {
+        res.statusCode = 403;
+        return res.end('Path traversal denied');
+      }
+      if (!fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+        res.statusCode = 404;
+        return res.end('Brag asset not found');
+      }
+      const ext = path.extname(target).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        '.mp4': 'video/mp4',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.png': 'image/png',
+        '.html': 'text/html; charset=utf-8',
+        '.mp3': 'audio/mpeg',
+        '.ogg': 'audio/ogg',
+        '.md': 'text/markdown; charset=utf-8',
+        '.txt': 'text/plain; charset=utf-8',
+        '.json': 'application/json',
+      };
+      const mime = mimeMap[ext] || 'application/octet-stream';
+      const stat = fs.statSync(target);
+      res.setHeader('Content-Type', mime);
+      res.setHeader('Accept-Ranges', 'bytes');
+
+      const rangeHeader = String(req.headers?.range || '');
+      const rangeMatch = rangeHeader.match(/^bytes=(\d+)-(\d*)$/);
+      if (rangeMatch && stat.size > 0) {
+        const start = Math.min(stat.size - 1, Number(rangeMatch[1]));
+        const end = rangeMatch[2] ? Math.min(stat.size - 1, Number(rangeMatch[2])) : stat.size - 1;
+        res.statusCode = 206;
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        if (req.method === 'HEAD') return res.end();
+        return fs.createReadStream(target, { start, end }).pipe(res);
+      }
+
+      res.statusCode = 200;
+      res.setHeader('Content-Length', String(stat.size));
+      if (req.method === 'HEAD') return res.end();
+      return fs.createReadStream(target).pipe(res);
+    } catch (err) {
+      res.statusCode = 500;
+      return res.end(String((err as Error)?.message || err));
     }
   });
 

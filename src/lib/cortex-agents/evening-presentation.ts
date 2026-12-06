@@ -25,6 +25,7 @@ import { listStrategyProposals, type StrategyProposal } from './strategy-proposa
 import { getPassportTelemetry } from './context-passport';
 import type { TaskArchiveRecord } from './archive';
 import { inspectRepoWorktree, type WorktreeStatus } from './repo-worktrees';
+import { compileBragScaffold, renderBragVideo, type BragArtifacts } from './brag-presentation';
 
 const execFileAsync = promisify(execFile);
 
@@ -103,6 +104,7 @@ export interface EveningPresentation {
     mdPath: string;
     htmlPath: string;
   };
+  brag?: BragArtifacts;
 }
 
 function getStateDir(): string {
@@ -396,6 +398,8 @@ export async function compileEveningPresentation(opts: {
   dayKey?: string;
   repos?: string[];
   sinceIso?: string;
+  renderVideo?: boolean;
+  bragDurationSec?: number;
 } = {}): Promise<EveningPresentation> {
   const now = opts.now ?? Date.now();
   const dayKey = opts.dayKey || localDayKey(now);
@@ -590,6 +594,17 @@ export async function compileEveningPresentation(opts: {
     ...basePres,
     artifacts: { jsonPath, mdPath, htmlPath },
   };
+
+  try {
+    pres.brag = opts.renderVideo
+      ? await renderBragVideo(pres, { durationSec: opts.bragDurationSec })
+      : compileBragScaffold(pres, { durationSec: opts.bragDurationSec });
+  } catch (err: any) {
+    try {
+      const scaffold = compileBragScaffold(pres, { durationSec: opts.bragDurationSec });
+      pres.brag = { ...scaffold, rendered: false, renderError: String(err?.message || err).slice(0, 200) };
+    } catch {}
+  }
 
   const markdown = renderPresentationMarkdown(basePres);
   const html = renderPresentationHtml(basePres);

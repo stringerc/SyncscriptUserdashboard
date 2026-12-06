@@ -23,6 +23,7 @@ import {
   discardRepoWorktree,
 } from './repo-worktrees';
 import { compileEveningPresentation, loadEveningPresentation } from './evening-presentation';
+import { renderBragVideo } from './brag-presentation';
 import { loadMission } from './mission';
 import { getPlan, resetPlansCacheForTests } from './plan';
 import { fireEventRoutines } from './event-routines';
@@ -461,4 +462,33 @@ describe('Daily Goal Compiler, Motion Triage & 6:30 PM Presentation', () => {
     expect(disc.removed).toBe(true);
     expect(fs.existsSync(prep.worktreePath)).toBe(false);
   });
+
+  it('builds full /brag Hyperframes composition and renders a verified MP4 + poster with beat-synced audio', async () => {
+    const dayNow = new Date('2026-12-05T18:30:00').getTime();
+    const dayKey = localDayKey(dayNow);
+    await compileDailyMission({ now: dayNow, force: true, focus: 'Ship SyncScript Brag Reel' });
+    const pres = await compileEveningPresentation({ now: dayNow, dayKey, repos: [] });
+
+    expect(pres.brag).toBeTruthy();
+    expect(fs.existsSync(pres.brag!.planPath)).toBe(true);
+    expect(fs.existsSync(pres.brag!.briefPath)).toBe(true);
+    expect(fs.existsSync(pres.brag!.compositionHtmlPath)).toBe(true);
+    expect(fs.existsSync(pres.brag!.shareCopyPath)).toBe(true);
+    expect(fs.readFileSync(pres.brag!.compositionHtmlPath, 'utf8')).toContain('data-composition="true"');
+
+    // Real end-to-end headless Chromium + ffmpeg MP4 + frame-0 poster bake render (fast 2s @ 6fps for unit CI)
+    const rendered = await renderBragVideo(pres, { durationSec: 2, fps: 6, width: 640, height: 360, posterSec: 1.0 });
+    expect(rendered.rendered).toBe(true);
+    expect(rendered.videoPath && fs.existsSync(rendered.videoPath)).toBe(true);
+    expect(rendered.posterPath && fs.existsSync(rendered.posterPath)).toBe(true);
+    expect(fs.statSync(rendered.videoPath!).size).toBeGreaterThan(10_000);
+
+    const ffprobeBin = fs.existsSync('/opt/homebrew/bin/ffprobe') ? '/opt/homebrew/bin/ffprobe' : 'ffprobe';
+    const probe = execFileSync(ffprobeBin, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', rendered.videoPath!], {
+      encoding: 'utf8',
+    });
+    const parsedProbe = JSON.parse(probe);
+    expect(parsedProbe.streams.some((s: any) => s.codec_type === 'video' && s.codec_name === 'h264')).toBe(true);
+    expect(parsedProbe.streams.some((s: any) => s.codec_type === 'audio')).toBe(true);
+  }, 45_000);
 });

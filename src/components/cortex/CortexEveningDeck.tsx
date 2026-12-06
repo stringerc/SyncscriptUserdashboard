@@ -30,6 +30,8 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
   const [slideIdx, setSlideIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [compiling, setCompiling] = useState(false);
+  const [renderingBrag, setRenderingBrag] = useState(false);
+  const [showBragReel, setShowBragReel] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +77,33 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
       setCompiling(false);
     }
   }, []);
+
+  const renderBragMp4 = useCallback(async () => {
+    setRenderingBrag(true);
+    setError(null);
+    setActionNotice(null);
+    try {
+      const res = await fetch('/api/cortex/presentation/render-brag', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ dayKey: pres?.dayKey }),
+      });
+      const data = await res.json();
+      if (data?.ok && data.presentation) {
+        setPres(data.presentation);
+        setShowBragReel(true);
+        setActionNotice(
+          `Rendered /brag MP4 (${data.brag?.durationSec || 20}s @ ${data.brag?.fps || 30}fps) in ${Math.round((data.brag?.renderMs || 0) / 1000)}s.`,
+        );
+      } else {
+        setError(data?.error || 'Brag MP4 render failed');
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Brag MP4 render error');
+    } finally {
+      setRenderingBrag(false);
+    }
+  }, [pres?.dayKey]);
 
   const runWorktreeAction = useCallback(async (repoPath: string, action: 'merge' | 'discard') => {
     setBusyAction(true);
@@ -173,6 +202,12 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <button onClick={() => setShowBragReel((v) => !v)} style={deckBtn('#a855f7', false)}>
+              {showBragReel ? '▥ SLIDE VIEW' : '▶ BRAG REEL'}
+            </button>
+            <button onClick={renderBragMp4} disabled={renderingBrag} style={deckBtn('#34d399', renderingBrag)}>
+              {renderingBrag ? 'RENDERING MP4…' : '🎬 RENDER BRAG MP4'}
+            </button>
             <button onClick={recompile} disabled={compiling} style={deckBtn('#38bdf8', compiling)}>
               {compiling ? 'COMPILING…' : '↻ RECOMPILE'}
             </button>
@@ -185,6 +220,29 @@ export const CortexEveningDeck: React.FC<{ onClose: () => void }> = ({ onClose }
           {loading && !pres && <div style={{ fontSize: 11, color: DIM }}>Assembling commits, DAG plans, and deliverables…</div>}
           {error && <div style={{ fontSize: 10, color: '#f87171', marginBottom: 12 }}>ERROR: {error}</div>}
           {actionNotice && <div style={{ fontSize: 10, color: '#34d399', marginBottom: 12, padding: '6px 10px', border: '1px solid rgba(52,211,153,0.35)', borderRadius: 4, background: 'rgba(52,211,153,0.08)' }}>{actionNotice}</div>}
+
+          {showBragReel && (
+            <div style={{ marginBottom: 18, background: 'rgba(2,6,23,0.85)', border: '1px solid rgba(168,85,247,0.38)', borderRadius: 8, padding: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, fontSize: 10, color: '#e9d5ff' }}>
+                <span>/BRAG HYPERFRAMES PRESENTATION ({pres?.brag?.rendered ? 'RENDERED MP4 + POSTER READY' : 'INTERACTIVE MOTION COMPOSITION PREVIEW'})</span>
+                <span style={{ color: DIM }}>{pres?.brag?.musicTrack || 'happy-beats-business-moves-vol-12'}</span>
+              </div>
+              {pres?.brag?.rendered ? (
+                <video
+                  controls
+                  poster={`/api/cortex/presentation/media/brag.jpg?v=${pres.generatedAt}`}
+                  src={`/api/cortex/presentation/media/brag.mp4?v=${pres.generatedAt}`}
+                  style={{ width: '100%', aspectRatio: '16 / 9', borderRadius: 6, background: '#000' }}
+                />
+              ) : (
+                <iframe
+                  title="Brag Hyperframes Composition"
+                  src={`/api/cortex/presentation/media/composition/index.html?v=${pres?.generatedAt || 0}`}
+                  style={{ width: '100%', aspectRatio: '16 / 9', border: 'none', borderRadius: 6, background: '#070b14' }}
+                />
+              )}
+            </div>
+          )}
 
           {slide && (
             <div>

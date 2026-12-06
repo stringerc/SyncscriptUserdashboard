@@ -29,7 +29,7 @@ function createMockConnectApp() {
   };
   const listener = (req: http.IncomingMessage, res: http.ServerResponse) => {
     const urlPath = (req.url || '/').split('?')[0];
-    const match = routes.find((r) => r.path === urlPath);
+    const match = routes.find((r) => r.path === urlPath || urlPath.startsWith(`${r.path}/`));
     if (!match) {
       res.statusCode = 404;
       res.end(JSON.stringify({ error: 'not found' }));
@@ -353,6 +353,15 @@ describe('/api/cortex/context/fields concurrent load & cache stress', () => {
       expect(extraRes).toHaveLength(25);
       expect(extraRes.every((r) => r.status === 200)).toBe(true);
       expect(extraRes.slice(0, 15).every((r) => r.data?.autoSent === false)).toBe(true);
+
+      // Verify Brag media endpoint serves composition HTML & blocks path traversal cleanly
+      const [htmlRes, travRes] = await Promise.all([
+        fetch(`${baseUrl}/api/cortex/presentation/media/composition/index.html`),
+        fetch(`${baseUrl}/api/cortex/presentation/media?file=../../package.json`),
+      ]);
+      expect(htmlRes.status).toBe(200);
+      expect(await htmlRes.text()).toContain('data-composition="true"');
+      expect(travRes.status).toBe(403);
     } finally {
       if (prevStateDir !== undefined) process.env.CORTEX_AGENTS_STATE_DIR = prevStateDir;
       else delete process.env.CORTEX_AGENTS_STATE_DIR;
