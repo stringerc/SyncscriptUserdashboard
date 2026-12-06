@@ -20,6 +20,7 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { getUnrestrictedState, MLX_ABLITERATED_PORT } from './unrestricted-mode';
 
 const ROOT = process.cwd();
 const PY = (v: string) => path.join(ROOT, 'tools', v, '.venv', 'bin', 'python');
@@ -93,6 +94,23 @@ const SIDECARS: Record<string, SidecarDef> = {
       stdio: ['ignore', ...logFds('mlx-lm')],
       detached: true,
     }),
+  },
+  'mlx-abliterated': {
+    port: MLX_ABLITERATED_PORT,
+    healthPath: '/v1/models',
+    bootTimeoutMs: 180_000,
+    spawn: () => {
+      const state = getUnrestrictedState();
+      return spawn('/opt/homebrew/bin/mlx_lm.server', [
+        '--model', state.model,
+        '--host', '127.0.0.1', '--port', String(state.port || MLX_ABLITERATED_PORT),
+      ], {
+        cwd: ROOT,
+        env: { ...process.env, KMP_DUPLICATE_LIB_OK: 'TRUE' },
+        stdio: ['ignore', ...logFds('mlx-abliterated')],
+        detached: true,
+      });
+    },
   },
   'imsg-rpc': {
     port: 8930,
@@ -210,6 +228,23 @@ export function sweepIdleSidecars(now = Date.now()): string[] {
     reaped.push(name);
   }
   return reaped;
+}
+
+/** Probe a sidecar without waking it. */
+export async function probeSidecar(name: string): Promise<boolean> {
+  const def = SIDECARS[name];
+  if (!def) return false;
+  return probe(def);
+}
+
+/** Gracefully stop a manager-spawned sidecar to release RAM immediately. */
+export function stopSidecar(name: string): boolean {
+  const r = runtimes.get(name);
+  if (!r?.child) return false;
+  try { r.child.kill('SIGTERM'); } catch {}
+  r.child = null;
+  r.spawning = false;
+  return true;
 }
 
 /** Status snapshot for observability endpoints. */

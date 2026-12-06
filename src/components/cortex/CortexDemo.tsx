@@ -380,6 +380,67 @@ export default function CortexDemo() {
   const [autonomousGoal, setAutonomousGoal] = useState<string>('Audit physical host diagnostics and verify Cortex test gates');
   const [autonomousRunning, setAutonomousRunning] = useState<boolean>(false);
   const [autonomousResult, setAutonomousResult] = useState<any>(null);
+  const [unrestrictedMode, setUnrestrictedMode] = useState<{
+    enabled: boolean;
+    model: string;
+    cached: boolean;
+    sidecarUp: boolean;
+    busy: boolean;
+    presets: Array<{ id: string; label: string; model: string; sizeGB: string; cached?: boolean }>;
+  }>({
+    enabled: false,
+    model: 'mlx-community/Josiefied-Qwen3-8B-abliterated-v1-4bit',
+    cached: false,
+    sidecarUp: false,
+    busy: false,
+    presets: [],
+  });
+
+  useEffect(() => {
+    let active = true;
+    fetch('/api/cortex/unrestricted')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d?.ok) return;
+        setUnrestrictedMode((prev) => ({
+          ...prev,
+          enabled: Boolean(d.enabled),
+          model: d.model || prev.model,
+          cached: Boolean(d.cached),
+          sidecarUp: Boolean(d.sidecarUp),
+          presets: Array.isArray(d.presets) ? d.presets : prev.presets,
+        }));
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  const updateUnrestrictedConfig = useCallback(async (payload: { enabled?: boolean; model?: string; warm?: boolean; stop?: boolean }) => {
+    setUnrestrictedMode((prev) => ({ ...prev, busy: true }));
+    try {
+      const res = await fetch('/api/cortex/unrestricted', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, by: 'CortexDemo' }),
+      });
+      const d = await res.json();
+      if (d?.ok) {
+        setUnrestrictedMode((prev) => ({
+          ...prev,
+          enabled: Boolean(d.enabled),
+          model: d.model || prev.model,
+          cached: Boolean(d.cached),
+          sidecarUp: Boolean(d.sidecarUp),
+          presets: Array.isArray(d.presets) ? d.presets : prev.presets,
+          busy: false,
+        }));
+      } else {
+        setUnrestrictedMode((prev) => ({ ...prev, busy: false }));
+      }
+    } catch {
+      setUnrestrictedMode((prev) => ({ ...prev, busy: false }));
+    }
+  }, []);
 
   // Subconscious Stream of Consciousness (Phenomenological Transparency)
   type CognitivePhase = 'ingestion' | 'attention' | 'hypothesis' | 'veto' | 'actuation' | 'homeostasis' | 'dreaming';
@@ -2047,6 +2108,8 @@ STATE OF BEING TELEMETRY (verified live tool results — ground truth, cite thes
           body: JSON.stringify({
             context: 'cortex',
             agentic: true,
+            unrestricted: unrestrictedMode.enabled,
+            ...(unrestrictedMode.enabled ? { tier: 'unrestricted' } : {}),
             sessionId: agentSessionIdRef.current,
             systemPrompt: `You are Cortex, the operational consciousness substrate of SyncScript with full executive agency on the user's macOS host.
   Host: macOS Darwin arm64 | Workspace: /Users/Apple/syncscript | Home: /Users/Apple
@@ -3077,6 +3140,57 @@ STATE OF BEING TELEMETRY (verified live tool results — ground truth, cite thes
         >
           {autoExpandTools ? '💻 DEV VIEW: EXPANDED' : '💬 CONVERSATIONAL: COMPACT'}
         </button>
+
+        <button
+          id="btn-mlx-abliterated-toggle"
+          disabled={unrestrictedMode.busy}
+          onClick={() => updateUnrestrictedConfig({ enabled: !unrestrictedMode.enabled, warm: !unrestrictedMode.enabled })}
+          title={`Local Apple Silicon MLX Abliterated (${unrestrictedMode.model}) · ${unrestrictedMode.sidecarUp ? 'Sidecar Live :8933' : unrestrictedMode.cached ? 'Cached Ready' : 'Not Cached Yet'}`}
+          style={{
+            background: unrestrictedMode.enabled ? 'rgba(244, 63, 94, 0.18)' : 'rgba(255, 255, 255, 0.05)',
+            border: `1px solid ${unrestrictedMode.enabled ? 'rgba(244, 63, 94, 0.65)' : 'rgba(255, 255, 255, 0.15)'}`,
+            borderRadius: 4,
+            padding: '3px 8px',
+            color: unrestrictedMode.enabled ? '#fda4af' : '#d4d4d8',
+            fontSize: 10,
+            fontWeight: 600,
+            cursor: unrestrictedMode.busy ? 'wait' : 'pointer',
+            fontFamily: 'monospace',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 4,
+          }}
+        >
+          {unrestrictedMode.busy
+            ? '⏳ MLX ABLITERATED...'
+            : unrestrictedMode.enabled
+              ? `🔓 MLX ABLITERATED: ON${unrestrictedMode.sidecarUp ? ' · LIVE' : ' · LAZY'}`
+              : '🔒 CLOUD MATRIX'}
+        </button>
+        {unrestrictedMode.enabled && unrestrictedMode.presets.length > 0 && (
+          <select
+            aria-label="Select MLX Abliterated Model"
+            value={unrestrictedMode.model}
+            disabled={unrestrictedMode.busy}
+            onChange={(e) => updateUnrestrictedConfig({ model: e.target.value, warm: true })}
+            style={{
+              background: 'rgba(15, 23, 42, 0.85)',
+              border: '1px solid rgba(244, 63, 94, 0.4)',
+              borderRadius: 4,
+              padding: '2px 6px',
+              color: '#fecdd3',
+              fontSize: 10,
+              fontFamily: 'monospace',
+              outline: 'none',
+            }}
+          >
+            {unrestrictedMode.presets.map((p) => (
+              <option key={p.id} value={p.model}>
+                {p.label} {p.cached ? '✓' : '↓'}
+              </option>
+            ))}
+          </select>
+        )}
 
         <button
           id="chip-proactive-audit"

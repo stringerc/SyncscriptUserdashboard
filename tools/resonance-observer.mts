@@ -64,6 +64,7 @@ const FLEET: FleetNode[] = [
   { name: 'emotion-ser',     url: 'http://127.0.0.1:8941/', lazy: true },
   { name: 'speaches',        url: 'http://127.0.0.1:8932/health', lazy: true },
   { name: 'mlx-lm',          url: 'http://127.0.0.1:8931/v1/models', lazy: true },
+  { name: 'mlx-abliterated', url: 'http://127.0.0.1:8933/v1/models', lazy: true },
   { name: 'parakeet-stt',    url: 'http://127.0.0.1:8179/', lazy: true },
   { name: 'chatterbox-tts',  url: 'http://127.0.0.1:8920/', lazy: true },
   { name: 'imsg-rpc',        url: 'http://127.0.0.1:8930/', lazy: true },

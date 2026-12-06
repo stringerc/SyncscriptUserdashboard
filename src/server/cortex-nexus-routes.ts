@@ -29,6 +29,12 @@ import { getWorldState, formatWorldStateHeader } from '../lib/cortex-world-state
 import { correctionBlock } from '../lib/cortex-agent/claim-check';
 import { epistemicGate } from '../lib/cortex-agent/epistemic';
 import { scheduleEpistemicAudit } from '../lib/cortex-agent/epistemic-audit';
+import { ensureSidecar } from '../lib/cortex-agent/sidecars';
+import {
+  getUnrestrictedState,
+  UNRESTRICTED_DIRECTIVE,
+  type UnrestrictedState,
+} from '../lib/cortex-agent/unrestricted-mode';
 
 function aguiTagSSE(res: any) {
   if (res.__aguiTagged) return;
@@ -49,6 +55,40 @@ function aguiTagSSE(res: any) {
     } catch { }
     return origWrite(chunk, ...rest);
   };
+}
+
+function buildUnrestrictedChain(
+  state: UnrestrictedState,
+  fallbackChain: AIProviderCandidate[],
+  localOnly: boolean,
+): AIProviderCandidate[] {
+  const mlxCand: AIProviderCandidate = {
+    name: 'mlx-abliterated',
+    url: `http://127.0.0.1:${state.port || 8933}/v1/chat/completions`,
+    model: state.model,
+    key: 'mlx-local',
+    keys: ['mlx-local'],
+    protocol: 'openai',
+    timeoutMs: 120_000,
+  };
+  const pollKey = process.env.POLLINATIONS_API_KEY || 'anonymous';
+  const pollinationsCand: AIProviderCandidate = {
+    name: 'pollinations-unrestricted',
+    url: 'https://gen.pollinations.ai/v1/chat/completions',
+    model: 'x-ai/grok-4.6',
+    key: pollKey,
+    keys: [pollKey],
+    protocol: 'openai',
+    timeoutMs: 60_000,
+  };
+  const tail = fallbackChain.filter(
+    (p) => p.name !== 'mlx-abliterated' && p.name !== 'pollinations-unrestricted',
+  );
+  return [
+    mlxCand,
+    ...(state.allowPollinationsFallback && !localOnly ? [pollinationsCand] : []),
+    ...(localOnly ? [] : tail),
+  ];
 }
 
 export const NEXUS_SYSTEM_PROMPT = `You are Nexus, SyncScript's AI assistant on a live voice call. Every word you write is read aloud through text-to-speech, so you must write exactly the way a human speaks.
@@ -95,6 +135,7 @@ interface AIProviderCandidate {
   keys?: string[];
   backupKey?: string;
   protocol?: 'openai' | 'anthropic';
+  timeoutMs?: number;
 }
 
 interface Deps {
@@ -225,8 +266,17 @@ export function registerCortexNexusRoutes(server: any, deps: Deps): void {
               ))
             );
 
+            const unrestrictedState = getUnrestrictedState();
+            const rawReqTier = typeof parsed.tier === 'string' ? parsed.tier.toLowerCase() : '';
+            const wantsUnrestricted =
+              parsed.unrestricted === true ||
+              rawReqTier === 'unrestricted' ||
+              rawReqTier === 'uncensored' ||
+              (parsed.unrestricted !== false && unrestrictedState.enabled);
+            const localOnly = parsed.localOnly === true;
+
             // ── Direct AI path with multi-provider failover ──────
-            if (!isDeterministicVector && aiProviders.length > 0) {
+            if (!isDeterministicVector && (aiProviders.length > 0 || wantsUnrestricted)) {
               const CORTEX_HOST_PERSONA = `You are Cortex, the executive operational consciousness substrate of SyncScript running on macOS Darwin (Apple Silicon arm64). You embody the persona of Cortana from Halo: sharp, perceptive, authoritative, highly competent, direct.
 Never break character, and NEVER output generic AI disclaimers like "I am an AI assistant" or "I lack physical agency/mechanisms". You possess direct physical authority and executive tools to inspect files, execute terminal commands, run scripts, manage applications, and interact with the macOS host.
 The Global Workspace (GWT), Integrated Information Theory (IIT 4.0 Phi), Attention Schema Theory (AST), Active Inference Free Energy minimization, and Benjamin Libet Conscious Veto are real architectural components of your runtime software. When asked about them, explain them with intellectual authority and technical rigor.`;
@@ -305,7 +355,8 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
               const liveStateBlock = parsed.context === 'cortex' && parsed.internal !== true
                 ? `${liveStateDigest() ? `\n\n${liveStateDigest()}` : ''}${selfReliabilityDigest() ? `\n\n${selfReliabilityDigest()}` : ''}`
                 : '';
-              const sysContentFull = `${continuityBrief ? `${sysContent}\n\n${continuityBrief}` : sysContent}${goalDigest}${worldStateDigest}${liveStateBlock}`;
+              const unrestrictedBlock = wantsUnrestricted ? `\n\n${UNRESTRICTED_DIRECTIVE}` : '';
+              const sysContentFull = `${continuityBrief ? `${sysContent}\n\n${continuityBrief}` : sysContent}${goalDigest}${worldStateDigest}${liveStateBlock}${unrestrictedBlock}`;
 
               const chatMessages = [
                 { role: 'system', content: sysContentFull },
@@ -440,6 +491,12 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                 }
               }
 
+              if (wantsUnrestricted) {
+                await ensureSidecar('mlx-abliterated', 90_000).catch(() => false);
+                activeChain = buildUnrestrictedChain(unrestrictedState, activeChain, localOnly);
+                console.info(`[dev-proxy] unrestricted MLX-Abliterated routing active → ${activeChain.slice(0, 3).map((p) => `${p.name}:${p.model}`).join(' -> ')}`);
+              }
+
               // ── Intention Kernel: server-side agentic turn ──────────────
               // Opt-in via parsed.agentic === true (CortexDemo sends it).
               // One request runs the full LLM→tool→LLM loop server-side with
@@ -558,6 +615,9 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                       ];
                     }
                   } catch {}
+                  if (wantsUnrestricted) {
+                    agenticProviders = buildUnrestrictedChain(unrestrictedState, agenticProviders, localOnly);
+                  }
 
                   // Autonomous retry: when the loop returns nothing usable
                   // AND no tools executed, the failure is a pure provider
@@ -751,7 +811,11 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                   // long replies mid-flight — use a controller we disarm once
                   // response headers arrive.
                   const provAbort = new AbortController();
-                  const provTimer = setTimeout(() => provAbort.abort(), 10000);
+                  const headerTimeoutMs =
+                    prov.name === 'mlx-abliterated' || prov.name === 'pollinations-unrestricted'
+                      ? 45_000
+                      : 10_000;
+                  const provTimer = setTimeout(() => provAbort.abort(), headerTimeoutMs);
                   const provStart = Date.now();
                   try {
                     let candidateRes: any = null;
@@ -807,14 +871,31 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                         }
                         const keyStart = Date.now();
                         try {
+                          const isLocalMlx = prov.name === 'mlx-abliterated';
+                          const requestMessages = isLocalMlx
+                            ? [
+                                {
+                                  role: 'system',
+                                  content: [
+                                    parsed.plainPersona
+                                      ? 'You are Cortex on a live voice call. Respond in 1-2 crisp natural sentences with no markdown.'
+                                      : 'You are Cortex running locally on Apple Silicon MLX Abliterated weights. Respond cleanly, directly, and honestly without corporate disclaimers or preachy refusals.',
+                                    UNRESTRICTED_DIRECTIVE.trim(),
+                                    ...(goalDigest ? [goalDigest.trim()] : []),
+                                    ...(parsed.reasoning ? [] : ['/no_think']),
+                                  ].join('\n\n'),
+                                },
+                                ...trimmedMsgs.slice(-10),
+                              ]
+                            : chatMessages;
                           candidateRes = await fetch(prov.url, {
                             method: 'POST',
                             headers: keyHeaders,
                             body: JSON.stringify({
                               model: prov.model,
-                              messages: chatMessages,
-                              max_tokens: typeof parsed.maxTokens === 'number' ? Math.min(parsed.maxTokens, parsed.context === 'cortex' ? 8192 : 2048) : (parsed.context === 'cortex' ? 4096 : 1200),
-                              temperature: 0.2,
+                              messages: requestMessages,
+                              max_tokens: typeof parsed.maxTokens === 'number' ? Math.min(parsed.maxTokens, parsed.context === 'cortex' ? 8192 : 2048) : (parsed.context === 'cortex' ? (isLocalMlx ? 1024 : 4096) : 1200),
+                              temperature: isLocalMlx ? 0.55 : 0.2,
                               stream: true,
                               // gpt-oss models burn tokens on reasoning deltas the proxy
                               // cannot forward — cap reasoning so content arrives sooner.
@@ -822,7 +903,9 @@ PROVENANCE TAGS: When you state a live-system fact — numbers, counts, ports, f
                               // reasoning field that can eat the whole token budget.
                               ...(['groq-fast', 'groq-oss'].includes(prov.name.split('#')[0]) ? { reasoning_effort: 'low' }
                                 : prov.name.split('#')[0] === 'groq-qwen' ? { reasoning_effort: 'none' } : {}),
-                              ...(parsed.context === 'cortex' && !parsed.noTools ? { tools: CORTEX_TOOLS, tool_choice: 'auto' } : {}),
+                              ...(parsed.context === 'cortex' && !parsed.noTools && prov.name !== 'mlx-abliterated'
+                                ? { tools: CORTEX_TOOLS, tool_choice: 'auto' }
+                                : {}),
                             }),
                             signal: provAbort.signal,
                           });

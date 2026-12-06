@@ -40,6 +40,7 @@ import { getSelfCalibration, type CalibrationParam } from './src/lib/consciousne
 import { getEpisodicFutureThinking } from './src/lib/consciousness/eft-rollouts';
 
 import { registerCortexAutonomyRoutes } from './src/server/cortex-autonomy-routes';
+import { getUnrestrictedState } from './src/lib/cortex-agent/unrestricted-mode';
 
 import { registerCortexProcessRoutes } from './src/server/cortex-observability-routes';
 
@@ -1270,7 +1271,31 @@ function apiProxyPlugin(): Plugin {
       }
 
       // Provider lookup by candidate provider name → live credentials/endpoint.
-      const providerFor = (name: string) => aiProviders.find((p) => p.name === name) || null;
+      const providerFor = (name: string) => {
+        if (name === 'mlx-abliterated') {
+          const st = getUnrestrictedState();
+          return {
+            name: 'mlx-abliterated',
+            url: `http://127.0.0.1:${st.port || 8933}/v1/chat/completions`,
+            model: st.model,
+            key: 'mlx-local',
+            keys: ['mlx-local'],
+            protocol: 'openai',
+          };
+        }
+        if (name === 'pollinations-unrestricted') {
+          const pKey = process.env.POLLINATIONS_API_KEY || 'anonymous';
+          return {
+            name: 'pollinations-unrestricted',
+            url: 'https://gen.pollinations.ai/v1/chat/completions',
+            model: 'x-ai/grok-4.6',
+            key: pKey,
+            keys: [pKey],
+            protocol: 'openai',
+          };
+        }
+        return aiProviders.find((p) => p.name === name) || null;
+      };
 
       // Sentinel catalog sources: NIM + OpenRouter model listings.
       const nimProv = providerFor('nvidia-nim');

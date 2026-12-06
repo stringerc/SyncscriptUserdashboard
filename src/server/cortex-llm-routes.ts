@@ -7,6 +7,8 @@ import { defenseSystemPrefix } from '../lib/cortex-agents/prompt-defense';
 import { instinctsBlock } from '../lib/cortex-agents/instincts';
 import type { RouteTier } from '../lib/cortex-agents/types';
 import { getAgentRuntime } from '../lib/cortex-agents/runtime';
+import { ensureSidecar } from '../lib/cortex-agent/sidecars';
+import { getUnrestrictedState } from '../lib/cortex-agent/unrestricted-mode';
 import { llmTokenBudget, llmTokensToday, recordLLMTrace } from './cortex-platform';
 
 interface Deps {
@@ -46,9 +48,17 @@ export function registerCortexLlmProxyRoutes(server: any, deps: Deps): void {
             agentCors(req, res); res.writeHead(400);
             return res.end(JSON.stringify({ ok: false, error: 'messages required' }));
           }
-          const tier: RouteTier = ['fast', 'reason', 'deep'].includes(parsed.tier) ? parsed.tier : 'reason';
+          const rawTier = typeof parsed.tier === 'string' ? parsed.tier.toLowerCase() : '';
+          const wantsUnrestricted = rawTier === 'unrestricted' || rawTier === 'uncensored' || parsed.unrestricted === true || String(parsed.model || '').startsWith('mlx-abliterated:');
+          const tier: RouteTier = ['fast', 'reason', 'deep'].includes(rawTier) ? (rawTier as RouteTier) : 'reason';
           const pin = agentRuntime.pinFor(parsed.agentId as any) || null;
           const override = typeof parsed.model === 'string' && parsed.model.includes(':') ? parsed.model : null;
+          const unrestrictedState = getUnrestrictedState();
+          const mlxPortUrl = `:${unrestrictedState.port || 8933}/`;
+          const resolvedMlxProv = wantsUnrestricted ? providerFor('mlx-abliterated') : null;
+          if (wantsUnrestricted && resolvedMlxProv?.url?.includes(mlxPortUrl)) {
+            await ensureSidecar('mlx-abliterated', 90_000).catch(() => false);
+          }
           // Lane fallback: a pinned/saturated tier degrades to the next lane
           // down (deep→reason→fast) instead of 503ing. Provider failover
           // inside the endpoint still applies; this only decides which lane's
@@ -59,10 +69,18 @@ export function registerCortexLlmProxyRoutes(server: any, deps: Deps): void {
             reason: ['fast'],
             fast: [],
           };
-          let effectiveTier = tier;
+          let effectiveTier = wantsUnrestricted ? 'unrestricted' : tier;
           let candidates = override
             ? [{ provider: override.split(':')[0], model: override.split(':').slice(1).join(':') }]
-            : agentRuntime.matrix.ordered(tier, pin);
+            : wantsUnrestricted
+              ? [
+                  { provider: 'mlx-abliterated', model: unrestrictedState.model },
+                  ...(unrestrictedState.allowPollinationsFallback
+                    ? [{ provider: 'pollinations-unrestricted', model: 'x-ai/grok-4.6' }]
+                    : []),
+                  ...(parsed.localOnly ? [] : agentRuntime.matrix.ordered(tier, pin)),
+                ]
+              : agentRuntime.matrix.ordered(tier, pin);
           if (!override && !candidates.length) {
             for (const fb of TIER_FALLBACK[tier]) {
               const fbCandidates = agentRuntime.matrix.ordered(fb, pin);
