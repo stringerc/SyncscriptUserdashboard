@@ -38,21 +38,32 @@ function frameRms(samples: Float32Array, start: number, len: number): number {
   return Math.sqrt(sum / Math.max(1, end - start));
 }
 
-/** Autocorrelation pitch estimate for one frame. Returns Hz or null. */
+/** Coarse-to-fine autocorrelation pitch estimate for one frame. Returns Hz or null. */
 function estimatePitch(samples: Float32Array, start: number, len: number, sampleRate: number): number | null {
   const minLag = Math.floor(sampleRate / 400);   // 400 Hz ceiling
   const maxLag = Math.min(Math.floor(sampleRate / 60), len - 1); // 60 Hz floor
   if (maxLag <= minLag) return null;
-  let bestLag = 0, bestCorr = 0;
   const r0 = frameRms(samples, start, len);
   if (r0 < VOICED_RMS) return null;
-  for (let lag = minLag; lag <= maxLag; lag++) {
+
+  const corrAt = (lag: number): number => {
     let dot = 0, e1 = 0, e2 = 0;
     for (let i = 0; i < len - lag; i += 2) { // decimate ×2 — f0 doesn't need full rate
-      const a = samples[start + i], b = samples[start + i + lag];
+      const a = samples[start + i], b = samples[start + lag + i];
       dot += a * b; e1 += a * a; e2 += b * b;
     }
-    const corr = dot / Math.sqrt(e1 * e2 + 1e-9);
+    return dot / Math.sqrt(e1 * e2 + 1e-9);
+  };
+
+  let bestLag = 0, bestCorr = 0;
+  for (let lag = minLag; lag <= maxLag; lag += 3) {
+    const corr = corrAt(lag);
+    if (corr > bestCorr) { bestCorr = corr; bestLag = lag; }
+  }
+  const coarseLag = bestLag;
+  for (let lag = Math.max(minLag, coarseLag - 2); lag <= Math.min(maxLag, coarseLag + 2); lag++) {
+    if (lag === coarseLag) continue;
+    const corr = corrAt(lag);
     if (corr > bestCorr) { bestCorr = corr; bestLag = lag; }
   }
   if (bestCorr < 0.3 || bestLag <= 0) return null;
@@ -69,14 +80,19 @@ export function analyzeVoiceProsody(samples: Float32Array, sampleRate: number): 
   const voicedRms: number[] = [];
   let pauseFrames = 0;
 
+  let voicedFrames = 0;
   for (let f = 0; f < frameCount; f++) {
     const start = f * HOP;
     const rms = frameRms(samples, start, FRAME);
     rmsVals.push(rms);
     if (rms < SILENCE_RMS) { pauseFrames++; continue; }
     if (rms >= VOICED_RMS) {
-      const f0 = estimatePitch(samples, start, FRAME, sampleRate);
-      if (f0) { pitches.push(f0); voicedRms.push(rms); }
+      // Stride pitch estimation every 2nd voiced frame on long windows (>1s)
+      if (frameCount <= 24 || voicedFrames % 2 === 0) {
+        const f0 = estimatePitch(samples, start, FRAME, sampleRate);
+        if (f0) { pitches.push(f0); voicedRms.push(rms); }
+      }
+      voicedFrames++;
     }
   }
   if (!rmsVals.length) return null;
