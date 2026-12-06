@@ -262,55 +262,116 @@ tags: [daily, cortex, session]
   }
 
   /**
-   * Search across vault notes using keyword matching and recency scoring
+   * Search across vault notes using keyword matching, curated-folder priority,
+   * and bounded latency so huge auto-generated dirs (e.g. 35k+ Learnings) never stall Node.
    */
   public searchVault(query: string, folder?: string): ObsidianNote[] {
     if (!IS_NODE) return [];
     try {
-      const results: ObsidianNote[] = [];
+      const deadline = Date.now() + 240;
+      const scored: Array<{ note: ObsidianNote; score: number }> = [];
       const searchRoot = folder ? path.join(this.vaultPath, folder) : this.vaultPath;
       if (!fs.existsSync(searchRoot)) return [];
 
-      const walk = (dir: string) => {
-        const files = fs.readdirSync(dir);
-        for (const file of files) {
-          const fullPath = path.join(dir, file);
-          const stat = fs.statSync(fullPath);
-          if (stat.isDirectory()) {
-            walk(fullPath);
-          } else if (file.endsWith('.md')) {
-            const content = fs.readFileSync(fullPath, 'utf-8');
-            const lowerQuery = query.toLowerCase();
-            const lowerContent = content.toLowerCase();
+      const lowerQuery = query.toLowerCase();
+      const queryTokens = lowerQuery.split(/[^a-z0-9]+/).filter((t) => t.length >= 2);
+      const priorityFolders = ['90 - Personal', '02 - Projects', '01 - Daily Notes', '03 - SyncScript', '05 - Strategy', '06 - Regressions', '00 - Inbox', '92 - Resources'];
 
-            // Match all tokens in query or exact string
-            const queryTokens = lowerQuery.split(/\s+/).filter(Boolean);
-            const matchesQuery = queryTokens.length > 0 && queryTokens.some(token => lowerContent.includes(token) || file.toLowerCase().includes(token));
+      const inspectFile = (fullPath: string, file: string) => {
+        if (!file.endsWith('.md') || file.startsWith('.')) return;
+        const stat = fs.statSync(fullPath);
+        if (!stat.isFile() || stat.size > 250_000) return;
+        const content = fs.readFileSync(fullPath, 'utf-8');
+        const lowerContent = content.toLowerCase();
+        const lowerFile = file.toLowerCase();
 
-            if (lowerContent.includes(lowerQuery) || file.toLowerCase().includes(lowerQuery) || matchesQuery) {
-              const titleMatch = content.match(/^#\s+(.+)$/m);
-              const title = titleMatch ? titleMatch[1].trim() : path.basename(file, '.md');
-              const tags = Array.from(content.matchAll(/#([a-zA-Z0-9_-]+)/g)).map((m: any) => m[1]);
-              const links = Array.from(content.matchAll(/\[\[([^\]]+)\]\]/g)).map((m: any) => m[1]);
+        let score = 0;
+        if (lowerQuery && (lowerContent.includes(lowerQuery) || lowerFile.includes(lowerQuery))) {
+          score += 12;
+        }
+        for (const tok of queryTokens) {
+          if (lowerFile.includes(tok)) score += 4;
+          if (lowerContent.includes(tok)) score += 2;
+        }
+        if (score <= 0) return;
 
-              results.push({
-                title,
-                path: fullPath,
-                relativePath: path.relative(this.vaultPath, fullPath),
-                content: content.slice(0, 2000),
-                modifiedAt: stat.mtimeMs,
-                tags,
-                links,
-              });
-            }
+        // Curated notes beat massive log folders at equal token matches.
+        if (priorityFolders.some((pf) => fullPath.includes(path.sep + pf + path.sep))) score += 5;
+
+        const titleMatch = content.match(/^#\s+(.+)$/m);
+        const title = titleMatch ? titleMatch[1].trim() : path.basename(file, '.md');
+        const tags = Array.from(content.matchAll(/#([a-zA-Z0-9_-]+)/g)).map((m: any) => m[1]);
+        const links = Array.from(content.matchAll(/\[\[([^\]]+)\]\]/g)).map((m: any) => m[1]);
+
+        scored.push({
+          score,
+          note: {
+            title,
+            path: fullPath,
+            relativePath: path.relative(this.vaultPath, fullPath),
+            content: content.slice(0, 2000),
+            modifiedAt: stat.mtimeMs,
+            tags,
+            links,
+          },
+        });
+      };
+
+      const walkBounded = (dir: string, depth: number, maxFilesInDir: number) => {
+        if (depth > 4 || Date.now() > deadline || scored.length >= 40) return;
+        let entries: any[] = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+
+        // On massive auto-generated dirs, prioritize filename matches + tail entries first.
+        if (entries.length > maxFilesInDir) {
+          const nameHits = entries.filter((e) => queryTokens.some((t) => e.name.toLowerCase().includes(t)));
+          const tail = entries.slice(-maxFilesInDir);
+          const seen = new Set<string>();
+          entries = [...nameHits, ...tail].filter((e) => {
+            if (seen.has(e.name)) return false;
+            seen.add(e.name);
+            return true;
+          }).slice(0, maxFilesInDir);
+        }
+
+        for (const ent of entries) {
+          if (Date.now() > deadline || scored.length >= 40) return;
+          if (ent.name.startsWith('.')) continue;
+          const fullPath = path.join(dir, ent.name);
+          if (ent.isDirectory()) {
+            walkBounded(fullPath, depth + 1, 200);
+          } else if (ent.isFile() && ent.name.endsWith('.md')) {
+            try { inspectFile(fullPath, ent.name); } catch {}
           }
         }
       };
 
-      walk(searchRoot);
-      // Sort by most recent modification
-      results.sort((a, b) => b.modifiedAt - a.modifiedAt);
-      return results.slice(0, 10);
+      if (folder) {
+        walkBounded(searchRoot, 0, 400);
+      } else {
+        let top: any[] = [];
+        try { top = fs.readdirSync(searchRoot, { withFileTypes: true }); } catch { return []; }
+        for (const ent of top) {
+          if (ent.isFile() && ent.name.endsWith('.md')) {
+            try { inspectFile(path.join(searchRoot, ent.name), ent.name); } catch {}
+          }
+        }
+        const byName = new Map(top.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => [e.name, e]));
+        for (const pf of priorityFolders) {
+          const hit = byName.get(pf);
+          if (hit) {
+            walkBounded(path.join(searchRoot, hit.name), 1, 400);
+            byName.delete(pf);
+          }
+        }
+        for (const rem of byName.values()) {
+          if (Date.now() > deadline || scored.length >= 25) break;
+          walkBounded(path.join(searchRoot, rem.name), 1, 180);
+        }
+      }
+
+      scored.sort((a, b) => b.score - a.score || b.note.modifiedAt - a.note.modifiedAt);
+      return scored.slice(0, 10).map((x) => x.note);
     } catch (err) {
       console.error('[CortexObsidianMemory] searchVault error:', err);
       return [];

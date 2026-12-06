@@ -2336,83 +2336,81 @@ end tell`;
                 } catch {}
                 const scored: Array<{ title: string; path: string; score: number; snippet: string; recordedAt?: string; age_days?: number; planBoost?: number }> = [];
                 const vaultRoot = (cortexObsidianMemory as any).vaultPath as string | undefined;
-                const scanRoots: Array<{ dir: string; prefix: string }> = [];
-                if (vaultRoot) scanRoots.push({ dir: vaultRoot, prefix: '' });
-                scanRoots.push({ dir: workspaceRoot, prefix: 'MEMORY.md' });
-                const walk = async (dir: string, prefix: string, depth: number): Promise<void> => {
-                  if (depth > 4 || scored.length > 200) return;
-                  let entries: any[] = [];
-                  try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return; }
-                  for (const ent of entries) {
-                    if (scored.length > 200) return;
-                    const full = path.join(dir, ent.name);
-                    if (ent.isDirectory() && !ent.name.startsWith('.') && ent.name !== 'node_modules') {
-                      await walk(full, prefix ? `${prefix}/${ent.name}` : ent.name, depth + 1);
-                    } else if (ent.isFile() && ent.name.endsWith('.md') && !ent.name.startsWith('.')) {
-                      try {
-                        const stat = await fs.stat(full);
-                        if (stat.size > 200_000) continue;
-                        const text = await fs.readFile(full, 'utf-8');
-                        const lower = text.toLowerCase();
-                        let score = 0;
-                        for (const t of terms) {
-                          const matches = lower.split(t).length - 1;
-                          score += Math.min(matches, 10);
-                        }
-                        let planBoost = 0;
-                        if (planTerms.size && score > 0) {
-                          for (const t of planTerms) {
-                            if (lower.includes(t)) planBoost += 2;
-                            if (planBoost >= 12) break;
-                          }
-                          score += planBoost;
-                        }
-                        if (score > 0) {
-                          const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
-                          const idx = lower.indexOf(terms[0]);
-                          scored.push({
-                            title: ent.name.replace(/\.md$/, ''),
-                            path: rel,
-                            score,
-                            planBoost: planBoost || undefined,
-                            recordedAt: stat.mtime.toISOString(),
-                            age_days: Math.round(((Date.now() - stat.mtime.getTime()) / 86400000) * 10) / 10,
-                            snippet: text.slice(Math.max(0, idx - 80), idx + 320).replace(/\s+/g, ' ').trim(),
-                          });
-                        }
-                      } catch { }
-                    }
+                const recallDeadline = Date.now() + 350;
+                // Priority 1: MEMORY.md (fast hot index + matched term slice, NOT byte 0 header).
+                try {
+                  const memPath = path.join(workspaceRoot, 'MEMORY.md');
+                  const text = await fs.readFile(memPath, 'utf-8');
+                  const memStat = await fs.stat(memPath);
+                  const lower = text.toLowerCase();
+                  let score = 0;
+                  let bestIdx = -1;
+                  for (const t of terms) {
+                    const matches = lower.split(t).length - 1;
+                    score += Math.min(matches, 10);
+                    if (bestIdx === -1 && matches > 0) bestIdx = lower.indexOf(t);
                   }
-                };
-                for (const root of scanRoots) {
-                  if (root.prefix === 'MEMORY.md') {
-                    try {
-                      const memPath = path.join(root.dir, 'MEMORY.md');
-                      const text = await fs.readFile(memPath, 'utf-8');
-                      const memStat = await fs.stat(memPath);
-                      const lower = text.toLowerCase();
-                      let score = 0;
-                      for (const t of terms) score += Math.min(lower.split(t).length - 1, 10);
-                      if (score > 0) scored.push({
-                        title: 'MEMORY', path: 'MEMORY.md', score,
-                        recordedAt: memStat.mtime.toISOString(),
-                        age_days: Math.round(((Date.now() - memStat.mtime.getTime()) / 86400000) * 10) / 10,
-                        snippet: text.slice(0, 400).replace(/\s+/g, ' '),
+                  if (score > 0) {
+                    const startIdx = Math.max(0, (bestIdx >= 0 ? bestIdx : 0) - 100);
+                    scored.push({
+                      title: 'MEMORY', path: 'MEMORY.md', score: score + 6,
+                      recordedAt: memStat.mtime.toISOString(),
+                      age_days: Math.round(((Date.now() - memStat.mtime.getTime()) / 86400000) * 10) / 10,
+                      snippet: text.slice(startIdx, startIdx + 420).replace(/\s+/g, ' ').trim(),
+                    });
+                  }
+                } catch { }
+                // Priority 2: Obsidian vault via bounded searchVault + top curated dirs.
+                if (vaultRoot) {
+                  try {
+                    const vNotes = cortexObsidianMemory.searchVault(rq);
+                    for (const vn of vNotes) {
+                      if (Date.now() > recallDeadline || scored.length >= 25) break;
+                      const lower = vn.content.toLowerCase();
+                      let score = 4;
+                      let idx = -1;
+                      for (const t of terms) {
+                        const m = lower.split(t).length - 1;
+                        score += Math.min(m, 10);
+                        if (idx === -1 && m > 0) idx = lower.indexOf(t);
+                      }
+                      let planBoost = 0;
+                      if (planTerms.size && score > 0) {
+                        for (const t of planTerms) {
+                          if (lower.includes(t)) planBoost += 2;
+                          if (planBoost >= 12) break;
+                        }
+                        score += planBoost;
+                      }
+                      const sIdx = Math.max(0, (idx >= 0 ? idx : 0) - 80);
+                      scored.push({
+                        title: vn.title,
+                        path: vn.relativePath,
+                        score,
+                        planBoost: planBoost || undefined,
+                        recordedAt: new Date(vn.modifiedAt).toISOString(),
+                        age_days: Math.round(((Date.now() - vn.modifiedAt) / 86400000) * 10) / 10,
+                        snippet: vn.content.slice(sIdx, sIdx + 360).replace(/\s+/g, ' ').trim(),
                       });
-                    } catch { }
-                  } else {
-                    await walk(root.dir, root.prefix, 0);
-                  }
+                    }
+                  } catch { }
                 }
-                // Episodic turn log counts as memory too.
+                // Episodic turn log counts as memory too (deduplicated replies only).
                 try {
                   const epPath = path.resolve(workspaceRoot, '.cache/cortex-episodic-memory.json');
                   const ep = JSON.parse(await fs.readFile(epPath, 'utf-8'));
-                  const epText = JSON.stringify(ep.episodes || ep).toLowerCase();
+                  const rawEps = Array.isArray(ep.episodes) ? ep.episodes : [];
+                  const dedupedEps: any[] = [];
+                  for (const item of rawEps) {
+                    const prev = dedupedEps[dedupedEps.length - 1];
+                    if (prev && String(prev.reply || '').slice(0, 60) === String(item?.reply || '').slice(0, 60)) continue;
+                    dedupedEps.push(item);
+                  }
+                  const epText = JSON.stringify(dedupedEps.slice(-15)).toLowerCase();
                   let score = 0;
                   for (const t of terms) score += Math.min(epText.split(t).length - 1, 10);
                   if (score > 0) {
-                    const eps = Array.isArray(ep.episodes) ? ep.episodes.slice(-3) : [];
+                    const eps = dedupedEps.slice(-3);
                     let epMtime = Date.now();
                     try { epMtime = (await fs.stat(epPath)).mtime.getTime(); } catch {}
                     scored.push({

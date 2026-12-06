@@ -150,6 +150,7 @@ RULES:
 - After a tool result arrives (shown as [Host Tool Execution Record]), answer naturally — do not emit another tool_call unless a second step is truly needed.
 - EPISTEMIC HONESTY (MANDATORY): When a tool result contains numbers, stats, or measured values, cite the actual figures in plain spoken language. NEVER invent neuroscience or self-repair claims ("IIT/Phi optimization", "synaptic pruning", "free energy minimization", "cognitive noise reduction") unless the result literally reports that metric. If a result is just "Success" with no detail, say what the tool did — not what it might have felt like.
 - Keep spoken answers compact: the user is listening, not reading.
+- VOICE IDENTITY & ANTI-REPLAY: Your live voice is 'cortana' (Halo 2/CE Pocket TTS clone on :18911/:8911). NEVER invent fictional voice names like "Cortex" voice or "Cortex Elite", and NEVER repeat an earlier reply instead of directly answering the user's current question.
 - DOCUMENT & RESUME SYNTHESIS: If asked to write, finish, or generate a resume, doc, or document, NEVER speak or print raw placeholder text (like "Your Name", "Job 1", "Project 1") into speech or chat! Instead, invoke create_document with format: "docx" (or "pdf"), title, and rich, complete content grounded in authentic memory (Chris Stringer, Georgia State, SyncScript, SAM.gov UEI: R435EYG6WTX4), then speak a natural confirmation that the Word document is compiled and saved in their docs folder.`;
 
 // ── Task-appropriate filler speech ──────────────────────────────────────
@@ -1198,6 +1199,21 @@ interface StreamOpts {
 
 /** nexus-guest SSE stream → accumulated text; sentences fire as they complete. */
 async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<string> {
+  // Collapse consecutive duplicate assistant replies so a previously glitched
+  // turn never triggers few-shot pattern collapse in fast-lane models.
+  const dedupedHistory: ChatMsg[] = [];
+  for (const m of history) {
+    if (m.role === 'assistant') {
+      const key = String(m.content || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+      const prevAssistant = [...dedupedHistory].reverse().find((x) => x.role === 'assistant');
+      const prevKey = prevAssistant ? String(prevAssistant.content || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100) : '';
+      if (key && key.length >= 24 && key === prevKey) {
+        if (dedupedHistory.length && dedupedHistory[dedupedHistory.length - 1].role === 'user') dedupedHistory.pop();
+        continue;
+      }
+    }
+    dedupedHistory.push(m);
+  }
   // Connect timeout only — AbortSignal.timeout stays armed for the whole body
   // stream and kills replies that generate longer than 30s. Disarm once
   // headers arrive; the 12s token-silence watchdog + 90s turn deadline cover stalls.
@@ -1215,7 +1231,7 @@ async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<str
       agentic: true,
       sessionId: getCortexSessionId(),
       systemPrompt: VOICE_SYSTEM_PROMPT + (opts.systemSuffix ? `\n\n${opts.systemSuffix}` : ''),
-      messages: history.slice(-12),
+      messages: dedupedHistory.slice(-12),
       stream: true,
       // Capability flag: this client auto-continues truncated replies, so the
       // server skips the spoken "say continue" marker — no redundant prompt.

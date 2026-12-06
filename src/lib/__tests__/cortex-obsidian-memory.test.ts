@@ -117,4 +117,26 @@ describe('CortexObsidianMemory Substrate', () => {
     expect(results[0].title).toBe('Quantum Orchestrator');
     expect(results[0].links).toContain('Active Priorities');
   });
+
+  it('prioritizes curated personal voice preferences quickly even with large auto-log folders', () => {
+    memory.ensureVaultInitialized();
+    memory.writeNote(
+      '90 - Personal',
+      'Cortana Voice Preference',
+      '# Cortana Voice Preference\n\nAlways speak using the cortana Halo voice clone.',
+    );
+    const learningsDir = path.join(tmpVaultPath, '03 - Learnings');
+    fs.mkdirSync(learningsDir, { recursive: true });
+    for (let i = 0; i < 600; i++) {
+      fs.writeFileSync(path.join(learningsDir, `auto-${i}.md`), `# Log ${i}\nRoutine patrol trace.`, 'utf8');
+    }
+
+    const t0 = performance.now();
+    const results = memory.searchVault('Cortana voice');
+    const elapsedMs = performance.now() - t0;
+
+    expect(elapsedMs).toBeLessThan(350);
+    expect(results.length).toBeGreaterThan(0);
+    expect(results[0].relativePath).toContain('90 - Personal');
+  });
 });

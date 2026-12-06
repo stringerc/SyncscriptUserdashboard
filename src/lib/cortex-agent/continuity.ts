@@ -55,9 +55,39 @@ function clip(s: string, n: number): string {
   return clean.length > n ? clean.slice(0, n - 1) + '…' : clean;
 }
 
+function normReply(s: string): string {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140);
+}
+
+/** Collapse back-to-back or overwhelmingly duplicate AI replies so a stuck
+ *  canned/hallucinated reply never forms a few-shot parrot trap in prompt. */
+function dedupTurns(turns: ContinuityTurn[]): ContinuityTurn[] {
+  const out: ContinuityTurn[] = [];
+  const counts = new Map<string, number>();
+  for (const t of turns) {
+    const key = normReply(t.ai);
+    const prevKey = out.length ? normReply(out[out.length - 1].ai) : '';
+    if (key && key.length >= 24 && key === prevKey) {
+      out[out.length - 1] = t;
+      continue;
+    }
+    if (key && key.length >= 24) {
+      const n = counts.get(key) || 0;
+      if (n >= 2) continue;
+      counts.set(key, n + 1);
+    }
+    out.push(t);
+  }
+  return out;
+}
+
+function stateFile(): string {
+  return process.env.CORTEX_CONTINUITY_FILE || STATE_FILE;
+}
+
 function loadState(): ContinuityState {
   try {
-    const parsed = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    const parsed = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
     if (parsed && typeof parsed === 'object' && parsed.sessions && typeof parsed.sessions === 'object') {
       return {
         sessions: parsed.sessions,
@@ -70,14 +100,15 @@ function loadState(): ContinuityState {
 
 function saveState(state: ContinuityState): void {
   try {
-    fs.mkdirSync(RUNTIME_DIR, { recursive: true });
+    const target = stateFile();
+    fs.mkdirSync(path.dirname(target), { recursive: true });
     // Bound total size: evict oldest sessions beyond SESSIONS_MAX.
     const ids = Object.keys(state.sessions);
     if (ids.length > SESSIONS_MAX) {
       ids.sort((a, b) => (state.sessions[a]?.lastActiveAt || 0) - (state.sessions[b]?.lastActiveAt || 0));
       for (const id of ids.slice(0, ids.length - SESSIONS_MAX)) delete state.sessions[id];
     }
-    fs.writeFileSync(STATE_FILE, JSON.stringify(state));
+    fs.writeFileSync(target, JSON.stringify(state));
   } catch { /* non-fatal — continuity is best-effort */ }
 }
 
@@ -100,7 +131,17 @@ export function recordContinuityTurn(sessionId: string, userMsg: string, aiText:
   if (!userMsg && !aiText) return;
   const state = loadState();
   const sess = state.sessions[sid] || { lastActiveAt: 0, turns: [] };
-  sess.turns.push({ ts: Date.now(), user: clip(userMsg, USER_CLIP), ai: clip(aiText, AI_CLIP) });
+  const nextTurn: ContinuityTurn = { ts: Date.now(), user: clip(userMsg, USER_CLIP), ai: clip(aiText, AI_CLIP) };
+  const nextKey = normReply(nextTurn.ai);
+  const prevKey = sess.turns.length ? normReply(sess.turns[sess.turns.length - 1].ai) : '';
+  // Guard against degenerate parrot loops: never stack identical AI replies
+  // across consecutive turns in the continuity ledger.
+  if (nextKey && nextKey.length >= 24 && nextKey === prevKey) {
+    sess.turns[sess.turns.length - 1] = nextTurn;
+  } else {
+    sess.turns.push(nextTurn);
+  }
+  sess.turns = dedupTurns(sess.turns);
   if (sess.turns.length > TURNS_PER_SESSION) sess.turns = sess.turns.slice(-TURNS_PER_SESSION);
   sess.lastActiveAt = Date.now();
   state.sessions[sid] = sess;
@@ -141,8 +182,9 @@ export function getContinuityBrief(sessionId: string, clientMsgCount: number): s
 
   // This session's recent exchanges — the "where were we" answer.
   if (sess && sess.turns.length) {
-    const recent = sess.turns.slice(-4);
-    lines.push(`Recent exchanges in this session (${sess.turns.length} recorded; digests are clipped — treat details as approximate, age shown per turn):`);
+    const cleanTurns = dedupTurns(sess.turns);
+    const recent = cleanTurns.slice(-4);
+    lines.push(`Recent exchanges in this session (${cleanTurns.length} recorded; digests are clipped — treat details as approximate, age shown per turn):`);
     for (const t of recent) {
       lines.push(`- [${ago(t.ts)}] user: "${t.user}" → cortex: "${t.ai}"`);
     }
@@ -150,7 +192,7 @@ export function getContinuityBrief(sessionId: string, clientMsgCount: number): s
     // New identity — borrow the global tail so the model still has context.
     const all: { sid: string; turn: ContinuityTurn }[] = [];
     for (const [id, s] of Object.entries(state.sessions)) {
-      for (const t of s.turns.slice(-3)) all.push({ sid: id, turn: t });
+      for (const t of dedupTurns(s.turns).slice(-3)) all.push({ sid: id, turn: t });
     }
     all.sort((a, b) => a.turn.ts - b.turn.ts);
     const tail = all.slice(-4);
