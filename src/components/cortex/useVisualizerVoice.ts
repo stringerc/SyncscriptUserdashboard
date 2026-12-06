@@ -3538,3 +3538,8 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
 
   return { turnDetectorState: voiceStream.turnDetectorState };
 }
+
+// This hook keeps its voice loop inside a mount-scoped useEffect([enabled]);
+// force a full reload on HMR edits so open tabs never keep stale closures alive.
+const hot = (import.meta as unknown as { hot?: { decline?: () => void } }).hot;
+if (hot?.decline) hot.decline();

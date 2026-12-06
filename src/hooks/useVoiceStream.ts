@@ -127,10 +127,8 @@ let ttsWarmupFired = false;
 function warmTtsEngine() {
   if (ttsWarmupFired || typeof fetch !== 'function') return;
   ttsWarmupFired = true;
-  // Two warm pings: plain cortana (:8911 pocket clone) AND an emotion
-  // persona (:8912 + voice-file embedding). The old single cortana ping
-  // left the emotion path cold — the first emotional utterance paid the
-  // safetensors fetch + embed load on the critical path.
+  // Warm plain cortana (:18911/:8911 pocket clone) once on first voice-hook mount
+  // so Turn 1 never pays cold-start latency.
   const warm = (voice: string) => {
     try {
       void fetch('/api/ai/tts', {
@@ -141,7 +139,6 @@ function warmTtsEngine() {
     } catch { /* warmup is best-effort */ }
   };
   warm('cortana');
-  warm('cortana_warm');
 }
 
 /** Monolithic Kokoro via Vercel proxy with transient 502/503/504 retries (cold ONNX / tunnel blips). */
