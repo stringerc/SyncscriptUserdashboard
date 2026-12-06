@@ -27,12 +27,6 @@ import { createSpeechArbiter, type SpeechArbiter } from '../lib/cortex-tts-arbit
 import { voiceLatencyMark, voiceLatencyMeasure } from '../utils/voice-latency-debug';
 import { createPcmFeeder, getEouEngine } from '../lib/voice/semantic-eou';
 import {
-  AcousticRingBuffer,
-  MICRO_BACKCHANNEL_LINES,
-  shouldSoftDuck,
-} from '../lib/voice/duplex-prosody';
-import type { VoiceProsody } from '../utils/voice-prosody';
-import {
   getSmartTurnDetector,
   smartTurnFlagOff,
   SMART_TURN_COMMIT_THRESHOLD,
@@ -117,10 +111,11 @@ function pinStreamVoice(v: string | null | undefined) {
   if (v) { streamServedVoice = v; streamServedVoiceUntil = Date.now() + STREAM_VOICE_MS; }
 }
 function streamVoiceFor(requested: string): string {
-  // Never override an explicit emotional stem with another cached voice id.
-  if (NEXUS_EMOTION_TTS_VOICES.has(requested)) return requested;
   if (!streamServedVoice || Date.now() >= streamServedVoiceUntil) return requested;
-  if (NEXUS_EMOTION_TTS_VOICES.has(streamServedVoice)) return requested;
+  // Emotional personas are per-utterance choices (thinking fillers) — a
+  // pinned emotional voice must not leak into normal cortana sentences,
+  // and a pinned cortana must not mute a deliberate persona request.
+  if (NEXUS_EMOTION_TTS_VOICES.has(streamServedVoice) !== NEXUS_EMOTION_TTS_VOICES.has(requested)) return requested;
   return streamServedVoice;
 }
 
@@ -136,24 +131,17 @@ function warmTtsEngine() {
   // persona (:8912 + voice-file embedding). The old single cortana ping
   // left the emotion path cold — the first emotional utterance paid the
   // safetensors fetch + embed load on the critical path.
-  const warm = async (voice: string) => {
+  const warm = (voice: string) => {
     try {
-      await fetch('/api/ai/tts', {
+      void fetch('/api/ai/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: 'Ready.', voice, speed: 1.0 }),
-        signal: AbortSignal.timeout(12_000),
       }).then((r) => r.arrayBuffer()).catch(() => {});
     } catch { /* warmup is best-effort */ }
   };
-  // Sequential pre-warm avoids slamming single-worker pocket-tts (:8912)
-  // while ensuring primary emotional stems are hot in RAM before turn 1.
-  void (async () => {
-    await warm('cortana');
-    await warm('cortana_warm');
-    await warm('cortana_calm');
-    await warm('cortana_urgent');
-  })();
+  warm('cortana');
+  warm('cortana_warm');
 }
 
 /** Monolithic Kokoro via Vercel proxy with transient 502/503/504 retries (cold ONNX / tunnel blips). */
@@ -340,13 +328,6 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   // per-sentence <audio> elements caused.
   const gaplessCtxRef = useRef<AudioContext | null>(null);
   const gaplessAnalyserRef = useRef<AnalyserNode | null>(null);
-  const gaplessDuckGainRef = useRef<GainNode | null>(null);
-  const duckRestoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const acousticRingRef = useRef<AcousticRingBuffer>(new AcousticRingBuffer());
-  const lastAcousticProsodyRef = useRef<VoiceProsody | null>(null);
-  const isUserSpeakingRef = useRef(false);
-  const backchannelBuffersRef = useRef<AudioBuffer[]>([]);
-  const backchannelWarmStartedRef = useRef(false);
   const gaplessSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const gaplessNextStartRef = useRef(0);
   // Adaptive playback-rate state for the gapless timeline — persists
@@ -611,11 +592,6 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       // committing on a fixed timer. Best-effort — null engine → legacy path.
       const eouFeederStop = createPcmFeeder(stream, (_eng, samples) => {
         try { smartTurn?.pushAudio(samples); } catch { /* best-effort */ }
-        try {
-          if (!isSpeakingRef.current || isUserSpeakingRef.current) {
-            acousticRingRef.current.push(samples);
-          }
-        } catch { /* best-effort */ }
       });
       vadFeederStopRef.current = eouFeederStop;
       const Ctx = window.AudioContext || (window as any).webkitAudioContext;
@@ -631,10 +607,15 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       let ambientFloor = 0.008;
       let eouScoring = false;
       let eouExtended = false;
+      // Smart-turn (worker ONNX) early-commit state: judged once per pause,
+      // speechRunMs = duration of the speech run that just ended (min-speech
+      // gate so sub-500ms blips can't trigger a semantic verdict).
       let smartTurnJudged = false;
       let smartTurnScoring = false;
       let speechRunMs = 0;
-      let vadConsecutiveSpeechFrames = 0;
+      // Neural VAD (Silero v5, AudioWorklet) — once frames flow it becomes the
+      // authoritative speech/silence clock; the RMS analyser above remains as
+      // the automatic fallback if the model/worklet never comes up.
       let neuralLive = false;
       let neuralLastSpeechAt = 0;
       const NEURAL_SPEECH_ON = 0.25;
@@ -644,15 +625,10 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         onnxWASMBasePath: '/vad/wasm/',
         startOnLoad: false,
         onSpeechStart: () => {
-          const prevSilence = performance.now() - neuralLastSpeechAt;
           neuralLastSpeechAt = performance.now();
-          isUserSpeakingRef.current = true;
           eouExtended = false;
           vadPauseFiredRef.current = false;
           smartTurnJudged = false;
-          if (prevSilence >= 300) {
-            acousticRingRef.current.reset();
-          }
           void getEouEngine().then((eng) => eng?.reset());
           smartTurnRef.current?.reset();
         },
@@ -660,19 +636,6 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
           neuralLive = true;
           if (probs.isSpeech > NEURAL_SPEECH_ON) {
             neuralLastSpeechAt = performance.now();
-            vadConsecutiveSpeechFrames += 1;
-            isUserSpeakingRef.current = true;
-            if (shouldSoftDuck({
-              aiSpeaking: isSpeakingRef.current,
-              vadConsecutiveSpeechFrames,
-              sileroProb: probs.isSpeech,
-              micRms: 0,
-              ambientFloor,
-            })) {
-              duckSpeechRef.current(0.16, 750);
-            }
-          } else {
-            vadConsecutiveSpeechFrames = 0;
           }
         },
       }).then(async (vad) => {
@@ -681,13 +644,13 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       }).catch(() => { /* neural VAD unavailable — RMS path continues */ });
       vadTimerRef.current = setInterval(() => {
         if (neuralLive) {
+          // Neural clock: silence = ms since last speech-probable frame.
           silenceMs = performance.now() - neuralLastSpeechAt;
           if (silenceMs < 300) {
-            isUserSpeakingRef.current = true;
+            // Fresh speech — cancel a pending semantic extension and
+            // unsuppress commits, mirroring the RMS speech branch.
             eouExtended = false;
             vadPauseFiredRef.current = false;
-          } else {
-            isUserSpeakingRef.current = false;
           }
         } else {
           analyser.getFloatTimeDomainData(floatBuf);
@@ -698,37 +661,27 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
           }
           const rms = Math.sqrt(sum / floatBuf.length);
 
+          // Adaptive noise floor tracking during quiet windows
           if (rms < 0.02) {
             ambientFloor = ambientFloor * 0.95 + rms * 0.05;
           }
           const speechThreshold = Math.max(0.012, ambientFloor * 2.0);
 
+          // Speech energy detected: reset silence counter + EOU state.
+          // After a real pause, clear the smart-turn window so stale audio
+          // from the previous utterance can't bias the next score.
           if (rms > speechThreshold) {
             if (silenceMs >= 250) {
-              acousticRingRef.current.reset();
               void getEouEngine().then((eng) => eng?.reset());
               smartTurnRef.current?.reset();
             }
             silenceMs = 0;
             speechRunMs += 50;
-            vadConsecutiveSpeechFrames += 1;
-            isUserSpeakingRef.current = true;
             smartTurnJudged = false;
             eouExtended = false;
             vadPauseFiredRef.current = false;
-            if (shouldSoftDuck({
-              aiSpeaking: isSpeakingRef.current,
-              vadConsecutiveSpeechFrames,
-              sileroProb: 0,
-              micRms: rms,
-              ambientFloor,
-            })) {
-              duckSpeechRef.current(0.16, 750);
-            }
             return;
           }
-          vadConsecutiveSpeechFrames = 0;
-          if (silenceMs >= 300) isUserSpeakingRef.current = false;
 
           silenceMs += 50;
         }
@@ -1398,68 +1351,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     speechArbiter.release();
   }, [speechArbiter]);
 
-  const duckSpeechRef = useRef<(targetGain?: number, autoRestoreMs?: number) => void>(() => {});
-  const unduckSpeech = useCallback((rampSec = 0.14) => {
-    if (duckRestoreTimerRef.current) {
-      clearTimeout(duckRestoreTimerRef.current);
-      duckRestoreTimerRef.current = null;
-    }
-    const ctx = gaplessCtxRef.current;
-    const gain = gaplessDuckGainRef.current;
-    if (!ctx || !gain) return;
-    try {
-      const now = ctx.currentTime;
-      gain.gain.cancelScheduledValues(now);
-      gain.gain.setValueAtTime(gain.gain.value, now);
-      gain.gain.linearRampToValueAtTime(1.0, now + Math.max(0.02, rampSec));
-    } catch {}
-  }, []);
-
-  const duckSpeech = useCallback((targetGain = 0.16, autoRestoreMs = 750) => {
-    const ctx = gaplessCtxRef.current;
-    const gain = gaplessDuckGainRef.current;
-    if (!ctx || !gain) return;
-    try {
-      const now = ctx.currentTime;
-      gain.gain.cancelScheduledValues(now);
-      gain.gain.setValueAtTime(gain.gain.value, now);
-      gain.gain.linearRampToValueAtTime(Math.max(0.05, Math.min(1, targetGain)), now + 0.055);
-    } catch {}
-    if (duckRestoreTimerRef.current) clearTimeout(duckRestoreTimerRef.current);
-    if (autoRestoreMs > 0) {
-      duckRestoreTimerRef.current = setTimeout(() => {
-        duckRestoreTimerRef.current = null;
-        unduckSpeech(0.18);
-      }, autoRestoreMs);
-    }
-  }, [unduckSpeech]);
-  duckSpeechRef.current = duckSpeech;
-
-  /** Pre-warm tiny cached Cortana micro-acknowledgments for 0ms slow-turn acks. */
-  const warmBackchannels = useCallback(async (ctx: AudioContext) => {
-    if (backchannelWarmStartedRef.current || typeof fetch !== 'function') return;
-    backchannelWarmStartedRef.current = true;
-    for (const phrase of MICRO_BACKCHANNEL_LINES) {
-      try {
-        const res = await fetch('/api/ai/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: phrase, voice: 'cortana', speed: 1.02 }),
-          signal: AbortSignal.timeout(8000),
-        });
-        if (!res.ok) continue;
-        const ct = res.headers.get('content-type') || '';
-        if (!ct.includes('audio')) continue;
-        const arr = await res.arrayBuffer();
-        const buf = await ctx.decodeAudioData(arr).catch(() => null);
-        if (buf && buf.duration > 0) {
-          backchannelBuffersRef.current.push(buf);
-        }
-      } catch { /* best-effort micro-ack prewarm */ }
-    }
-  }, []);
-
-  /** Shared gapless AudioContext + analyser + duck GainNode for stream playback. */
+  /** Shared gapless AudioContext + analyser for stream/blob scheduling. */
   const ensureGaplessGraph = useCallback(async (): Promise<{ ctx: AudioContext; analyser: AnalyserNode } | null> => {
     try {
       const AC =
@@ -1472,66 +1364,40 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         ctx = new AC();
         gaplessCtxRef.current = ctx;
         recreated = true;
+        // New context = currentTime restarts at ~0 while
+        // gaplessNextStartRef still holds the OLD context's timeline
+        // position (can be thousands of seconds in). Every subsequent
+        // src.start(when) would schedule minutes/hours ahead = permanent
+        // silence with isSpeaking stuck true. Reset the timeline with
+        // the context.
         gaplessNextStartRef.current = 0;
         gaplessPlaybackRateRef.current = 1;
         gaplessSourcesRef.current.clear();
-        gaplessDuckGainRef.current = null;
       }
       await ctx.resume().catch(() => {});
+      // Suspended/interrupted contexts never advance currentTime — scheduled
+      // sources would never fire onended and isSpeaking would stick true
+      // forever, deadlocking the whole turn queue. Fall back to <audio>.
       if (ctx.state !== 'running') {
         voiceDebug('ctx-blocked', { state: ctx.state, recreated });
         return null;
       }
       voiceDebug('ctx-ok', { state: ctx.state, recreated });
 
-      let duckGain = gaplessDuckGainRef.current;
-      if (!duckGain || duckGain.context !== ctx) {
-        duckGain = ctx.createGain();
-        duckGain.gain.value = 1.0;
-        duckGain.connect(ctx.destination);
-        gaplessDuckGainRef.current = duckGain;
-      }
-
       let analyser = gaplessAnalyserRef.current;
       if (!analyser || analyser.context !== ctx) {
         analyser = ctx.createAnalyser();
         analyser.fftSize = 512;
         analyser.smoothingTimeConstant = 0.93;
-        analyser.connect(duckGain);
+        analyser.connect(ctx.destination);
         gaplessAnalyserRef.current = analyser;
       }
-      void warmBackchannels(ctx);
       startGaplessVu(ctx, analyser);
       return { ctx, analyser };
     } catch {
       return null;
     }
-  }, [startGaplessVu, voiceDebug, warmBackchannels]);
-
-  /** Play one pre-decoded 0ms micro-ack cleanly without queuing into TTS timeline. */
-  const playBackchannelAck = useCallback(async (): Promise<boolean> => {
-    if (isSpeakingRef.current || isUserSpeakingRef.current) return false;
-    const pool = backchannelBuffersRef.current;
-    if (!pool.length) return false;
-    const graph = await ensureGaplessGraph();
-    if (!graph || isSpeakingRef.current || isUserSpeakingRef.current) return false;
-    try {
-      const pick = pool[Math.floor(Math.random() * pool.length)];
-      const src = graph.ctx.createBufferSource();
-      src.buffer = pick;
-      src.connect(graph.analyser);
-      src.start(graph.ctx.currentTime + 0.01);
-      return true;
-    } catch {
-      return false;
-    }
-  }, [ensureGaplessGraph]);
-
-  const sampleRecentProsody = useCallback((): VoiceProsody | null => {
-    const analyzed = acousticRingRef.current.analyze(16_000);
-    if (analyzed) lastAcousticProsodyRef.current = analyzed;
-    return analyzed || lastAcousticProsodyRef.current;
-  }, []);
+  }, [startGaplessVu, voiceDebug]);
 
   /** Decode + schedule one blob gaplessly. Resolves after scheduling (not
    *  after playback) so the drain loop can run ahead — true gapless. */
@@ -2058,7 +1924,6 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     }
     gaplessNextStartRef.current = 0;
     gaplessPlaybackRateRef.current = 1;
-    unduckSpeech(0.04);
     setTtsOutputLevel(0);
     if (activeAudioRef.current) {
       activeAudioRef.current.pause();
@@ -2082,7 +1947,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       onStatusChangeRef.current?.('idle');
     }
     speechArbiter.release();
-  }, [cleanupTtsAnalyzer, state.status, speechArbiter, drainStreamQueue, voiceDebug, unduckSpeech]);
+  }, [cleanupTtsAnalyzer, state.status, speechArbiter, drainStreamQueue, voiceDebug]);
   stopSpeakingRef.current = stopSpeaking;
 
   // ==========================================================================
@@ -2117,16 +1982,10 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     }, 15_000);
     return () => {
       clearInterval(drainWatchdog);
-      if (duckRestoreTimerRef.current) {
-        clearTimeout(duckRestoreTimerRef.current);
-        duckRestoreTimerRef.current = null;
-      }
       const ctx = ttsAudioCtxRef.current;
       ttsAudioCtxRef.current = null;
       const gctx = gaplessCtxRef.current;
       gaplessCtxRef.current = null;
-      gaplessDuckGainRef.current = null;
-      gaplessAnalyserRef.current = null;
       streamTtsAbortRef.current?.abort();
       if (gctx && gctx.state !== 'closed') {
         void gctx.close().catch(() => {});
@@ -2184,11 +2043,6 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     },
     finishStreaming,
     stopSpeaking,
-    duckSpeech,
-    unduckSpeech,
-    playBackchannelAck,
-    sampleRecentProsody,
-    isUserSpeaking: () => isUserSpeakingRef.current,
     /** User-initiated turn barge-in: steal the cross-surface speech lock so
      *  this surface's reply speaks immediately and the previous speaker
      *  yields on its next heartbeat. Call when a user turn begins. */

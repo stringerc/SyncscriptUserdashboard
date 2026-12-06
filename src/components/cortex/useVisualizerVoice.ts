@@ -61,12 +61,6 @@ import { getAutonomousVigilance } from '../../lib/cortex-autonomous-vigilance';
 import { getCortexProactiveInitiative } from '../../lib/cortex-proactive-initiative';
 import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
 import { cortexSpeak, emotionToVoice } from '../../lib/cortex-speech';
-import {
-  fuseAcousticAndLexicalEmotion,
-  shouldPlayDelayedBackchannel,
-  type FusedVocalDelivery,
-} from '../../lib/voice/duplex-prosody';
-import type { VoiceProsody } from '../../utils/voice-prosody';
 
 const LLM_URL = '/api/ai/nexus-guest';
 const TOOLS_URL = '/api/cortex/tools/execute';
@@ -1466,12 +1460,9 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
       return [...speechHistoryRef.current, ...remote];
     };
     const turnAbortRef = { current: null as AbortController | null };
-    // Per-turn user emotion + acoustic prosody — set in runTurn, read by the
-    // system-prompt suffix, TTS emotion stem + speed shaping, and the signal bus.
+    // Per-turn user emotion (text prosody) — set in runTurn, read by the
+    // system-prompt suffix, TTS speed shaping, and the signal bus.
     const turnEmotionRef = { current: null as EmotionState | null };
-    const turnProsodyRef = { current: null as VoiceProsody | null };
-    const turnVocalDeliveryRef = { current: null as FusedVocalDelivery | null };
-    const firstSentenceDispatchedRef = { current: false };
     // Spec-confirmation gate: agent work with real blast radius (builder /
     // spawned agents) is intercepted, expanded into a contract, spoken, and
     // held here until the user's next utterance confirms or cancels it.
@@ -1564,7 +1555,6 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
       // Thinking delivery: meta/filler utterances keep hesitation punctuation
       // (… beats) and run ~6% slower — the audible "she's thinking" quality.
       const think = meta || thinking;
-      if (!think) firstSentenceDispatchedRef.current = true;
       // Mirror spoken output into the shared chat transcript (live) — unless
       // this is meta-speech (filler ack, pin hint) which must NOT pollute the
       // transcript, persisted chat, or episodic memory.
@@ -1585,13 +1575,29 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
       }
       activeSpeechRef.current = clean;
       speechHistoryRef.current = [clean, ...speechHistoryRef.current.slice(0, 9)];
+      // Landing-grade normalization at the TTS boundary only — markdown,
+      // emoji, $/%/dates are spoken correctly while the transcript keeps
+      // the clean (but readable) version.
       const ttsText = sanitizeForNexusTTS(clean, { thinking: think }) || clean;
-      const delivery = fuseAcousticAndLexicalEmotion(turnEmotionRef.current, turnProsodyRef.current, {
-        isMetaOrThinking: think,
-      });
+      // Prosodic mirroring: Cortex's delivery subtly tracks the user's detected
+      // arousal — measured, never theatrical (±9% rate, calm baseline 1.0).
+      const emo = turnEmotionRef.current;
+      let speechRate = 1.0;
+      if (emo && emo.confidence >= 0.45 && emo.primary !== 'neutral') {
+        if (emo.primary === 'stressed' || emo.primary === 'sad' || emo.primary === 'angry') speechRate = 0.92;
+        else if (emo.primary === 'tired') speechRate = 0.9;
+        else if (emo.primary === 'excited' || emo.primary === 'happy') speechRate = Math.min(1.09, 0.96 + emo.arousal * 0.13);
+        else if (emo.primary === 'confused') speechRate = 0.94;
+      }
+      if (think) speechRate = Math.max(0.88, speechRate * 0.94);
+      // Thinking/meta utterances keep the conversational cortana voice —
+      // the :8912 emotional clone (cortana_curious) tested as a persona
+      // mismatch for fillers. The '...' beats + slower rate carry the
+      // thinking quality; emotion-class pinning in useVoiceStream still
+      // guards persona voices if they're ever used deliberately.
       vsRef.current.speakStreamSentence(ttsText, isFinal, {
-        voice: delivery.voice,
-        speed: delivery.speed,
+        voice: 'cortana',
+        speed: speechRate,
         thinking: think,
       });
     };
@@ -1700,13 +1706,7 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
         deictic && deictic.id && Date.now() - Number(deictic.at || 0) < 5000
           ? `SPATIAL_DEICTIC_TARGET: The user's hand/gaze is currently pointing at ${deictic.kind} "${deictic.id}". If they say "this", "that", or "here", resolve it to ${deictic.id}.`
           : '';
-      let sysSuffix = [
-        emotionGuidanceSuffix(turnEmotionRef.current),
-        turnVocalDeliveryRef.current?.mannerDirective || '',
-        turnMemorySuffix,
-        surfaceManifestSuffix(),
-        deicticSuffix,
-      ].filter(Boolean).join('\n\n') || undefined;
+      let sysSuffix = [emotionGuidanceSuffix(turnEmotionRef.current), turnMemorySuffix, surfaceManifestSuffix(), deicticSuffix].filter(Boolean).join('\n\n') || undefined;
       turnMemorySuffix = '';
 
       // State-of-being deterministic orchestration — same contract as the
@@ -2467,13 +2467,9 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       publishQueue();
       historyRef.current.push({ role: 'user', content: text });
       if (historyRef.current.length > 12) historyRef.current = historyRef.current.slice(-12);
-      // Affective read: fuse lexical emotion + live acoustic PCM prosody.
-      let acoustic: VoiceProsody | null = null;
-      try { acoustic = vsRef.current?.sampleRecentProsody?.() || null; } catch {}
-      turnProsodyRef.current = acoustic;
+      // Affective read of the user's utterance — tunes reply tone, TTS rate,
+      // and rides the signal bus so the core visuals can mirror the mood.
       try { turnEmotionRef.current = emotionApi.detectFromText(text); } catch {}
-      turnVocalDeliveryRef.current = fuseAcousticAndLexicalEmotion(turnEmotionRef.current, acoustic);
-      firstSentenceDispatchedRef.current = false;
       const userMsgId = `viz-u-${Date.now()}`;
       liveTurnRef.userId = userMsgId;
       appendCortexChatMessage({
@@ -2520,7 +2516,6 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       const MAX_TURN_MS = 420000;
       const turnStartAt = Date.now();
       let turnDeadline: ReturnType<typeof setTimeout> | undefined;
-      let backchannelTimer: ReturnType<typeof setTimeout> | undefined;
       const armDeadline = () => {
       turnDeadline = setTimeout(() => {
         // Progress-aware deadline: if tokens are still flowing or tools are
@@ -2776,27 +2771,14 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           state.awaitPlaceAge += 1;
           if (state.awaitPlaceAge > 4) state.awaitingPlace = false;
         }
-        // Delayed cached micro-ack (Dessa duplex timing): stay silent on fast
-        // turns (<420ms) or while user is speaking; emit 0ms cached ack only
-        // if reasoning genuinely takes longer so latency feels human without chatter.
-        backchannelTimer = setTimeout(() => {
-          if (cancelled || stale()) return;
-          if (shouldPlayDelayedBackchannel({
-            elapsedMs: 420,
-            firstSentenceSent: firstSentenceDispatchedRef.current,
-            isUserSpeaking: vsRef.current?.isUserSpeaking?.() ?? false,
-            isSpeakingNow: vsRef.current?.isSpeaking ?? false,
-            socialSkip: SOCIAL_SKIP.test(text.trim()),
-            interrupted: state.interruptRequested,
-          })) {
-            void vsRef.current?.playBackchannelAck?.();
-          }
-        }, 420);
+        // Filler ack speaks immediately, in parallel with the LLM stream.
+        const filler = pickFiller(text);
+        if (filler) speakSentence(filler, false, true);
         publish({
           state: 'thinking',
           stage: 'analyzing',
           missionProgress: -1,
-          text: 'Thinking & analyzing…',
+          text: filler ? 'Processing directive…' : 'Thinking & analyzing…',
         });
         // claude-mem: recall relevant memories before the LLM turn (bounded, fail-soft).
         turnMemorySuffix = await memPromise;
@@ -2935,7 +2917,6 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       } finally {
         turnClaim.release();
         clearTimeout(turnDeadline);
-        clearTimeout(backchannelTimer);
         // A newer turn already owns turnInFlight/liveTurnRef — a stale
         // finally must not clear them or drain the queue early.
         if (stale()) return;
@@ -3030,8 +3011,8 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       if (aiSpeaking || inReverb) {
         const echo = isAcousticEcho(text, activeSpeechRef.current, speechHistoryRef.current);
         if (echo.isEcho) {
-          try { vsRef.current?.unduckSpeech?.(); } catch {}
-          return; // Acoustic echo from computer speakers — drop immediately
+          // Acoustic echo from computer speakers — drop immediately so Cortex NEVER hears itself!
+          return;
         }
 
         // Genuine user barge-in while AI is speaking — same fragment guard
@@ -3236,10 +3217,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       const inReverb = performance.now() - state.lastSpeechEndAt < REVERB_WINDOW_MS;
       if (aiSpeaking || inReverb) {
         const echo = isAcousticEcho(text, activeSpeechRef.current, speechHistoryRef.current);
-        if (echo.isEcho) {
-          try { vsRef.current?.unduckSpeech?.(); } catch {}
-          return; // speaker bleed — suppress silently
-        }
+        if (echo.isEcho) return; // speaker bleed — suppress silently
         // Genuine barge-in: kill speech + in-flight LLM, take the floor.
         // Guard: VAD commits can be 1-3 word fragments of speaker bleed —
         // only an explicit interrupt word or a substantive utterance may
