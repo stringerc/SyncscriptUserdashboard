@@ -19,6 +19,9 @@ import type {
 } from '../types/voice-engine';
 
 const STORAGE_KEY = 'syncscript-voice-memory';
+const THREAD_KEY = 'syncscript-voice-thread';
+const THREAD_MAX_MESSAGES = 40;
+const THREAD_MAX_AGE_MS = 12 * 3600 * 1000;
 const MAX_ENTRIES = 200;
 
 // ============================================================================
@@ -271,6 +274,36 @@ export const voiceMemory = {
   getSessionCount(): number {
     const store = loadStore();
     return store.totalSessions;
+  },
+
+  /**
+   * Persist the raw recent transcript so a new session resumes the thread
+   * instead of starting blank (the "waking up in fragments" fix).
+   */
+  saveThread(messages: VoiceMessage[]): void {
+    try {
+      const tail = messages.slice(-THREAD_MAX_MESSAGES);
+      localStorage.setItem(THREAD_KEY, JSON.stringify({ savedAt: Date.now(), messages: tail }));
+    } catch { }
+  },
+
+  /**
+   * Load the persisted transcript tail. Returns [] when absent, corrupt,
+   * or older than maxAgeMs — stale threads must not resurrect.
+   */
+  loadThread(maxAgeMs: number = THREAD_MAX_AGE_MS): VoiceMessage[] {
+    try {
+      const raw = localStorage.getItem(THREAD_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!parsed || !Array.isArray(parsed.messages)) return [];
+      if (Date.now() - (parsed.savedAt || 0) > maxAgeMs) return [];
+      return parsed.messages.filter(
+        (m: any) => m && typeof m.text === 'string' && (m.role === 'user' || m.role === 'assistant'),
+      );
+    } catch {
+      return [];
+    }
   },
 };
 

@@ -5055,6 +5055,19 @@ function apiProxyPlugin(): Plugin {
                     const voice = String(res.getHeader('X-TTS-Voice') || whdrs['x-tts-voice'] || 'unknown').replace(/[^a-z0-9_-]/gi, '');
                     const safeText = String(text || '').replace(/[^a-z0-9]+/gi, '-').slice(0, 40);
                     fsSync.writeFileSync(path.join(dir, `${Date.now()}-${engine}-${voice}-${safeText}.wav`), Buffer.concat(chunks));
+                    // Hourly self-prune: debug WAVs older than 24h are
+                    // regenerable; without this the tap leaked 1.3 GB/week.
+                    const g = globalThis as any;
+                    if (Date.now() - (g.__ttsCapturePruneTs || 0) > 3600_000) {
+                      g.__ttsCapturePruneTs = Date.now();
+                      const cutoff = Date.now() - 24 * 3600_000;
+                      for (const f of fsSync.readdirSync(dir)) {
+                        try {
+                          const fp = path.join(dir, f);
+                          if (fsSync.statSync(fp).mtimeMs < cutoff) fsSync.rmSync(fp, { force: true });
+                        } catch { }
+                      }
+                    }
                   } catch { }
                   return __end2(...args);
                 };

@@ -218,6 +218,15 @@ function main() {
     if (r.removed) log(`devin-overflows: ${r.removed} old captures → ${(r.freed / 1e9).toFixed(2)} GB`);
   }
 
+  // 6. tts-capture debug WAVs older than 2 days (in-code hourly prune
+  //    keeps this near-empty; janitor is the backstop if the flag stays on)
+  const ttsCapture = path.join(process.cwd(), '.cortex-runtime', 'tts-capture');
+  if (fs.existsSync(ttsCapture)) {
+    const r = cleanDirByAge(ttsCapture, 2);
+    totalFreed += r.freed;
+    if (r.removed) log(`tts-capture: ${r.removed} debug WAVs older than 2d → ${(r.freed / 1e9).toFixed(2)} GB`);
+  }
+
   // Guard: disk-free alarm (alert only)
   const avail = dfAvailGB(), usedPct = dfUsedPct();
   if (avail !== null) {

@@ -324,6 +324,12 @@ export function VoiceConversationEngine({
   // AUTO-SCROLL
   // ==========================================================================
 
+  // Persist the transcript tail continuously so thread continuity survives
+  // reloads, crashes, and session end — feeds loadThread() on next start.
+  useEffect(() => {
+    voiceMemory.saveThread(messages);
+  }, [messages]);
+
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
@@ -381,17 +387,20 @@ export function VoiceConversationEngine({
   // ==========================================================================
 
   const startSession = useCallback(() => {
+    // Resume the persisted transcript tail (last 12h) so the conversation
+    // continues instead of restarting blank — the thread survives reloads.
+    const priorThread = voiceMemory.loadThread();
     const newSession: VoiceSession = {
       id: `vs-${Date.now()}`,
       startedAt: Date.now(),
       mode: 'browser',
-      messages: [],
+      messages: priorThread,
       emotionTimeline: [],
       contextSnapshot: voiceContext,
     };
 
     setSession(newSession);
-    setMessages([]);
+    setMessages(priorThread);
     setArtifactChips([]);
     clearSatelliteTimer();
     setVoiceSatellites({ loading: false, items: [] });
@@ -436,7 +445,7 @@ export function VoiceConversationEngine({
       timestamp: Date.now(),
     };
 
-    setMessages([greetingMessage]);
+    setMessages([...priorThread, greetingMessage]);
     
     // Speak the greeting — same Kokoro `cortana` + pacing as landing Nexus guest
     const ttsConfig = getTTSConfig({ text: greeting, emotion: currentEmotion }, voiceContext.circadianPhase);
