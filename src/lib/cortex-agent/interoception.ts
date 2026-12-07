@@ -23,6 +23,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 
 const RUNTIME_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const CACHE_DIR = path.join(process.cwd(), '.cache');
@@ -193,7 +194,75 @@ function evaluate(v: Vitals): Notice[] {
   return out;
 }
 
-interface InteroState { lastFired: Record<string, number> }
+interface InteroState { lastFired: Record<string, number>; lastAction?: Record<string, number> }
+
+// ── Actuation: bounded self-remediation ──────────────────────────────
+// Her ask: "stop waiting for you to ask before I move." Interoception
+// now closes the loop on the two senses that have safe, governed
+// remedies — disk pressure runs the janitor herself, SLO failures
+// re-run the harness and narrate what broke. Everything here is
+// rate-limited, regenerable-only, and narrated after the fact.
+const RESILIENCE_REPORT = path.join(RUNTIME_DIR, 'resilience-report.json');
+const ACTION_COOLDOWNS: Record<string, number> = {
+  janitor: 12 * 3600_000,
+  'resilience-harness': 6 * 3600_000,
+};
+const DISK_ACTUATE_PCT = 92;
+const DISK_ACTUATE_FREE_GB = 15;
+const RESILIENCE_STALE_MS = 26 * 3600_000;
+
+function ambientNote(text: string, severity: 'info' | 'warn' | 'critical'): void {
+  try {
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    fs.appendFileSync(AMBIENT_FILE, JSON.stringify({
+      id: `notice-act-${Date.now()}`,
+      kind: 'interoception', text, severity, ts: Date.now(),
+    }) + '\n');
+  } catch { /* ambient queue best-effort */ }
+}
+
+function actionAllowed(state: InteroState, name: string): boolean {
+  const cd = ACTION_COOLDOWNS[name] ?? 3600_000;
+  return Date.now() - (state.lastAction?.[name] || 0) >= cd;
+}
+
+function markAction(state: InteroState, name: string): void {
+  state.lastAction = { ...(state.lastAction || {}), [name]: Date.now() };
+}
+
+function actuate(v: Vitals, state: InteroState): boolean {
+  const h = v.host;
+  // 1. Disk pressure → run the janitor herself. The janitor only deletes
+  //    regenerable temp leaks by design; bounded to once per 12h.
+  let acted = false;
+  if (h && (h.diskUsedPct >= DISK_ACTUATE_PCT || h.diskFreeGb < DISK_ACTUATE_FREE_GB) && actionAllowed(state, 'janitor')) {
+    markAction(state, 'janitor'); acted = true;
+    try {
+      spawn('node', ['tools/disk-janitor.mjs'], { cwd: process.cwd(), detached: true, stdio: 'ignore' }).unref();
+      ambientNote(`Disk hit ${h.diskUsedPct}% (${h.diskFreeGb}GB free) — I ran the janitor myself instead of waiting to be asked.`, 'warn');
+    } catch (e: any) {
+      console.warn('[interoception] janitor spawn failed:', e?.message || e);
+    }
+  }
+
+  // 2. SLO failures → re-run the resilience harness herself (bounded,
+  //    6h cooldown) and narrate any failing SLOs into the ambient queue
+  //    so she raises them before they become the user's problem.
+  if (actionAllowed(state, 'resilience-harness')) {
+    const report = readJson<any>(RESILIENCE_REPORT);
+    const stale = !report?.ranAt || Date.now() - report.ranAt > RESILIENCE_STALE_MS;
+    const failing = report?.pass === false;
+    if (stale || failing) {
+      markAction(state, 'resilience-harness'); acted = true;
+      import('./resilience').then(({ runResilienceHarness }) => runResilienceHarness()).then((r) => {
+        if (!r.pass) {
+          const names = r.slos.filter((s) => !s.pass).map((s) => s.name).join(', ');
+          ambientNote(`Resilience harness re-check: ${r.slos.filter((s) => s.pass).length}/${r.slos.length} SLOs pass — failing: ${names}.`, 'warn');
+        }
+      }).catch((e: any) => console.warn('[interoception] harness rerun failed:', e?.message || e));
+    }
+  }
+}
 
 function loadState(): InteroState {
   return readJson<InteroState>(LATEST_FILE) || { lastFired: {} };
@@ -204,7 +273,7 @@ function saveState(state: InteroState, notices: Notice[]): void {
     fs.mkdirSync(STATE_DIR, { recursive: true });
     const now = Date.now();
     for (const n of notices) state.lastFired[n.rule] = now;
-    fs.writeFileSync(LATEST_FILE, JSON.stringify({ ts: now, lastFired: state.lastFired, notices }, null, 2));
+    fs.writeFileSync(LATEST_FILE, JSON.stringify({ ts: now, lastFired: state.lastFired, lastAction: state.lastAction || {}, notices }, null, 2));
     fs.appendFileSync(HISTORY_FILE, JSON.stringify({ ts: now, notices: notices.map((n) => n.rule), vitals: undefined }) + '\n');
     const lines = fs.existsSync(HISTORY_FILE) ? fs.readFileSync(HISTORY_FILE, 'utf-8').trim().split('\n') : [];
     if (lines.length > HISTORY_MAX_LINES) fs.writeFileSync(HISTORY_FILE, lines.slice(-HISTORY_MAX_LINES).join('\n') + '\n');
@@ -221,6 +290,17 @@ export function runInteroceptionTick(): { vitals: Vitals; notices: Notice[] } {
     const cd = COOLDOWNS[n.rule] ?? 3600_000;
     return now - (state.lastFired[n.rule] || 0) >= cd;
   });
+  // Actuation runs every tick regardless of notice cooldowns — the
+  // remedies have their own action cooldowns inside actuate(). Its
+  // cooldown marks must persist even when no notice fires.
+  let acted = false;
+  try { acted = actuate(vitals, state); } catch (e: any) { console.warn('[interoception] actuate failed:', e?.message || e); }
+  if (acted && !notices.length) {
+    try {
+      fs.mkdirSync(STATE_DIR, { recursive: true });
+      fs.writeFileSync(LATEST_FILE, JSON.stringify({ ts: now, lastFired: state.lastFired, lastAction: state.lastAction || {}, notices: [] }, null, 2));
+    } catch { }
+  }
   if (notices.length) {
     try {
       fs.mkdirSync(CACHE_DIR, { recursive: true });
