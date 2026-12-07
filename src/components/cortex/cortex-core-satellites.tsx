@@ -208,12 +208,13 @@ export function Satellites({ live }: { live: React.MutableRefObject<LiveSignal> 
 
   // Gaussian-splat vessel layer — mounts once Spark + the orb .ply are
   // ready, then parents one SplatMesh into each astrolabe hull so the
-  // splats inherit orbit position, heading and sway for free. Disabled
-  // via ?splats=0; failures degrade silently to the procedural vessels.
+  // splats inherit orbit position, heading and sway for free. Opt-in
+  // only (?splats=1|butterfly|orb) — procedural vessels are the default;
+  // failures degrade silently to them.
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const splatParam = new URLSearchParams(window.location.search).get('splats');
-    if (splatParam === '0') return;
+    if (splatParam !== '1' && splatParam !== 'butterfly' && splatParam !== 'orb') return;
     // Trained morpho butterfly (.spz) is the default vessel — the orb is
     // the lightweight fallback via ?splats=orb.
     const splatUrl = splatParam === 'orb' ? '/splats/gen-orb-5im9z4.ply' : '/splats/butterfly.spz';
