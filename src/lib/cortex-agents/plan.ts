@@ -149,6 +149,31 @@ function save(): void {
   } catch { /* plans are best-effort durable */ }
 }
 
+// LangGraph-style checkpoint granularity: every item status transition
+// is journaled append-only, so a plan's execution history is replayable
+// per-node rather than only observable as final state. The whole-plan
+// save() above remains the snapshot; this is the journal.
+const TRANSITIONS_FILE = () => path.join(getStateDir(), 'plan-transitions.jsonl');
+
+function journalTransition(plan: AgentPlan, item: PlanItem, from: PlanItemStatus, to: PlanItemStatus): void {
+  try {
+    fs.mkdirSync(getStateDir(), { recursive: true });
+    fs.appendFileSync(TRANSITIONS_FILE(), JSON.stringify({
+      ts: Date.now(), planId: plan.id, itemId: item.id,
+      kind: item.kind, agentId: item.agentId ?? plan.agentId,
+      from, to, taskId: item.taskId, note: item.note,
+    }) + '\n');
+  } catch { /* journal is best-effort */ }
+}
+
+/** Assign item.status and journal the transition when it actually changes. */
+function setItemStatus(plan: AgentPlan, item: PlanItem, to: PlanItemStatus): void {
+  if (item.status === to) return;
+  const from = item.status;
+  item.status = to;
+  journalTransition(plan, item, from, to);
+}
+
 export function listPlans(agentId?: string): AgentPlan[] {
   const all = load();
   return (agentId
@@ -307,11 +332,11 @@ export function tickPlans(runtime: AgentRuntime): void {
       const task: AgentTask | undefined = runtime.getTask(item.taskId);
       if (!task) {
         // Task record evicted (200-cap) — age it out honestly.
-        if (now - plan.createdAt > RUNNING_STALE_MS) { item.status = 'failed'; item.note = 'linked task record lost'; dirty = true; }
+        if (now - plan.createdAt > RUNNING_STALE_MS) { setItemStatus(plan, item, 'failed'); item.note = 'linked task record lost'; dirty = true; }
         continue;
       }
       if (task.status === 'completed') {
-        item.status = 'completed';
+        setItemStatus(plan, item, 'completed');
         const captured = buildCompletedStepPassport(plan, item, task, now);
         item.resultSummary = captured.summary;
         item.resultPassport = captured.passport;
@@ -319,7 +344,7 @@ export function tickPlans(runtime: AgentRuntime): void {
         item.taskId = undefined;
         dirty = true;
       } else if (['failed', 'vetoed', 'cancelled'].includes(task.status)) {
-        item.status = task.status === 'failed' ? 'failed' : 'skipped';
+        setItemStatus(plan, item, task.status === 'failed' ? 'failed' : 'skipped');
         item.note = task.error ? String(task.error).slice(0, 160) : task.status;
         if (task.status === 'failed') {
           assignPassportCredit({
@@ -346,13 +371,13 @@ export function tickPlans(runtime: AgentRuntime): void {
       const deadDep = item.dependsOn.find((d) => ['failed', 'skipped'].includes(byId.get(d)?.status || ''));
       const crossCascade = cascadedItems.get(item.id);
       if (deadDep || crossCascade) {
-        item.status = 'skipped';
+        setItemStatus(plan, item, 'skipped');
         item.note = deadDep ? `dependency ${deadDep} did not complete` : `cascade risk from failed ${crossCascade}`;
         dirty = true;
         continue;
       }
       const allDone = item.dependsOn.every((d) => byId.get(d)?.status === 'completed');
-      if (allDone && item.status === 'pending') { item.status = 'ready'; dirty = true; }
+      if (allDone && item.status === 'pending') { setItemStatus(plan, item, 'ready'); dirty = true; }
     }
 
     // 3. Dispatch ready items — one at a time per plan keeps intent
@@ -382,7 +407,7 @@ export function tickPlans(runtime: AgentRuntime): void {
         // 'ready' forever.
         const agent = runtime.getAgent(target);
         if (!agent || agent.status === 'retired') {
-          next.status = 'failed';
+          setItemStatus(plan, next, 'failed');
           next.note = `unknown or retired agent: ${target}`;
           dirty = true;
           continue;
@@ -470,7 +495,7 @@ export function tickPlans(runtime: AgentRuntime): void {
 
         const r = runtime.submitTask(target, next.kind, next.title, submitInput);
         if (r.ok && r.task) {
-          next.status = 'running';
+          setItemStatus(plan, next, 'running');
           next.taskId = r.task.id;
           dirty = true;
         }
