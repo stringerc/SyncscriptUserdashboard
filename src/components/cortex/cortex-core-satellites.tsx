@@ -212,7 +212,11 @@ export function Satellites({ live }: { live: React.MutableRefObject<LiveSignal> 
   // via ?splats=0; failures degrade silently to the procedural vessels.
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (new URLSearchParams(window.location.search).get('splats') === '0') return;
+    const splatParam = new URLSearchParams(window.location.search).get('splats');
+    if (splatParam === '0') return;
+    // Trained morpho butterfly (.spz) is the default vessel — the orb is
+    // the lightweight fallback via ?splats=orb.
+    const splatUrl = splatParam === 'orb' ? '/splats/gen-orb-5im9z4.ply' : '/splats/butterfly.spz';
     let cancelled = false;
     void (async () => {
       const mod = await import('@sparkjsdev/spark');
@@ -220,14 +224,20 @@ export function Satellites({ live }: { live: React.MutableRefObject<LiveSignal> 
       const spark = new mod.SparkRenderer({ renderer: gl, onDirty: () => invalidate() });
       scene.add(spark as any);
       splatSparkRef.current = spark;
-      const res = await fetch('/splats/gen-orb-5im9z4.ply');
+      const res = await fetch(splatUrl);
       if (!res.ok) throw new Error(`splat fetch ${res.status}`);
       const buf = await res.arrayBuffer();
       if (cancelled) return;
       for (let i = 0; i < SAT_COUNT; i++) {
         const hull = satMeshRefs.current[i];
         if (!hull) continue;
-        const mesh = new mod.SplatMesh({ fileBytes: buf, fileType: (mod as any).SplatFileType?.PLY || 'ply' });
+        // lod:'quality' — 24 vessels × a full splat each is heavy; LOD keeps
+        // distant satellites cheap while nearby ones stay crisp.
+        const mesh = new mod.SplatMesh({
+          fileBytes: buf,
+          fileType: splatUrl.endsWith('.spz') ? 'spz' : 'ply',
+          lod: 'quality',
+        });
         mesh.scale.setScalar(0.0001); // hidden until bounds normalize below
         hull.add(mesh);
         splatMeshesRef.current[i] = mesh;
