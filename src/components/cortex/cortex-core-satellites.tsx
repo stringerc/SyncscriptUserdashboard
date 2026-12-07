@@ -54,6 +54,7 @@ const _satTmpProj = new THREE.Vector3();
 const _satSeenAnchors = new Set<string>();
 
 export function Satellites({ live }: { live: React.MutableRefObject<LiveSignal> }) {
+  const { gl, scene, invalidate } = useThree();
   const satPruneFrame = useRef(0);
   const groupRef = useRef<THREE.Group>(null);
   const sats = useMemo(
@@ -104,6 +105,10 @@ export function Satellites({ live }: { live: React.MutableRefObject<LiveSignal> 
   const satMitosisMatRefs = useRef<(THREE.MeshStandardMaterial | null)[]>([]);
   const satLatticeRefs = useRef<(THREE.Mesh | null)[][]>([]);
   const satLatticeMatRefs = useRef<(THREE.MeshBasicMaterial | null)[][]>([]);
+  // Gaussian-splat vessel layer: one SparkRenderer for the whole scene,
+  // one SplatMesh per satellite slot riding inside its astrolabe hull.
+  const splatMeshesRef = useRef<any[]>([]);
+  const splatSparkRef = useRef<any>(null);
   // Inter-agent token photons — real agent.comm traffic rendered as light
   // packets flying satellite → satellite (or → core) in world space.
   const PHOTON_COUNT = 10;
@@ -198,6 +203,54 @@ export function Satellites({ live }: { live: React.MutableRefObject<LiveSignal> 
     agentsClient.start();
     sync();
     return agentsClient.subscribe(sync);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Gaussian-splat vessel layer — mounts once Spark + the orb .ply are
+  // ready, then parents one SplatMesh into each astrolabe hull so the
+  // splats inherit orbit position, heading and sway for free. Disabled
+  // via ?splats=0; failures degrade silently to the procedural vessels.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (new URLSearchParams(window.location.search).get('splats') === '0') return;
+    let cancelled = false;
+    void (async () => {
+      const mod = await import('@sparkjsdev/spark');
+      if (cancelled) return;
+      const spark = new mod.SparkRenderer({ renderer: gl, onDirty: () => invalidate() });
+      scene.add(spark as any);
+      splatSparkRef.current = spark;
+      const res = await fetch('/splats/gen-orb-5im9z4.ply');
+      if (!res.ok) throw new Error(`splat fetch ${res.status}`);
+      const buf = await res.arrayBuffer();
+      if (cancelled) return;
+      for (let i = 0; i < SAT_COUNT; i++) {
+        const hull = satMeshRefs.current[i];
+        if (!hull) continue;
+        const mesh = new mod.SplatMesh({ fileBytes: buf, fileType: (mod as any).SplatFileType?.PLY || 'ply' });
+        mesh.scale.setScalar(0.0001); // hidden until bounds normalize below
+        hull.add(mesh);
+        splatMeshesRef.current[i] = mesh;
+        void mesh.initialized?.then(() => {
+          if (cancelled) return;
+          const bb: any = (mesh as any).geometry?.boundingSphere;
+          if (bb && bb.radius > 0.0001) {
+            mesh.scale.setScalar(0.17 / bb.radius);
+            if (bb.center) mesh.position.sub(bb.center.clone().multiplyScalar(0.17 / bb.radius));
+          } else {
+            mesh.scale.setScalar(0.17);
+          }
+          invalidate();
+        }).catch(() => {});
+      }
+      invalidate();
+    })().catch(() => { /* spark/splat unavailable — procedural vessels remain */ });
+    return () => {
+      cancelled = true;
+      try { scene.remove(splatSparkRef.current); } catch {}
+      splatSparkRef.current = null;
+      splatMeshesRef.current = [];
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -315,6 +368,15 @@ export function Satellites({ live }: { live: React.MutableRefObject<LiveSignal> 
       const hull = satMeshRefs.current[i];
       if (hull) {
         hull.visible = !!agent;
+        const splat = splatMeshesRef.current[i];
+        if (splat) {
+          splat.visible = hull.visible;
+          if (agent && col) {
+            if (splat.recolor) splat.recolor.copy(col);
+            const sDim = agent.status === 'offline' || agent.status === 'retired';
+            splat.opacity = sDim ? 0.12 : agent.status === 'error' ? 0.45 : agent.status === 'working' ? 0.95 : 0.6;
+          }
+        }
         if (agent && col) {
           hull.position.set(px, py, pz);
           // Orient: tangential alignment with orbital arc + fluid Lissajous drift
