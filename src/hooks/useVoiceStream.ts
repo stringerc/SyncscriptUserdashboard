@@ -26,6 +26,7 @@ import { stepVuEnvelope } from '../utils/audio-vu-envelope';
 import { createSpeechArbiter, type SpeechArbiter } from '../lib/cortex-tts-arbiter';
 import { voiceLatencyMark, voiceLatencyMeasure } from '../utils/voice-latency-debug';
 import { createPcmFeeder, getEouEngine } from '../lib/voice/semantic-eou';
+import { isPartialEntityTail } from '../lib/voice-endpointing';
 import {
   getSmartTurnDetector,
   smartTurnFlagOff,
@@ -191,6 +192,15 @@ export interface UseVoiceStreamOptions {
    *  transcript text exists — lets callers commit the turn before Chrome's
    *  endpointing lag (~0.5-1.5s). Caller must dedupe the later final. */
   onSpeechPause?: (interimText: string) => void;
+  /** Fired ONCE per pause at the medium-confidence point (~500ms silence
+   *  with interim text, before any commit verdict) — the Flux/Pipecat
+   *  eager-endpointing hook: callers may speculatively prefetch the LLM
+   *  stream and abort cheaply if the user resumes or EOT confirms
+   *  differently. Never fires while TTS is speaking. */
+  onSpeechPauseSpeculative?: (interimText: string) => void;
+  /** Fired when speech energy resumes after a speculative pause fired —
+   *  the "TurnResumed" signal callers use to abort eager speculation. */
+  onSpeechResumed?: () => void;
   ttsModel?: TTSModel;
   ttsVoice?: string;
   ttsRate?: number;
@@ -216,6 +226,8 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     continuous = true,
     interimResults = true,
     onSpeechPause,
+    onSpeechPauseSpeculative,
+    onSpeechResumed,
     fullDuplex = true,
     ttsModel = 'web-speech-api',
     ttsVoice,
@@ -244,7 +256,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
   const speechArbiter = (arbiterRef.current ??= createSpeechArbiter(`vs-${Math.random().toString(36).slice(2, 10)}`));
   // Set after stopSpeaking is defined; heartbeat 'stolen' triggers it for
   // cross-tab/cross-instance barge-in.
-  const stopSpeakingRef = useRef<(opts?: { preserveQueue?: boolean }) => void>(() => {});
+  const stopSpeakingRef = useRef<(opts?: { preserveQueue?: boolean; reason?: string }) => void>(() => {});
 
   // State
   const [state, setState] = useState<VoiceEngineState>({
@@ -604,6 +616,22 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
       let ambientFloor = 0.008;
       let eouScoring = false;
       let eouExtended = false;
+      // Entity-aware endpointing: one ~400ms hold per pause when the
+      // trailing transcript looks like an unfinished entity (mid digit
+      // run, dangling "@", trailing conjunction/filler).
+      let entityTailExtended = false;
+      // Eager-EOT speculation: fires the caller's speculative-pause hook
+      // once per pause at ~500ms silence — before any commit verdict.
+      let specPauseFired = false;
+      const entityTailHold = (text: string): boolean => {
+        if (entityTailExtended || !isPartialEntityTail(text)) return false;
+        entityTailExtended = true;
+        // Push the silence clock back ~400ms — the next tick re-evaluates
+        // endpointing against fresher STT text.
+        silenceMs = Math.max(0, silenceMs - 400);
+        console.debug('[voice-debug] entity-tail hold +400ms', JSON.stringify(text.slice(-48)));
+        return true;
+      };
       // Smart-turn (worker ONNX) early-commit state: judged once per pause,
       // speechRunMs = duration of the speech run that just ended (min-speech
       // gate so sub-500ms blips can't trigger a semantic verdict).
@@ -624,6 +652,11 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         onSpeechStart: () => {
           neuralLastSpeechAt = performance.now();
           eouExtended = false;
+          entityTailExtended = false;
+          // TurnResumed: speech onset after a speculative pause — tell the
+          // caller to abort any eager LLM prefetch.
+          if (specPauseFired) onSpeechResumed?.();
+          specPauseFired = false;
           vadPauseFiredRef.current = false;
           smartTurnJudged = false;
           void getEouEngine().then((eng) => eng?.reset());
@@ -647,6 +680,9 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
             // Fresh speech — cancel a pending semantic extension and
             // unsuppress commits, mirroring the RMS speech branch.
             eouExtended = false;
+            entityTailExtended = false;
+            if (specPauseFired) onSpeechResumed?.();
+            specPauseFired = false;
             vadPauseFiredRef.current = false;
           }
         } else {
@@ -676,6 +712,11 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
             speechRunMs += 50;
             smartTurnJudged = false;
             eouExtended = false;
+            entityTailExtended = false;
+            // TurnResumed (RMS path): energy returned after a speculative
+            // pause — abort the caller's eager prefetch.
+            if (specPauseFired) onSpeechResumed?.();
+            specPauseFired = false;
             vadPauseFiredRef.current = false;
             return;
           }
@@ -694,6 +735,18 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         }
         const t = latestInterimRef.current;
         const hasText = t && t.length >= 3;
+        // Eager-EOT speculation (Flux/Pipecat pattern): ~500ms into a
+        // pause with transcript text but BEFORE any commit verdict —
+        // the caller can prefetch the LLM stream and abort cheaply if
+        // speech resumes. Once per pause; never while Cortex is
+        // speaking (interim text there is almost always her own voice).
+        if (
+          onSpeechPauseSpeculative && silenceMs >= 500 && !specPauseFired &&
+          !vadPauseFiredRef.current && !isSpeakingRef.current && hasText
+        ) {
+          specPauseFired = true;
+          onSpeechPauseSpeculative(t);
+        }
         // Smart-turn early verdict: ~400ms into a pause, score the audio
         // window directly — a confident "done" commits before the 850ms
         // finish window; "not done" buys the same single extension the
@@ -716,7 +769,10 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
               if (prob >= SMART_TURN_COMMIT_THRESHOLD) {
                 const latest = latestInterimRef.current;
                 const finalText = latest && latest.length >= 3 ? latest : t;
-                if (!vadPauseFiredRef.current && !isSpeakingRef.current) {
+                // Entity-aware endpointing: a trailing partial entity
+                // (mid digit run, dangling "@", trailing "and/um") buys
+                // ~400ms instead of committing on a fragment.
+                if (!vadPauseFiredRef.current && !isSpeakingRef.current && !entityTailHold(finalText)) {
                   vadPauseFiredRef.current = true;
                   onSpeechPause(finalText);
                 }
@@ -746,7 +802,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
               }
               const latest = latestInterimRef.current;
               const finalText = latest && latest.length >= 3 ? latest : t;
-              if (!vadPauseFiredRef.current && !isSpeakingRef.current) {
+              if (!vadPauseFiredRef.current && !isSpeakingRef.current && !entityTailHold(finalText)) {
                 vadPauseFiredRef.current = true;
                 onSpeechPause(finalText);
               }
@@ -756,15 +812,16 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
           // Never commit while a verdict is in flight — but the 2.4s hard
           // cap below must still fire even if a score promise is stuck.
           if ((eouScoring || smartTurnScoring) && silenceMs < 2400) return;
-          // Hard cap — no path may listen past ~2.4s of silence.
-          if (silenceMs >= 2400) {
+          // Hard cap — no path may listen past ~2.4s of silence (entity
+          // tail gets ONE bounded ~400ms hold, then commits regardless).
+          if (silenceMs >= 2400 && !entityTailHold(t)) {
             vadPauseFiredRef.current = true;
             onSpeechPause(t);
           }
         }
       }, 50);
     } catch { /* VAD is best-effort */ }
-  }, [onSpeechPause]);
+  }, [onSpeechPause, onSpeechPauseSpeculative, onSpeechResumed]);
 
   const stopListening = useCallback(() => {
     shouldRestartRef.current = false;
@@ -1056,7 +1113,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
           || gaplessSourcesRef.current.size > 0
           || !!activeAudioRef.current;
         if (!alive) { clearInterval(stolenWatch); return; }
-        if (speechArbiter.heartbeat() === 'stolen') stopSpeakingRef.current?.({ preserveQueue: true });
+        if (speechArbiter.heartbeat() === 'stolen') stopSpeakingRef.current?.({ preserveQueue: true, reason: 'arbiter-steal' });
       } catch { clearInterval(stolenWatch); }
     }, 900);
     speechEpochRef.current += 1;
@@ -1314,7 +1371,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
         // queue: if the thief releases fast (false steal), the restore
         // timer re-queues what wasn't played yet.
         console.info('[tts-arbiter] speech lock stolen — yielding with queue preserved');
-        stopSpeakingRef.current({ preserveQueue: true });
+        stopSpeakingRef.current({ preserveQueue: true, reason: 'arbiter-steal' });
       }
       let sum = 0;
       for (let i = 0; i < data.length; i++) {
@@ -1650,7 +1707,7 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     while (streamSentenceQueueRef.current.length > 0) {
       if (streamEpochRef.current !== currentEpoch) break;
       if (speechArbiter.heartbeat() === 'stolen') {
-        stopSpeakingRef.current({ preserveQueue: true });
+        stopSpeakingRef.current({ preserveQueue: true, reason: 'arbiter-steal' });
         break;
       }
       const item = streamSentenceQueueRef.current.shift()!;
@@ -1842,7 +1899,15 @@ export function useVoiceStream(options: UseVoiceStreamOptions = {}) {
     }
   }, [speechArbiter]);
 
-  const stopSpeaking = useCallback((opts?: { preserveQueue?: boolean }) => {
+  const stopSpeaking = useCallback((opts?: { preserveQueue?: boolean; reason?: string }) => {
+    // InterruptionFrame-style cancel beacon: ONE canonical cancel sequence
+    // lives here — abort in-flight TTS fetches (inFlightFetchAbortRef,
+    // streamTtsAbortRef, landingKokoroAbortRef), drop/stash the sentence
+    // queue, kill scheduled gapless PCM + analyser, reset isSpeaking and
+    // release the cross-surface speech lock. Callers (barge-in, interrupt,
+    // watchdog) layer their own LLM-stream abort + state reset on top;
+    // this beacon makes every cancel path observable server-side.
+    voiceDebug('interrupt', { reason: opts?.reason ?? 'unspecified', preserve: !!opts?.preserveQueue, q: streamSentenceQueueRef.current.length });
     voiceDebug('stop', { preserve: !!opts?.preserveQueue, q: streamSentenceQueueRef.current.length });
     speechEpochRef.current += 1;
     streamEpochRef.current += 1;

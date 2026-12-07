@@ -26,6 +26,7 @@ import {
   agentDependencyProvider,
   worldModelFieldProvider,
   causalFieldProvider,
+  semanticContextProvider,
   getContextCacheStats,
   invalidateContextCache,
   detectTemporalDrift,
@@ -40,6 +41,8 @@ import { triageSignalToGoalAndPlan, queryDocumentIndex, type DocumentPageIndex }
 import { compileEveningPresentation, loadEveningPresentation } from '../lib/cortex-agents/evening-presentation';
 import { renderBragVideo } from '../lib/cortex-agents/brag-presentation';
 import { prepareRepoWorktree, inspectRepoWorktree, mergeRepoWorktree, discardRepoWorktree } from '../lib/cortex-agents/repo-worktrees';
+import { fileVectorIndex, ollamaEmbedder } from '../lib/cortex-agents/vector-index';
+import { listSemanticChunks } from '../lib/cortex-agents/semantic-corpus';
 import { listPlans } from '../lib/cortex-agents/plan';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -92,6 +95,10 @@ export function registerCortexContextRoutes(server: any, deps: Deps): void {
     eventlogContextProvider((opts) => readEvents(opts)),
     hindsightContextProvider(),
     temporalContextProvider(),
+    semanticContextProvider({
+      index: fileVectorIndex({ embed: ollamaEmbedder(), embedBudgetPerSync: 2000 }),
+      listChunks: listSemanticChunks,
+    }),
   ];
 
   const fieldProviders = [

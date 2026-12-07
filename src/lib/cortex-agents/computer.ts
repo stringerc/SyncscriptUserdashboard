@@ -27,6 +27,12 @@
  * State: .cortex-runtime/computers/<agentId>/{home,workspace} +
  * .cortex-runtime/computers.json (port map) + docker containers named
  * cortex-comp-<agentId>.
+ *
+ * Provider seam: agent-facing ops go through the ComputerSandbox
+ * interface (Rakazo pattern) so the substrate is pluggable — 'docker'
+ * today, 'e2b'/'k8s'/'local' later via registerSandboxProvider() +
+ * CORTEX_SANDBOX_PROVIDER. All exported functions below are thin
+ * wrappers over getSandboxProvider().
  */
 
 import { execFile } from 'node:child_process';
@@ -85,199 +91,369 @@ function deskPortFor(agentId: string): number {
   return DESK_PORT_BASE + (h % DESK_PORT_SPAN);
 }
 
-/** Probe for a free host port in [base, base+span), skipping ports already
- *  recorded for other computers and ports docker reports as published. */
-async function allocPort(base: number, span: number, preferred: number, ports: PortMap, selfId: string): Promise<number> {
-  for (let i = 0; i < span; i++) {
-    const candidate = base + ((preferred - base + i + span) % span);
-    const busy = await docker(['ps', '--filter', `publish=${candidate}`, '--format', '{{.Names}}'], 8_000);
-    const taken = busy.ok && busy.out.trim().length > 0;
-    const inUse = Object.entries(ports).some(([id, r]) => id !== selfId && (r.port === candidate || r.deskPort === candidate));
-    if (!taken && !inUse) return candidate;
-  }
-  return preferred; // exhausted — return the deterministic pick and let docker fail honestly
+// ── SandboxProvider seam (Rakazo pattern) ──────────────────────────────
+// Agent-facing computer operations are expressed against ComputerSandbox
+// so the substrate is pluggable: 'docker' today; 'e2b'/'k8s'/'local' can
+// register later without touching callers. Select via
+// CORTEX_SANDBOX_PROVIDER or getSandboxProvider(name).
+
+export interface SandboxHandle {
+  id: string;
+  provider: string;
+  endpoints?: Record<string, string>;
 }
 
-async function docker(args: string[], timeoutMs = 30_000): Promise<{ ok: boolean; out: string; err: string }> {
-  try {
-    const r = await execFileAsync('docker', args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
-    return { ok: true, out: String(r.stdout || ''), err: String(r.stderr || '') };
-  } catch (e: any) {
-    return { ok: false, out: String(e.stdout || ''), err: String(e.stderr || e.message || '').slice(0, 400) };
-  }
+/** Richer result for ensureRunning — carries the substrate handle plus
+ *  the capability/endpoint flags existing callers depend on. */
+export interface SandboxEnsureResult {
+  ok: boolean;
+  error?: string;
+  created?: boolean;
+  terminal?: boolean;
+  desktop?: boolean;
+  id?: string;
+  provider?: string;
+  port?: number;
+  deskPort?: number;
+  endpoints?: Record<string, string>;
 }
 
-export async function dockerAvailable(): Promise<boolean> {
-  const r = await docker(['version', '--format', '{{.Server.Version}}'], 8000);
-  return r.ok && r.out.trim().length > 0;
+export interface SandboxExecResult {
+  ok: boolean;
+  stdout: string;
+  stderr: string;
+  /** Process exit code; -1 when the command never ran (ensure/validation failure). */
+  code: number;
+  error?: string;
 }
 
-function containerName(agentId: string): string { return `${NAME_PREFIX}${agentId}`.slice(0, 60); }
-function agentDir(agentId: string): string { return path.join(COMPUTERS_DIR, agentId); }
-function workspaceDir(agentId: string): string { return path.join(agentDir(agentId), 'workspace'); }
-function homeDir(agentId: string): string { return path.join(agentDir(agentId), 'home'); }
+export type SandboxComputerState = 'running' | 'stopped' | 'missing';
 
-/** Resolve which image this host can actually run: the full cortex-computer
- *  build when possible, node:22-alpine fallback otherwise. Cached per
- *  process — image presence doesn't change mid-run. */
-let resolvedImage: string | null = null;
-let resolvedImageId: string | null = null;
-async function computerImage(): Promise<{ image: string; imageId?: string; hasTerminal: boolean; error?: string }> {
-  if (resolvedImage) return { image: resolvedImage, imageId: resolvedImageId || undefined, hasTerminal: resolvedImage === IMAGE };
-  const have = await docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 15_000);
-  if (have.ok) { resolvedImage = IMAGE; resolvedImageId = have.out.trim(); return { image: IMAGE, imageId: resolvedImageId || undefined, hasTerminal: true }; }
-  // Try building the real image once.
-  if (fs.existsSync(path.join(BUILD_DIR, 'Dockerfile'))) {
-    const build = await docker(['build', '-t', IMAGE, BUILD_DIR], 420_000);
-    if (build.ok) {
-      resolvedImage = IMAGE;
-      const id = await docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 15_000);
-      resolvedImageId = id.ok ? id.out.trim() : null;
-      return { image: IMAGE, imageId: resolvedImageId || undefined, hasTerminal: true };
+export interface ComputerSandbox {
+  readonly provider: string;
+  available(): Promise<boolean>;
+  /** Ensure the agent's computer exists and is running. */
+  ensureRunning(agentId: string): Promise<SandboxEnsureResult>;
+  /** Exec a command inside the computer (cwd=/workspace). Ensures the
+   *  computer is running first unless opts.ensure === false. */
+  exec(agentId: string, command: string, opts?: { timeoutMs?: number; ensure?: boolean }): Promise<SandboxExecResult>;
+  status(agentId: string): Promise<SandboxComputerState>;
+  /** Optional fleet-wide listing (docker ps equivalent). */
+  statusAll?(): Promise<any[]>;
+  stop(agentId: string): Promise<{ ok: boolean; error?: string }>;
+  /** Optional teardown. State dirs are substrate-owned — implementations
+   *  decide whether 'destroy' wipes them. */
+  destroy?(agentId: string): Promise<{ ok: boolean; error?: string }>;
+}
+
+/** Docker substrate — every behaviour here is verbatim what computer.ts
+ *  did before the seam: image build + node:22-alpine fallback, host-uid
+ *  bind mounts, caps (2g/0.5cpu/512pids/cap-drop ALL/no-new-privileges),
+ *  ttyd/noVNC port allocation, governed `docker exec`. */
+class DockerSandboxProvider implements ComputerSandbox {
+  readonly provider = 'docker';
+  private resolvedImage: string | null = null;
+  private resolvedImageId: string | null = null;
+
+  private async docker(args: string[], timeoutMs = 30_000): Promise<{ ok: boolean; out: string; err: string }> {
+    try {
+      const r = await execFileAsync('docker', args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 });
+      return { ok: true, out: String(r.stdout || ''), err: String(r.stderr || '') };
+    } catch (e: any) {
+      return { ok: false, out: String(e.stdout || ''), err: String(e.stderr || e.message || '').slice(0, 400) };
     }
-    // Fall through to base image — terminal unavailable, exec still works.
-    void build;
   }
-  const base = await docker(['image', 'inspect', FALLBACK_IMAGE, '--format', '{{.Id}}'], 15_000);
-  if (!base.ok) {
-    const pull = await docker(['pull', FALLBACK_IMAGE], 300_000);
-    if (!pull.ok) return { image: '', hasTerminal: false, error: `no computer image available: ${pull.err.slice(0, 160)}` };
+
+  async available(): Promise<boolean> {
+    const r = await this.docker(['version', '--format', '{{.Server.Version}}'], 8000);
+    return r.ok && r.out.trim().length > 0;
   }
-  resolvedImage = FALLBACK_IMAGE;
-  resolvedImageId = base.ok ? base.out.trim() : null;
-  return { image: FALLBACK_IMAGE, imageId: resolvedImageId || undefined, hasTerminal: false };
+
+  /** Probe for a free host port in [base, base+span), skipping ports already
+   *  recorded for other computers and ports docker reports as published. */
+  private async allocPort(base: number, span: number, preferred: number, ports: PortMap, selfId: string): Promise<number> {
+    for (let i = 0; i < span; i++) {
+      const candidate = base + ((preferred - base + i + span) % span);
+      const busy = await this.docker(['ps', '--filter', `publish=${candidate}`, '--format', '{{.Names}}'], 8_000);
+      const taken = busy.ok && busy.out.trim().length > 0;
+      const inUse = Object.entries(ports).some(([id, r]) => id !== selfId && (r.port === candidate || r.deskPort === candidate));
+      if (!taken && !inUse) return candidate;
+    }
+    return preferred; // exhausted — return the deterministic pick and let docker fail honestly
+  }
+
+  /** Resolve which image this host can actually run: the full cortex-computer
+   *  build when possible, node:22-alpine fallback otherwise. Cached per
+   *  process — image presence doesn't change mid-run. */
+  private async computerImage(): Promise<{ image: string; imageId?: string; hasTerminal: boolean; error?: string }> {
+    if (this.resolvedImage) return { image: this.resolvedImage, imageId: this.resolvedImageId || undefined, hasTerminal: this.resolvedImage === IMAGE };
+    const have = await this.docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 15_000);
+    if (have.ok) { this.resolvedImage = IMAGE; this.resolvedImageId = have.out.trim(); return { image: IMAGE, imageId: this.resolvedImageId || undefined, hasTerminal: true }; }
+    // Try building the real image once.
+    if (fs.existsSync(path.join(BUILD_DIR, 'Dockerfile'))) {
+      const build = await this.docker(['build', '-t', IMAGE, BUILD_DIR], 420_000);
+      if (build.ok) {
+        this.resolvedImage = IMAGE;
+        const id = await this.docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 15_000);
+        this.resolvedImageId = id.ok ? id.out.trim() : null;
+        return { image: IMAGE, imageId: this.resolvedImageId || undefined, hasTerminal: true };
+      }
+      // Fall through to base image — terminal unavailable, exec still works.
+      void build;
+    }
+    const base = await this.docker(['image', 'inspect', FALLBACK_IMAGE, '--format', '{{.Id}}'], 15_000);
+    if (!base.ok) {
+      const pull = await this.docker(['pull', FALLBACK_IMAGE], 300_000);
+      if (!pull.ok) return { image: '', hasTerminal: false, error: `no computer image available: ${pull.err.slice(0, 160)}` };
+    }
+    this.resolvedImage = FALLBACK_IMAGE;
+    this.resolvedImageId = base.ok ? base.out.trim() : null;
+    return { image: FALLBACK_IMAGE, imageId: this.resolvedImageId || undefined, hasTerminal: false };
+  }
+
+  /** Live image id for cortex-computer WITHOUT triggering a build — used by
+   *  ensureRunning to detect "image rebuilt since container created". */
+  private async liveComputerImageId(): Promise<string | null> {
+    const r = await this.docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 10_000);
+    return r.ok ? r.out.trim() : null;
+  }
+
+  /** Does a running container publish the desktop port (6080)? Older
+   *  cortex-computer containers predate the desktop — they get recreated
+   *  once so every computer converges on the full image. */
+  private async containerHasDesktop(name: string): Promise<boolean> {
+    const r = await this.docker(['inspect', '-f', '{{json .HostConfig.PortBindings}}', name], 10_000);
+    // PortBindings keys look like "6080/tcp" — match the port, not a quoted string.
+    return r.ok && /"6080\/tcp"/.test(r.out);
+  }
+
+  async ensureRunning(agentId: string): Promise<SandboxEnsureResult> {
+    if (!AGENT_ID_RE.test(String(agentId || ''))) {
+      return { ok: false, error: `invalid agentId: ${String(agentId).slice(0, 40)}` };
+    }
+    const name = containerName(agentId);
+    const ports = loadPorts();
+    const inspect = await this.docker(['inspect', '-f', '{{.State.Running}}', name]);
+    if (inspect.ok) {
+      if (inspect.out.trim() === 'true') {
+        const rec = ports[agentId];
+        // Upgrade paths (home/workspace are host bind mounts → recreation
+        // is lossless):
+        //  a) cortex-computer image rebuilt since this container was created
+        //     → recreate so the computer converges on the current image
+        //     (detected via the container's own image ID — covers records
+        //     written before imageId tracking existed)
+        //  b) container without the desktop port → recreate for the GUI stack
+        const liveId = await this.liveComputerImageId();
+        const containerImg = liveId ? await this.docker(['inspect', '-f', '{{.Image}}', name], 10_000) : null;
+        const staleImage = !!(liveId && containerImg?.ok && containerImg.out.trim() && containerImg.out.trim() !== liveId);
+        // Containers predating the host-uid fix run as root — with
+        // cap-drop ALL they can't write the host-owned bind mounts.
+        const wrongUser = RUN_UID !== 0 && await this.docker(['inspect', '-f', '{{.Config.User}}', name], 10_000)
+          .then((r) => r.ok && r.out.trim() !== `${RUN_UID}:${RUN_GID}`);
+        const missingDesk = rec?.image === IMAGE && rec.hasDesktop !== false && !(await this.containerHasDesktop(name));
+        // c) containers created under the old 512m/128-pid budget can't run
+        //    chromium (fork-bomb guard starves the browser) → recreate
+        const limits = await this.docker(['inspect', '-f', '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}', name], 10_000);
+        const [pids, mem] = limits.ok ? limits.out.trim().split(/\s+/).map(Number) : [0, 0];
+        const tightLimits = (pids > 0 && pids < Number(PIDS_LIMIT)) || (mem > 0 && mem < 2 * 1024 * 1024 * 1024);
+        if (staleImage || wrongUser || tightLimits || (rec?.image === IMAGE && rec.hasDesktop !== false && missingDesk)) {
+          await this.docker(['rm', '-f', name], 30_000);
+          delete ports[agentId];
+          savePorts(ports);
+        } else {
+          const full = rec?.image === IMAGE;
+          const hasDesk = full && rec?.hasDesktop !== false;
+          return {
+            ok: true, id: name, provider: this.provider,
+            terminal: full, desktop: hasDesk,
+            port: rec?.port, deskPort: rec?.deskPort,
+            endpoints: full ? {
+              terminal: `/computer-term/${agentId}/`,
+              ...(hasDesk && rec?.deskPort ? { desktop: `/computer-desk/${agentId}/vnc.html?autoconnect=true&resize=scale` } : {}),
+            } : undefined,
+          };
+        }
+      } else {
+        const start = await this.docker(['start', name]);
+        return start.ok
+          ? { ok: true, id: name, provider: this.provider }
+          : { ok: false, error: `container exists but won't start: ${start.err}` };
+      }
+    }
+    const img = await this.computerImage();
+    if (!img.image) return { ok: false, error: img.error };
+    const ws = workspaceDir(agentId);
+    const home = homeDir(agentId);
+    fs.mkdirSync(ws, { recursive: true });
+    fs.mkdirSync(home, { recursive: true });
+
+    const port = await this.allocPort(TERM_PORT_BASE, TERM_PORT_SPAN, ports[agentId]?.port ?? portFor(agentId), ports, agentId);
+    const deskPort = img.hasTerminal
+      ? await this.allocPort(DESK_PORT_BASE, DESK_PORT_SPAN, ports[agentId]?.deskPort ?? deskPortFor(agentId), ports, agentId)
+      : undefined;
+
+    const runArgs = [
+      'run', '-d', '--name', name,
+      '--memory', MEM, '--cpus', CPUS,
+      '--security-opt', 'no-new-privileges',
+      '--cap-drop', 'ALL',
+      '--pids-limit', PIDS_LIMIT,
+      '-e', 'HOME=/home/agent',
+      '-e', 'DISPLAY=:0',
+      '-u', `${RUN_UID}:${RUN_GID}`,
+      '-v', `${home}:/home/agent`,
+      '-v', `${ws}:/workspace`,
+      '-w', '/home/agent',
+    ];
+    if (img.hasTerminal) {
+      runArgs.push('-p', `127.0.0.1:${port}:7681`);
+      if (deskPort) runArgs.push('-p', `127.0.0.1:${deskPort}:6080`);
+    }
+    runArgs.push(img.image);
+    // cortex-computer's entrypoint ignores args and launches ttyd+desktop+sleep;
+    // the fallback image needs the explicit command.
+    const run = img.hasTerminal
+      ? await this.docker(runArgs, 60_000)
+      : await this.docker([...runArgs, 'sleep', 'infinity'], 60_000);
+    if (!run.ok) return { ok: false, error: `docker run failed: ${run.err.slice(0, 200)}` };
+    ports[agentId] = { port, deskPort, image: img.image, imageId: img.imageId, createdAt: Date.now(), hasDesktop: img.hasTerminal };
+    savePorts(ports);
+    return {
+      ok: true, created: true, id: name, provider: this.provider,
+      terminal: img.hasTerminal, desktop: img.hasTerminal,
+      port, deskPort,
+      endpoints: img.hasTerminal ? {
+        terminal: `/computer-term/${agentId}/`,
+        ...(deskPort ? { desktop: `/computer-desk/${agentId}/vnc.html?autoconnect=true&resize=scale` } : {}),
+      } : undefined,
+    };
+  }
+
+  async exec(agentId: string, command: string, opts?: { timeoutMs?: number; ensure?: boolean }): Promise<SandboxExecResult> {
+    const timeoutMs = opts?.timeoutMs ?? EXEC_TIMEOUT_MS;
+    if (opts?.ensure !== false) {
+      const ensured = await this.ensureRunning(agentId);
+      if (!ensured.ok) return { ok: false, stdout: '', stderr: '', code: -1, error: ensured.error };
+    }
+    const name = containerName(agentId);
+    const cmd = String(command || '').slice(0, 4000);
+    if (!cmd.trim()) return { ok: false, stdout: '', stderr: '', code: -1, error: 'empty command' };
+    try {
+      const r = await execFileAsync('docker', ['exec', '-u', `${RUN_UID}:${RUN_GID}`, '-w', '/workspace', '-e', 'HOME=/home/agent', '-e', 'DISPLAY=:0', name, 'sh', '-c', cmd], {
+        timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024,
+      });
+      const out = String(r.stdout || '');
+      const err = String(r.stderr || '');
+      return { ok: true, stdout: out.slice(-MAX_OUTPUT), stderr: err.slice(-MAX_OUTPUT), code: 0 };
+    } catch (e: any) {
+      return {
+        ok: false,
+        stdout: String(e.stdout || '').slice(-MAX_OUTPUT),
+        stderr: String(e.stderr || e.message || '').slice(-MAX_OUTPUT),
+        code: typeof e.code === 'number' ? e.code : 1,
+      };
+    }
+  }
+
+  async status(agentId: string): Promise<SandboxComputerState> {
+    const r = await this.docker(['inspect', '-f', '{{.State.Status}}', containerName(agentId)], 10_000);
+    // inspect fails for missing containers AND a dead daemon — the
+    // interface has no error channel, so 'missing' is the honest floor.
+    if (!r.ok) return 'missing';
+    return r.out.trim() === 'running' ? 'running' : 'stopped';
+  }
+
+  async statusAll(): Promise<any[]> {
+    const ps = await this.docker(['ps', '-a', '--filter', `name=${NAME_PREFIX}`, '--format', '{{.Names}}\t{{.Status}}\t{{.Image}}']);
+    if (!ps.ok) return [{ error: ps.err || 'docker unavailable' }];
+    const ports = loadPorts();
+    return ps.out.split('\n').filter(Boolean).map((line) => {
+      const [name, status, image] = line.split('\t');
+      const id = name.replace(NAME_PREFIX, '');
+      const rec = ports[id];
+      const full = rec?.image === IMAGE;
+      return {
+        name, status, image, agentId: id,
+        terminal: full,
+        desktop: full && rec?.hasDesktop !== false && !!rec?.deskPort,
+        terminalUrl: full ? `/computer-term/${id}/` : undefined,
+        desktopUrl: full && rec?.hasDesktop !== false ? `/computer-desk/${id}/vnc.html?autoconnect=true&resize=scale` : undefined,
+        port: rec?.port,
+        deskPort: rec?.deskPort,
+      };
+    });
+  }
+
+  async stop(agentId: string): Promise<{ ok: boolean; error?: string }> {
+    const r = await this.docker(['stop', containerName(agentId)], 30_000);
+    return r.ok ? { ok: true } : { ok: false, error: r.err.slice(0, 200) };
+  }
+
+  async destroy(agentId: string): Promise<{ ok: boolean; error?: string }> {
+    await this.docker(['rm', '-f', containerName(agentId)], 30_000);
+    // Keep home + workspace — the computer's disk persists across rebuilds
+    // (Rakazo's portable-home model). Delete dirs only on explicit wipe.
+    const ports = loadPorts();
+    delete ports[agentId];
+    savePorts(ports);
+    return { ok: true };
+  }
 }
 
-/** Live image id for cortex-computer WITHOUT triggering a build — used by
- *  ensureComputer to detect "image rebuilt since container created". */
-async function liveComputerImageId(): Promise<string | null> {
-  const r = await docker(['image', 'inspect', IMAGE, '--format', '{{.Id}}'], 10_000);
-  return r.ok ? r.out.trim() : null;
+// Provider registry — 'docker' is the built-in default. Future substrates
+// (e2b, k8s, local) slot in via registerSandboxProvider() and selection via
+// CORTEX_SANDBOX_PROVIDER; no caller changes needed.
+const SANDBOX_PROVIDERS = new Map<string, () => ComputerSandbox>();
+const dockerProvider = new DockerSandboxProvider();
+SANDBOX_PROVIDERS.set('docker', () => dockerProvider);
+
+export function registerSandboxProvider(name: string, factory: () => ComputerSandbox): void {
+  const key = String(name || '').trim();
+  if (!key) throw new Error('registerSandboxProvider: name required');
+  SANDBOX_PROVIDERS.set(key, factory);
 }
 
-/** Does a running container publish the desktop port (6080)? Older
- *  cortex-computer containers predate the desktop — they get recreated
- *  once so every computer converges on the full image. */
-async function containerHasDesktop(name: string): Promise<boolean> {
-  const r = await docker(['inspect', '-f', '{{json .HostConfig.PortBindings}}', name], 10_000);
-  // PortBindings keys look like "6080/tcp" — match the port, not a quoted string.
-  return r.ok && /"6080\/tcp"/.test(r.out);
+export function getSandboxProvider(name?: string): ComputerSandbox {
+  const key = String(name || process.env.CORTEX_SANDBOX_PROVIDER || 'docker').trim() || 'docker';
+  const factory = SANDBOX_PROVIDERS.get(key);
+  if (factory) return factory();
+  throw new Error(`unknown sandbox provider '${key}' (registered: ${[...SANDBOX_PROVIDERS.keys()].join(', ') || 'none'})`);
 }
 
 /** Agent ids become docker names AND host path segments — whitelist them
  *  so '..' or separators can't escape the per-agent directory. */
 const AGENT_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$/;
 
+function containerName(agentId: string): string { return `${NAME_PREFIX}${agentId}`.slice(0, 60); }
+function agentDir(agentId: string): string { return path.join(COMPUTERS_DIR, agentId); }
+function workspaceDir(agentId: string): string { return path.join(agentDir(agentId), 'workspace'); }
+function homeDir(agentId: string): string { return path.join(agentDir(agentId), 'home'); }
+
+/** Substrate availability probe — delegates to the docker provider (the
+ *  only built-in substrate); kept for callers that specifically want the
+ *  docker daemon check. */
+export async function dockerAvailable(): Promise<boolean> {
+  return dockerProvider.available();
+}
+
 /** Ensure the agent's computer container exists and is running. */
-export async function ensureComputer(agentId: string): Promise<{ ok: boolean; error?: string; created?: boolean; terminal?: boolean; desktop?: boolean }> {
-  if (!AGENT_ID_RE.test(String(agentId || ''))) {
-    return { ok: false, error: `invalid agentId: ${String(agentId).slice(0, 40)}` };
-  }
-  const name = containerName(agentId);
-  const ports = loadPorts();
-  const inspect = await docker(['inspect', '-f', '{{.State.Running}}', name]);
-  if (inspect.ok) {
-    if (inspect.out.trim() === 'true') {
-      const rec = ports[agentId];
-      // Upgrade paths (home/workspace are host bind mounts → recreation
-      // is lossless):
-      //  a) cortex-computer image rebuilt since this container was created
-      //     → recreate so the computer converges on the current image
-      //     (detected via the container's own image ID — covers records
-      //     written before imageId tracking existed)
-      //  b) container without the desktop port → recreate for the GUI stack
-      const liveId = await liveComputerImageId();
-      const containerImg = liveId ? await docker(['inspect', '-f', '{{.Image}}', name], 10_000) : null;
-      const staleImage = !!(liveId && containerImg?.ok && containerImg.out.trim() && containerImg.out.trim() !== liveId);
-      // Containers predating the host-uid fix run as root — with
-      // cap-drop ALL they can't write the host-owned bind mounts.
-      const wrongUser = RUN_UID !== 0 && await docker(['inspect', '-f', '{{.Config.User}}', name], 10_000)
-        .then((r) => r.ok && r.out.trim() !== `${RUN_UID}:${RUN_GID}`);
-      const missingDesk = rec?.image === IMAGE && rec.hasDesktop !== false && !(await containerHasDesktop(name));
-      // c) containers created under the old 512m/128-pid budget can't run
-      //    chromium (fork-bomb guard starves the browser) → recreate
-      const limits = await docker(['inspect', '-f', '{{.HostConfig.PidsLimit}} {{.HostConfig.Memory}}', name], 10_000);
-      const [pids, mem] = limits.ok ? limits.out.trim().split(/\s+/).map(Number) : [0, 0];
-      const tightLimits = (pids > 0 && pids < Number(PIDS_LIMIT)) || (mem > 0 && mem < 2 * 1024 * 1024 * 1024);
-      if (staleImage || wrongUser || tightLimits || (rec?.image === IMAGE && rec.hasDesktop !== false && missingDesk)) {
-        await docker(['rm', '-f', name], 30_000);
-        delete ports[agentId];
-        savePorts(ports);
-      } else {
-        return { ok: true, terminal: rec?.image === IMAGE, desktop: rec?.hasDesktop !== false && rec?.image === IMAGE };
-      }
-    } else {
-      const start = await docker(['start', name]);
-      return start.ok ? { ok: true } : { ok: false, error: `container exists but won't start: ${start.err}` };
-    }
-  }
-  const img = await computerImage();
-  if (!img.image) return { ok: false, error: img.error };
-  const ws = workspaceDir(agentId);
-  const home = homeDir(agentId);
-  fs.mkdirSync(ws, { recursive: true });
-  fs.mkdirSync(home, { recursive: true });
-
-  const port = await allocPort(TERM_PORT_BASE, TERM_PORT_SPAN, ports[agentId]?.port ?? portFor(agentId), ports, agentId);
-  const deskPort = img.hasTerminal
-    ? await allocPort(DESK_PORT_BASE, DESK_PORT_SPAN, ports[agentId]?.deskPort ?? deskPortFor(agentId), ports, agentId)
-    : undefined;
-
-  const runArgs = [
-    'run', '-d', '--name', name,
-    '--memory', MEM, '--cpus', CPUS,
-    '--security-opt', 'no-new-privileges',
-    '--cap-drop', 'ALL',
-    '--pids-limit', PIDS_LIMIT,
-    '-e', 'HOME=/home/agent',
-    '-e', 'DISPLAY=:0',
-    '-u', `${RUN_UID}:${RUN_GID}`,
-    '-v', `${home}:/home/agent`,
-    '-v', `${ws}:/workspace`,
-    '-w', '/home/agent',
-  ];
-  if (img.hasTerminal) {
-    runArgs.push('-p', `127.0.0.1:${port}:7681`);
-    if (deskPort) runArgs.push('-p', `127.0.0.1:${deskPort}:6080`);
-  }
-  runArgs.push(img.image);
-  // cortex-computer's entrypoint ignores args and launches ttyd+desktop+sleep;
-  // the fallback image needs the explicit command.
-  const run = img.hasTerminal
-    ? await docker(runArgs, 60_000)
-    : await docker([...runArgs, 'sleep', 'infinity'], 60_000);
-  if (!run.ok) return { ok: false, error: `docker run failed: ${run.err.slice(0, 200)}` };
-  ports[agentId] = { port, deskPort, image: img.image, imageId: img.imageId, createdAt: Date.now(), hasDesktop: img.hasTerminal };
-  savePorts(ports);
-  return { ok: true, created: true, terminal: img.hasTerminal, desktop: img.hasTerminal };
+export async function ensureComputer(agentId: string): Promise<SandboxEnsureResult & { provider: string }> {
+  const prov = getSandboxProvider();
+  const r = await prov.ensureRunning(agentId);
+  return { ...r, provider: prov.provider };
 }
 
 /** Exec a command inside the agent's computer. cwd=/workspace. */
 export async function computerExec(agentId: string, command: string, timeoutMs = EXEC_TIMEOUT_MS): Promise<{ ok: boolean; exitCode?: number; stdout?: string; stderr?: string; error?: string }> {
-  const ensured = await ensureComputer(agentId);
-  if (!ensured.ok) return { ok: false, error: ensured.error };
-  const name = containerName(agentId);
-  const cmd = String(command || '').slice(0, 4000);
-  if (!cmd.trim()) return { ok: false, error: 'empty command' };
-  try {
-    const r = await execFileAsync('docker', ['exec', '-u', `${RUN_UID}:${RUN_GID}`, '-w', '/workspace', '-e', 'HOME=/home/agent', '-e', 'DISPLAY=:0', name, 'sh', '-c', cmd], {
-      timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024,
-    });
-    const out = String(r.stdout || '');
-    const err = String(r.stderr || '');
-    return {
-      ok: true, exitCode: 0,
-      stdout: out.slice(-MAX_OUTPUT),
-      stderr: err.slice(-MAX_OUTPUT),
-    };
-  } catch (e: any) {
-    return {
-      ok: false,
-      exitCode: typeof e.code === 'number' ? e.code : 1,
-      stdout: String(e.stdout || '').slice(-MAX_OUTPUT),
-      stderr: String(e.stderr || e.message || '').slice(-MAX_OUTPUT),
-    };
-  }
+  const r = await getSandboxProvider().exec(agentId, command, { timeoutMs });
+  return {
+    ok: r.ok,
+    exitCode: r.code >= 0 ? r.code : undefined,
+    stdout: r.stdout,
+    stderr: r.stderr,
+    error: r.error,
+  };
 }
 
 /** Take-control endpoint: proxied ttyd URL for the Foundry terminal UI. */
@@ -342,14 +518,14 @@ export async function computerBrowserExec(agentId: string, spec: Record<string, 
   const ensured = await ensureComputer(agentId);
   if (!ensured.ok) return { ok: false, error: ensured.error };
   if (!ensured.desktop) return { ok: false, error: 'browser requires the cortex-computer image (chromium + CDP)' };
-  const name = containerName(agentId);
+  const prov = getSandboxProvider();
   // Chromium launches at container boot (start-computer.sh) but takes
   // 10-30s on cold start — poll CDP first, only relaunch if truly down.
   const cdpUp = `curl -sf -m 2 http://127.0.0.1:${CDP_PORT}/json/version >/dev/null && echo up || echo down`;
   let up = false;
   for (let i = 0; i < 50 && !up; i++) {
-    const probe = await docker(['exec', '-u', `${RUN_UID}:${RUN_GID}`, name, 'sh', '-c', cdpUp], 10_000);
-    up = probe.ok && probe.out.includes('up');
+    const probe = await prov.exec(agentId, cdpUp, { timeoutMs: 10_000, ensure: false });
+    up = probe.ok && probe.stdout.includes('up');
     if (!up) await new Promise((r) => setTimeout(r, 500));
   }
   if (!up) {
@@ -407,40 +583,22 @@ export async function computerScreenshot(agentId: string): Promise<{ ok: boolean
 }
 
 export async function computerStatus(agentId?: string): Promise<any[]> {
-  const ps = await docker(['ps', '-a', '--filter', `name=${NAME_PREFIX}`, '--format', '{{.Names}}\t{{.Status}}\t{{.Image}}']);
-  if (!ps.ok) return [{ error: ps.err || 'docker unavailable' }];
-  const ports = loadPorts();
-  return ps.out.split('\n').filter(Boolean).map((line) => {
-    const [name, status, image] = line.split('\t');
-    const id = name.replace(NAME_PREFIX, '');
-    const rec = ports[id];
-    const full = rec?.image === IMAGE;
-    return {
-      name, status, image, agentId: id,
-      terminal: full,
-      desktop: full && rec?.hasDesktop !== false && !!rec?.deskPort,
-      terminalUrl: full ? `/computer-term/${id}/` : undefined,
-      desktopUrl: full && rec?.hasDesktop !== false ? `/computer-desk/${id}/vnc.html?autoconnect=true&resize=scale` : undefined,
-      port: rec?.port,
-      deskPort: rec?.deskPort,
-    };
-  });
+  // agentId is accepted for caller compatibility — the listing is fleet-wide.
+  void agentId;
+  const prov = getSandboxProvider();
+  if (!prov.statusAll) return [{ error: `provider '${prov.provider}' cannot list computers`, provider: prov.provider }];
+  const rows = await prov.statusAll();
+  return rows.map((r: any) => ({ provider: prov.provider, ...r }));
 }
 
 export async function stopComputer(agentId: string): Promise<{ ok: boolean; error?: string }> {
-  const r = await docker(['stop', containerName(agentId)], 30_000);
-  return r.ok ? { ok: true } : { ok: false, error: r.err.slice(0, 200) };
+  return getSandboxProvider().stop(agentId);
 }
 
 export async function destroyComputer(agentId: string): Promise<{ ok: boolean; error?: string }> {
-  const name = containerName(agentId);
-  await docker(['rm', '-f', name], 30_000);
-  // Keep home + workspace — the computer's disk persists across rebuilds
-  // (Rakazo's portable-home model). Delete dirs only on explicit wipe.
-  const ports = loadPorts();
-  delete ports[agentId];
-  savePorts(ports);
-  return { ok: true };
+  const prov = getSandboxProvider();
+  if (!prov.destroy) return { ok: false, error: `provider '${prov.provider}' does not support destroy` };
+  return prov.destroy(agentId);
 }
 
 /** The computer_exec worker — reserved deterministic-style kind handled

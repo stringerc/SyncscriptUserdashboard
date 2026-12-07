@@ -1420,3 +1420,71 @@ export function agentGraphFieldProvider(readers?: AgentGraphReaders): ContextFie
     },
   };
 }
+
+// ── Phase 4: semantic (vector) provider ────────────────────────────────────
+// Pattern source: mem0/Qdrant-class retrieval — embed the query, cosine-rank
+// a persisted chunk index. Backed by vector-index.ts (Ollama nomic-embed-text
+// + JSON vector store); the index/sync machinery is injected so tests stub it.
+
+import type { VectorIndex, VectorChunk } from './vector-index';
+
+export function semanticContextProvider(opts: {
+  index: VectorIndex;
+  /** Corpus reader — called on first fetch and on staleness refresh. */
+  listChunks: () => Promise<VectorChunk[]> | VectorChunk[];
+  kind?: string;
+  /** Re-sync corpus at most this often (ms). Default 5min. */
+  refreshMs?: number;
+}): ContextProvider {
+  const kind = opts.kind || 'semantic';
+  const refreshMs = opts.refreshMs ?? 5 * 60_000;
+  let lastSync = 0;
+  let syncInflight: Promise<unknown> | null = null;
+
+  function ensureSync() {
+    if (syncInflight) return syncInflight;
+    if (Date.now() - lastSync < refreshMs) return null;
+    syncInflight = Promise.resolve()
+      .then(() => opts.listChunks())
+      .then((chunks) => opts.index.sync(chunks))
+      .then(() => { lastSync = Date.now(); })
+      .catch(() => { /* sync failure must not break gather — search still runs on stale index */ })
+      .finally(() => { syncInflight = null; });
+    return syncInflight;
+  }
+
+  return {
+    kind,
+    async fetchAll(needs) {
+      const qs = needs
+        .map((n) => String(n.query || n.ref || '').trim())
+        .filter(Boolean);
+      if (!qs.length) return [];
+      // Sync is a background warmer — never block the gather on it.
+      // Search runs against whatever is already embedded; a cold index
+      // returns honest-empty and fills in over subsequent calls.
+      void ensureSync();
+
+      const out: ContextSource[] = [];
+      await Promise.all(needs.map(async (need) => {
+        const q = String(need.query || need.ref || '').trim();
+        if (!q) return;
+        try {
+          const qvec = await opts.index.embed(q);
+          const hits = await opts.index.search(qvec, need.limit ?? 5);
+          for (const hit of hits) {
+            out.push({
+              kind,
+              ref: hit.chunk.id.slice(0, 80),
+              label: `${kind}: ${hit.chunk.meta?.title || hit.chunk.id} (score ${hit.score.toFixed(3)})`,
+              text: hit.chunk.text.slice(0, need.maxChars ?? 1200),
+              __needQuery: q.slice(0, 60),
+              __needLimit: need.limit,
+            });
+          }
+        } catch { /* honest-empty per need */ }
+      }));
+      return out;
+    },
+  };
+}

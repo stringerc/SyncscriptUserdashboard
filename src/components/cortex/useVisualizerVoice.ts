@@ -61,12 +61,17 @@ import { getAutonomousVigilance } from '../../lib/cortex-autonomous-vigilance';
 import { getCortexProactiveInitiative } from '../../lib/cortex-proactive-initiative';
 import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
 import { cortexSpeak, emotionToVoice } from '../../lib/cortex-speech';
+import { isPartialEntityTail, isBackchannelText } from '../../lib/voice-endpointing';
 
 const LLM_URL = '/api/ai/nexus-guest';
 const TOOLS_URL = '/api/cortex/tools/execute';
 const MAX_TOOL_HOPS = 3;
 const MAX_TOOLS_PER_ROUND = 2;
 const MAX_QUEUE = 4;
+// Eager end-of-turn speculation (Flux/Pipecat pattern): on a medium-confidence
+// VAD pause, prefetch the LLM stream for the pending utterance; abort on
+// TurnResumed, join on EOT confirm. Set false to disable.
+const EAGER_EOT_ENABLED = true;
 const REVERB_WINDOW_MS = 1400;
 // Wake-word gate ("hey cortex"): opt-in via localStorage cortex.wakeWord=1.
 // Matching utterances arm an 8s window; interrupt/barge-in always bypass.
@@ -1382,6 +1387,8 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
   const apiRef = useRef<{
     onTranscript: (r: STTResult) => void;
     onSpeechPause: (text: string) => void;
+    onSpeechPauseSpeculative: (text: string) => void;
+    onSpeechResumed: () => void;
     interrupt: () => void;
     debug: () => { history: ChatMsg[]; queue: number; priority: string | null; turnInFlight?: boolean; speaking?: boolean };
   } | null>(null);
@@ -1393,6 +1400,8 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     ttsVoice: 'cortana',
     onTranscript: (r) => apiRef.current?.onTranscript(r),
     onSpeechPause: (t) => apiRef.current?.onSpeechPause(t),
+    onSpeechPauseSpeculative: (t) => apiRef.current?.onSpeechPauseSpeculative(t),
+    onSpeechResumed: () => apiRef.current?.onSpeechResumed(),
     onError: (e) => console.warn('[viz-voice]', e),
   });
   const vsRef = useRef(voiceStream);
@@ -1510,6 +1519,9 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     // Two-tier speech finish window (instant control commands vs 850ms conversational buffer)
     const speechFinishTimerRef = { current: null as any };
     const speechAccumulatorRef = { current: '' };
+    // Entity-aware endpointing for the Chrome-final finish window: one
+    // ~400ms hold per accumulated utterance when the tail looks partial.
+    const finishEntityHoldRef = { current: false };
     const FINISH_WINDOW_MS = 850;
     const isImmediateControlWord = (t: string) =>
       /^(?:stop|pause|cancel|wait|hold on|quiet|mute|shut up|nevermind|never mind|clear|close panels?|reset)\b/i.test(t.trim());
@@ -1711,6 +1723,152 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
       if (!EMPTY_RESPONSE_RE.test(s)) speakSentence(s, isFinal);
       else console.info('[speech] suppressed EMPTY_RESPONSE marker:', s.slice(0, 60));
     };
+
+    // ── Eager end-of-turn speculation (Flux/Pipecat pattern) ──
+    // useVoiceStream fires onSpeechPauseSpeculative ~500ms into a pause —
+    // medium confidence, pre-commit. We prefetch the LLM stream for that
+    // text with sentences BUFFERED (never spoken). Three outcomes:
+    //   TurnResumed (VAD speech onset)  → AbortController kills the fetch.
+    //   EOT confirms same text          → agenticReply joins the stream.
+    //   EOT confirms different text /   → spec aborted, normal path runs.
+    //   deterministic turn takes over
+    // Concurrency is capped at 1 (a new spec supersedes the old) and each
+    // normalized utterance is only ever speculated once per pause episode
+    // (eagerTriedRef) — a resume→re-pause on the same words does not
+    // double-fetch.
+    const EAGER_SPEC_TTL_MS = 8000;
+    const eagerSpecRef = { current: null as null | {
+      key: string;
+      raw: string;
+      abort: AbortController;
+      promise: Promise<string | null>;
+      buffered: { text: string; isFinal: boolean }[];
+      confirmed: boolean;
+      truncatedKind: string | null;
+      at: number;
+    } };
+    const eagerTriedRef = { current: new Set<string>() };
+    const eagerKeyMatches = (specKey: string, text: string): boolean => {
+      const a = normForDedupe(text);
+      const b = specKey;
+      if (!a || !b) return false;
+      return a === b || (Math.min(a.length, b.length) >= 8 && (a.includes(b) || b.includes(a)));
+    };
+    const abortEagerSpec = (reason: string) => {
+      const spec = eagerSpecRef.current;
+      if (!spec) return;
+      eagerSpecRef.current = null;
+      try { spec.abort.abort(); } catch {}
+      // The spec promise self-catches (resolves null on abort) so no
+      // unhandled rejection escapes.
+      if (reason === 'resumed') {
+        console.debug('[eager-eot] resumed-abort', JSON.stringify(spec.raw.slice(0, 60)));
+      } else {
+        console.debug('[eager-eot] abort', reason, JSON.stringify(spec.raw.slice(0, 60)));
+      }
+    };
+    const startEagerSpec = (text: string) => {
+      if (!EAGER_EOT_ENABLED || cancelled || !enabled) return;
+      const clean = text.trim();
+      if (clean.length < 3) return;
+      if (state.turnInFlight || vsRef.current.isSpeaking) return;
+      if (isImmediateControlWord(clean) || isBackchannelText(clean)) return;
+      const key = normForDedupe(clean);
+      if (!key) return;
+      const prev = eagerSpecRef.current;
+      if (prev) {
+        // Same turn already in flight → never speculate twice.
+        if (!prev.confirmed && eagerKeyMatches(prev.key, clean)) return;
+        abortEagerSpec(Date.now() - prev.at > EAGER_SPEC_TTL_MS ? 'expired' : 'superseded');
+      }
+      if (eagerTriedRef.current.has(key)) return;
+      eagerTriedRef.current.add(key);
+      if (eagerTriedRef.current.size > 50) {
+        // Bound the dedupe set — oldest entries are the least likely to recur.
+        const first = eagerTriedRef.current.values().next().value;
+        if (first !== undefined) eagerTriedRef.current.delete(first);
+      }
+      const abort = new AbortController();
+      const entry = {
+        key,
+        raw: clean,
+        abort,
+        promise: null as unknown as Promise<string | null>,
+        buffered: [] as { text: string; isFinal: boolean }[],
+        confirmed: false,
+        truncatedKind: null as string | null,
+        at: Date.now(),
+      };
+      // Mirror agenticReply's first-hop context: same history snapshot +
+      // system suffix the confirmed turn would use (emotion + memory +
+      // surface manifest + deictic), minus turn-only state-of-being
+      // telemetry which is rare and read-only.
+      const histSnapshot: ChatMsg[] = [...historyRef.current, { role: 'user' as const, content: clean }].slice(-12);
+      entry.promise = (async () => {
+        // Memory recall overlaps the pause window exactly like runTurn's
+        // memPromise — by join time it has usually already resolved, so
+        // the speculative stream loses almost nothing vs the real path.
+        const memSuffix = SOCIAL_SKIP.test(clean) ? '' : await recallMemories(clean);
+        if (abort.signal.aborted) return null;
+        const deictic = typeof window !== 'undefined' ? (window as any).__cortexDeicticTarget : null;
+        const deicticSuffix =
+          deictic && deictic.id && Date.now() - Number(deictic.at || 0) < 5000
+            ? `SPATIAL_DEICTIC_TARGET: The user's hand/gaze is currently pointing at ${deictic.kind} "${deictic.id}". If they say "this", "that", or "here", resolve it to ${deictic.id}.`
+            : '';
+        let emo: EmotionState | null = null;
+        try { emo = emotionApi.detectFromText(clean); } catch {}
+        const sysSuffix = [emotionGuidanceSuffix(emo), memSuffix, surfaceManifestSuffix(), deicticSuffix]
+          .filter(Boolean).join('\n\n') || undefined;
+        return streamLLM(histSnapshot, {
+          signal: abort.signal,
+          systemSuffix: sysSuffix,
+          onSentence: (s, isFinal) => {
+            // Pre-confirm: buffer only — speculative sentences must NEVER
+            // reach the speaker. Post-confirm: live path, order preserved
+            // because the buffer is flushed synchronously at join.
+            if (entry.confirmed) { speakUnlessEmpty(s, isFinal); return; }
+            if (entry.buffered.length < 30) entry.buffered.push({ text: s, isFinal });
+          },
+          onTruncated: (kind) => { entry.truncatedKind = kind; },
+          // No onReasoning pre-confirm — thinking publishes would flicker
+          // the orb before the turn is even committed.
+        }).catch((err) => {
+          if (abort.signal.aborted) return null;
+          console.warn('[eager-eot] spec stream failed', err);
+          return null;
+        });
+      })().catch((err) => {
+        // Pre-stream failures (memory recall, suffix build) must not
+        // produce an unhandled rejection on an abandoned spec.
+        console.warn('[eager-eot] spec setup failed', err);
+        return null;
+      });
+      eagerSpecRef.current = entry;
+      console.debug('[eager-eot] speculate-start', JSON.stringify(clean.slice(0, 60)));
+    };
+    /** Consume the pending spec for `text` (normalized match + TTL).
+     *  Returns the live entry for joining, or null after aborting it. */
+    const takeEagerSpec = (text: string, turnSignal?: AbortSignal) => {
+      const spec = eagerSpecRef.current;
+      eagerSpecRef.current = null;
+      if (!spec) return null;
+      const usable = !spec.confirmed
+        && Date.now() - spec.at <= EAGER_SPEC_TTL_MS
+        && eagerKeyMatches(spec.key, text);
+      if (!usable) {
+        try { spec.abort.abort(); } catch {}
+        return null;
+      }
+      // The spec stream was fetched under its OWN AbortController — link
+      // the turn's abort (barge-in, interrupt, deadline) into it so a
+      // joined stream still dies with the turn.
+      if (turnSignal) {
+        if (turnSignal.aborted) { try { spec.abort.abort(); } catch {} }
+        else turnSignal.addEventListener('abort', () => { try { spec.abort.abort(); } catch {} }, { once: true });
+      }
+      return spec;
+    };
+
     const agenticReply = async (): Promise<string | null> => {
       const signal = turnAbortRef.current?.signal;
 
@@ -1780,14 +1938,38 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         text: 'Analyzing directive & planning execution…',
       });
       streamTruncated = null;
-      let reply = await streamLLM(historyRef.current, {
-        signal,
-        systemSuffix: sysSuffix,
-        onSentence: speakUnlessEmpty,
-        onReasoning,
-        onTruncated: onStreamTruncated,
-        onActivity: touchProgress,
-      });
+      // Eager-EOT join: a speculative stream for THIS turn may already be
+      // in flight — adopt it instead of paying a second TTFA. Buffered
+      // sentences flush synchronously BEFORE live ones resume, preserving
+      // order; the tool-hop loop below runs identically on the reply.
+      const eager = takeEagerSpec(lastUserText, signal ?? undefined);
+      let reply: string;
+      if (eager) {
+        console.debug('[eager-eot] confirmed-join', JSON.stringify(lastUserText.slice(0, 60)));
+        eager.confirmed = true;
+        for (const b of eager.buffered.splice(0)) speakUnlessEmpty(b.text, b.isFinal);
+        const specReply = await eager.promise;
+        // The spec stream reported truncation through its own callback —
+        // carry it into the shared flag the continuation loop reads.
+        if (eager.truncatedKind) streamTruncated = eager.truncatedKind;
+        reply = specReply ?? await streamLLM(historyRef.current, {
+          signal,
+          systemSuffix: sysSuffix,
+          onSentence: speakUnlessEmpty,
+          onReasoning,
+          onTruncated: onStreamTruncated,
+          onActivity: touchProgress,
+        });
+      } else {
+        reply = await streamLLM(historyRef.current, {
+          signal,
+          systemSuffix: sysSuffix,
+          onSentence: speakUnlessEmpty,
+          onReasoning,
+          onTruncated: onStreamTruncated,
+          onActivity: touchProgress,
+        });
+      }
       for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
         if (state.interruptRequested || cancelled) break;
         const calls = parseToolCalls(reply);
@@ -2936,6 +3118,10 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // A newer turn already owns turnInFlight/liveTurnRef — a stale
         // finally must not clear them or drain the queue early.
         if (stale()) return;
+        // Deterministic turns (map/surface/local grammar) never reach
+        // agenticReply — drop any speculative prefetch they didn't consume.
+        // Joined specs already cleared eagerSpecRef in takeEagerSpec.
+        abortEagerSpec('turn-end');
         if (!vsRef.current.isSpeaking) {
           publish({
             state: enabled ? 'listening' : 'idle',
@@ -3035,6 +3221,12 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // as the VAD path: 1-2 word finals are usually speaker bleed.
         const fw = text.split(/\s+/).filter(Boolean);
         const fInterrupt = fw.some((w) => INTERRUPT_COMMANDS.has(w.toLowerCase()));
+        // Back-channel gate: "mm hmm"/"right"/"got it" while she speaks is
+        // listener feedback, not an interruption — drop it like bleed.
+        if (!fInterrupt && isBackchannelText(text)) {
+          console.info(`[barge] backchannel-ignored "${text.slice(0, 40).replace(/\s+/g, ' ')}"`);
+          return;
+        }
         // Non-interrupt barge-in also requires LOW token overlap with what
         // Cortex is saying — mis-transcribed TTS (names, numbers, accents)
         // produces ≥3 "novel" words and was cutting replies off mid-sentence.
@@ -3042,7 +3234,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         const fAllowed = bargeInAllowed(echo.matchRatio, fw.length, fInterrupt);
         logBargeDecision(text, echo, fw.length, fInterrupt, fAllowed);
         if (aiSpeaking && fAllowed) {
-          vsRef.current.stopSpeaking();
+          vsRef.current.stopSpeaking({ reason: 'barge-in-final' });
           state.interruptRequested = true;
           state.wakeBypassUntil = Date.now() + WAKE_BYPASS_MS;
           try { turnAbortRef.current?.abort(); } catch {}
@@ -3089,6 +3281,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           speechFinishTimerRef.current = null;
         }
         speechAccumulatorRef.current = '';
+        finishEntityHoldRef.current = false;
         commitTurn(cleanText);
         return;
       }
@@ -3114,13 +3307,25 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
 
       publish({ state: 'listening', level: 0.15, text: speechAccumulatorRef.current });
 
-      speechFinishTimerRef.current = setTimeout(() => {
+      const flushFinishWindow = () => {
         speechFinishTimerRef.current = null;
         const finalUtterance = speechAccumulatorRef.current.trim();
         speechAccumulatorRef.current = '';
+        finishEntityHoldRef.current = false;
         if (finalUtterance) {
           commitTurn(finalUtterance);
         }
+      };
+      speechFinishTimerRef.current = setTimeout(() => {
+        const pendingTail = speechAccumulatorRef.current.trim();
+        // Partial entity tail (mid digit run, dangling "@", trailing
+        // "and/um") — hold ~400ms once instead of committing a fragment.
+        if (pendingTail && !finishEntityHoldRef.current && isPartialEntityTail(pendingTail)) {
+          finishEntityHoldRef.current = true;
+          speechFinishTimerRef.current = setTimeout(flushFinishWindow, 400);
+          return;
+        }
+        flushFinishWindow();
       }, FINISH_WINDOW_MS);
     };
 
@@ -3240,10 +3445,16 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // cut Cortex off mid-sentence.
         const words = text.split(/\s+/).filter(Boolean);
         const hasInterrupt = words.some((w) => INTERRUPT_COMMANDS.has(w.toLowerCase()));
+        // Back-channel gate (VAD-commit path): listener feedback like
+        // "mm hmm" must not cut Cortex off mid-sentence.
+        if (!hasInterrupt && isBackchannelText(text)) {
+          console.info(`[barge] backchannel-ignored "${text.slice(0, 40).replace(/\s+/g, ' ')}"`);
+          return;
+        }
         const allowed = bargeInAllowed(echo.matchRatio, words.length, hasInterrupt);
         logBargeDecision(text, echo, words.length, hasInterrupt, allowed);
         if (aiSpeaking && allowed) {
-          vsRef.current.stopSpeaking();
+          vsRef.current.stopSpeaking({ reason: 'barge-in-commit' });
           state.interruptRequested = true;
           state.wakeBypassUntil = Date.now() + WAKE_BYPASS_MS;
           try { turnAbortRef.current?.abort(); } catch {}
@@ -3306,6 +3517,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         clearTimeout(speechFinishTimerRef.current);
         speechFinishTimerRef.current = null;
       }
+      finishEntityHoldRef.current = false;
 
       const pending = speechAccumulatorRef.current.trim();
       speechAccumulatorRef.current = '';
@@ -3327,20 +3539,43 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       commitTurn(toCommit);
     };
 
+    // Eager-EOT speculative pause (~500ms silence, pre-commit): prefetch
+    // the LLM stream for the pending utterance. Same echo pre-check as
+    // onSpeechPause — a pause on Cortex's own voice must never spawn a
+    // speculative fetch. TurnResumed (VAD speech onset) aborts it cheaply.
+    const onSpeechPauseSpeculative = (interimText: string) => {
+      if (cancelled || !enabled || !EAGER_EOT_ENABLED) return;
+      const text = interimText.trim();
+      if (text.length < 3) return;
+      const aiSpeaking = vsRef.current.isSpeaking;
+      const inReverb = performance.now() - state.lastSpeechEndAt < REVERB_WINDOW_MS;
+      if ((aiSpeaking || inReverb)
+        && isAcousticEcho(text, activeSpeechRef.current, speechHistoryRef.current).isEcho) {
+        return;
+      }
+      startEagerSpec(text);
+    };
+
     apiRef.current = {
       onTranscript,
       onSpeechPause,
+      onSpeechPauseSpeculative,
+      onSpeechResumed: () => abortEagerSpec('resumed'),
       interrupt: () => {
         if (speechFinishTimerRef.current) {
           clearTimeout(speechFinishTimerRef.current);
           speechFinishTimerRef.current = null;
         }
         speechAccumulatorRef.current = '';
+        finishEntityHoldRef.current = false;
+        // Interrupt kills a pending speculative prefetch even when no turn
+        // is in flight — "stop" must mean stop.
+        abortEagerSpec('interrupt');
         if (!state.turnInFlight && !vsRef.current.isSpeaking) return;
         state.interruptRequested = true;
         state.wakeBypassUntil = Date.now() + WAKE_BYPASS_MS;
         try { turnAbortRef.current?.abort(); } catch {}
-        vsRef.current.stopSpeaking();
+        vsRef.current.stopSpeaking({ reason: 'manual-interrupt' });
         publish({ state: 'listening', level: 0.2, text: 'Interrupted — listening…' });
         // If the turn ignores the abort (unbounded await), free the queue
         // anyway after a short grace period — "stop" must always work.
@@ -3391,7 +3626,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // uninterrupted "speech" is beyond any legit reply — cut it.
         if (performance.now() - state.speakingSince > 90000) {
           console.warn('[viz-voice] stuck speech watchdog — forcing stopSpeaking');
-          vsRef.current.stopSpeaking();
+          vsRef.current.stopSpeaking({ reason: 'stuck-speech-watchdog' });
           state.speakingSince = 0;
           sigPublish({ state: enabled ? 'listening' : 'idle', level: 0, text: enabled ? 'Listening…' : '' });
           return;
@@ -3524,7 +3759,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       publish({ state: 'listening', level: 0.08, text: 'Listening…' });
     } else {
       vsRef.current.stopListening();
-      vsRef.current.stopSpeaking();
+      vsRef.current.stopSpeaking({ reason: 'voice-disabled' });
       publish({ state: 'idle', level: 0, text: '' });
     }
 
@@ -3536,6 +3771,8 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         speechFinishTimerRef.current = null;
       }
       speechAccumulatorRef.current = '';
+      finishEntityHoldRef.current = false;
+      abortEagerSpec('unmount');
       if (busTimer) clearInterval(busTimer);
       // Honesty: mic off / unmount must not leave the orb claiming
       // listening/speaking — publish idle so HUD + captions reset.

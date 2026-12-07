@@ -6,7 +6,7 @@
  * investigations, and the /api/cortex/mission-control page. agentCors
  * deferred (defined later in configureServer).
  */
-import { computerStatus, ensureComputer, computerExec, computerTerminal, computerPort, computerDesktop, computerDeskPort, computerScreenshot, stopComputer, destroyComputer } from '../lib/cortex-agents/computer';
+import { computerStatus, ensureComputer, computerExec, computerTerminal, computerPort, computerDesktop, computerDeskPort, computerScreenshot, stopComputer, destroyComputer, getSandboxProvider } from '../lib/cortex-agents/computer';
 import { wsRead, wsWrite, wsDelete, wsList, workspaceStats, archiveMission, isValidNamespace } from '../lib/cortex-agents/agent-workspace';
 import { MISSION_CONTROL_HTML } from '../lib/cortex-agents/mission-control-page';
 import { openVerification, listVerifications, getVerification, verificationStats } from '../lib/cortex-agents/verification';
@@ -43,7 +43,7 @@ export function registerCortexAgentSurfaceRoutes(server: any, deps: Deps): void 
         if (req.method === 'GET') {
           computerStatus().then((computers) => {
             res.writeHead(200, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ ok: true, docker: true, computers }));
+            res.end(JSON.stringify({ ok: true, docker: true, provider: getSandboxProvider().provider, computers }));
           }).catch((e: any) => {
             res.writeHead(200, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ ok: true, docker: false, computers: [], error: String(e?.message || 'docker check failed').slice(0, 120) }));
