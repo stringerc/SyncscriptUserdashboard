@@ -11,6 +11,7 @@ import type { VectorChunk } from './vector-index';
 
 const ROOT = process.env.CORTEX_WORKSPACE_ROOT || process.cwd();
 const EPISODIC = path.join(ROOT, '.cache/cortex-episodic-memory.json');
+const TOPIC_LEDGER = path.join(ROOT, '.cortex-runtime', 'topic-ledger.jsonl');
 const MAX_CHUNK = 1200;
 
 function chunkMarkdown(text: string, source: string, idPrefix: string): VectorChunk[] {
@@ -58,6 +59,32 @@ function chunkEpisodic(): VectorChunk[] {
   } catch { return []; }
 }
 
+/** Topic-resolution ledger — "we already handled this" is recallable
+ *  knowledge, so semantic queries about a fixed subject hit the resolution. */
+function chunkTopicLedger(): VectorChunk[] {
+  try {
+    const lines = fs.readFileSync(TOPIC_LEDGER, 'utf-8').split('\n').filter(Boolean).slice(-200);
+    const events = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    if (!events.length) return [];
+    // Group into ~800-char blocks preserving order; each block cites its span.
+    const chunks: VectorChunk[] = [];
+    let buf = '';
+    let start = 0;
+    for (let i = 0; i < events.length; i++) {
+      const e = events[i];
+      const line = `${new Date(e.ts).toISOString().slice(0, 16)} [${e.status}] ${e.topic}${e.note ? ` — ${e.note}` : ''}`;
+      if (buf.length + line.length > 800 && buf) {
+        chunks.push({ id: `topics:${start}-${i - 1}`, text: buf.trim(), meta: { source: 'topic-ledger', title: 'resolved topics' } });
+        buf = '';
+        start = i;
+      }
+      buf += line + '\n';
+    }
+    if (buf.trim()) chunks.push({ id: `topics:${start}-${events.length - 1}`, text: buf.trim(), meta: { source: 'topic-ledger', title: 'resolved topics' } });
+    return chunks.filter((c) => c.text.length >= 40);
+  } catch { return []; }
+}
+
 export function listSemanticChunks(): VectorChunk[] {
   const chunks: VectorChunk[] = [];
   try {
@@ -65,5 +92,6 @@ export function listSemanticChunks(): VectorChunk[] {
     chunks.push(...chunkMarkdown(mem, 'MEMORY.md', 'memory'));
   } catch { /* honest-empty */ }
   chunks.push(...chunkEpisodic());
+  chunks.push(...chunkTopicLedger());
   return chunks;
 }
