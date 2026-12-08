@@ -78,6 +78,19 @@ export function startInitiativeSensor(opts?: {
           if (snap.sleepDebtHours === undefined) snap.sleepDebtHours = local.sleepDebtHours;
         }
         await engine.evaluateInitiatives(snap);
+        // Artifact opportunities: workspaces declare needed deliverables in
+        // OPPORTUNITIES.json; missing/stale ones arrive as proposal inputs.
+        // submitProposal dedupes — satisfied rules simply stop appearing.
+        try {
+          const oppRes = await fetch('/api/cortex/initiative/opportunities', { cache: 'no-store' });
+          if (oppRes.ok) {
+            const oppData = await oppRes.json();
+            const opps = Array.isArray(oppData?.opportunities) ? oppData.opportunities : [];
+            for (const o of opps) {
+              try { engine.submitProposal(o as any); } catch { /* per-opportunity failure is non-fatal */ }
+            }
+          }
+        } catch { /* opportunity feed is best-effort */ }
         // Pick up proposals an agent approved server-side while we were away.
         await engine.pickupApprovedProposals();
         // Weekly goal-drift review rides the same cadence (internally gated to 7d).

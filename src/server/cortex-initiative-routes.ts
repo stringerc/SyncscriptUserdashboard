@@ -13,6 +13,7 @@ import { deriveSomaticState, type SomaticSample } from '../lib/cortex-somatic';
 import { autoApproveSafeStrategyProposals } from '../lib/cortex-agents/strategy-proposals';
 import { getAgentRuntime } from '../lib/cortex-agents/runtime';
 import { getCachedMemFreePct, probeMemorystatusFreePct } from '../lib/cortex-world-state';
+import { collectOpportunityGaps } from '../lib/cortex-agent/opportunity-sensor';
 import { getAutonomousVigilance } from '../lib/cortex-autonomous-vigilance';
 import {
   syncProposals as ledgerSyncProposals,
@@ -313,6 +314,28 @@ export function registerCortexInitiativeRoutes(server: any): void {
         });
       };
       refreshGitStatus();
+      // ── Artifact opportunities (/api/cortex/initiative/opportunities) ──
+      // Workspaces self-declare needed deliverables in OPPORTUNITIES.json;
+      // this endpoint returns proposal-ready descriptors for missing/stale
+      // artifacts. The client initiative sensor submits them into the
+      // governed engine — approval executes a real cortex_agents task.
+      server.middlewares.use('/api/cortex/initiative/opportunities', (req: any, res: any, next: any) => {
+        if (req.method === 'OPTIONS') {
+          res.writeHead(204, {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type',
+          });
+          return res.end();
+        }
+        if (req.method !== 'GET') return next();
+        try {
+          const { scanned, opportunities } = collectOpportunityGaps();
+          ledgerJson(res, 200, { ok: true, scanned, opportunities, timestamp: Date.now() });
+        } catch (e: any) {
+          ledgerJson(res, 200, { ok: false, error: e?.message || 'opportunity scan failed', opportunities: [] });
+        }
+      });
       server.middlewares.use('/api/cortex/initiative/sense', async (req: any, res: any, next: any) => {
         if (req.method === 'OPTIONS') {
           res.writeHead(204, {

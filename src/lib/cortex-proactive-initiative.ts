@@ -38,7 +38,8 @@ export type InitiativeCategory =
   | 'calibration_audit'
   | 'scratch_hygiene'
   | 'system_resonance'
-  | 'forecast';
+  | 'forecast'
+  | 'artifact_opportunity';
 
 export interface ProactiveProposal {
   id: string;

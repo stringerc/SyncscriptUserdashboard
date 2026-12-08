@@ -762,6 +762,9 @@ function apiProxyPlugin(): Plugin {
       } catch (e: any) {
         console.warn('[interoception] failed to arm:', e?.message || e);
       }
+      // ── Artifact opportunities are served on-demand via
+      // /api/cortex/initiative/opportunities — the client initiative sensor
+      // polls it and submits gaps into the governed engine each tick.
       // ── Consciousness autonomous loop: 30s deliberation cadence.
       // Each cycle runs the full 9-stage pipeline ending in
       // cortex.evaluate → GAL deliberate + recordOutcome, so the

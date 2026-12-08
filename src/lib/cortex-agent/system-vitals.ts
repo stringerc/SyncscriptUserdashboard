@@ -23,6 +23,7 @@ function getWorkspaceRoots() {
     { path: '/Users/Apple/cortex-repos', role: 'Cortex packages + LAUNCH_PLAN.md + RELEASE_STRATEGY.md' },
     { path: '/Users/Apple/openclaw-node', role: 'OpenClaw source' },
     { path: '/Users/Apple/.openclaw', role: 'OpenClaw state, skills, config, gateway logs' },
+    { path: '/Users/Apple/Legal/Custody', role: 'Custody litigation workspace — AGENTS.md/MEMORY.md rules apply (record before narrative, cite everything, flag GAPS)' },
     { path: runtimeDir(), role: 'Cortex runtime state (tenants.json, tenant1.key, health/capability/resilience JSONL)' },
   ];
 }
