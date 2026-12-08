@@ -46,6 +46,9 @@ export interface OpportunityRule {
   reviewEveryDays?: number;
   artifacts: OpportunityArtifactSpec[];
   instruction: string;
+  /** Deliverable filename relative to the workspace — routes the task to the
+   *  scribe ('doc') pipeline, which gathers → drafts → writes → verifies. */
+  output?: string;
   agentId?: string;
 }
 
@@ -171,6 +174,7 @@ export function collectOpportunityGaps(): { scanned: number; opportunities: Oppo
 
       const note = artifactStateNote(newest || null, reviewDays);
       const agentId = rule.agentId || 'builder';
+      const outputPath = rule.output ? path.join(root, rule.output) : undefined;
       result.opportunities.push({
         category: 'artifact_opportunity',
         title: rule.title,
@@ -180,9 +184,9 @@ export function collectOpportunityGaps(): { scanned: number; opportunities: Oppo
         suggestedArgs: {
           action: 'task',
           agentId,
-          kind: 'task',
+          kind: outputPath ? 'doc' : 'task',
           title: rule.title,
-          input: { instruction: rule.instruction },
+          input: { instruction: rule.instruction, ...(outputPath ? { outputPath } : {}) },
         },
         requiresApproval: true,
         autonomyTier: 2,

@@ -51,6 +51,7 @@ import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { loadAgentMemory, appendAgentMemory, memoryBlock } from './workers-shared';
 import { trainerEvalWorker, idleReflectWorker } from './workers-trainer';
 import { sentinelWorker, scoutWorker, librarianWorker, verifyGateWorker } from './workers-research';
+import { docAssemblyWorker } from './workers-doc';
 export { expandTaskSpec };
 export type { TaskSpec };
 export { blastLane };
@@ -60,6 +61,10 @@ export type { BlastLane } from './blast-lane';
 
 const builderWorker: WorkerHandler = async (ctx) => {
   if (ctx.task.kind === 'verify_gate') return verifyGateWorker(ctx);
+  // 'doc' kind: long-form deliverable assembly — gather → draft → write →
+  // verify. Builder's one-shot plan can't carry document-sized write_file
+  // args, so document tasks route to the scribe pipeline instead.
+  if (ctx.task.kind === 'doc' || ctx.task.kind === 'assemble') return docAssemblyWorker(ctx);
   const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
   if (!instruction) throw new Error('builder requires input.instruction');
 
