@@ -180,7 +180,7 @@ function reportLedgerExecuted(id: string, ok: boolean, summary: string): void {
 export class CortexProactiveInitiativeEngine {
   private activeProposals: Map<string, ProactiveProposal> = new Map();
   /** Durable dedupe cooldowns — survives the 50-item activeProposals UI slice. */
-  private dedupeCooldowns: Map<string, { status: 'executed' | 'dismissed' | 'accepted'; atMs: number }> = new Map();
+  private dedupeCooldowns: Map<string, { status: 'executed' | 'dismissed' | 'accepted' | 'failed'; atMs: number }> = new Map();
   /** Ids the user manually accepted — distinguishes his decisions from trust-ladder auto-executions for ToM evidence. */
   private manualAcceptedIds = new Set<string>();
   private listeners = new Set<() => void>();
@@ -196,18 +196,18 @@ export class CortexProactiveInitiativeEngine {
     if (!key) return false;
     const inActive = Array.from(this.activeProposals.values()).some((a) => {
       if ((a.dedupeKey || a.id) !== key) return false;
-      if (a.status === 'executed') return now - (a.createdAt || 0) < EXECUTED_COOLDOWN_MS;
+      if (a.status === 'executed' || a.status === 'failed') return now - (a.createdAt || 0) < EXECUTED_COOLDOWN_MS;
       if (a.status === 'dismissed') return now - (a.createdAt || 0) < DISMISSED_COOLDOWN_MS;
       return true;
     });
     if (inActive) return true;
     const cd = this.dedupeCooldowns.get(key);
     if (!cd) return false;
-    const ttl = cd.status === 'dismissed' ? DISMISSED_COOLDOWN_MS : EXECUTED_COOLDOWN_MS;
+    const ttl = cd.status === 'dismissed' || cd.status === 'failed' ? DISMISSED_COOLDOWN_MS : EXECUTED_COOLDOWN_MS;
     return now - cd.atMs < ttl;
   }
 
-  private recordCooldown(p: Pick<ProactiveProposal, 'id' | 'dedupeKey'>, status: 'executed' | 'dismissed' | 'accepted'): void {
+  private recordCooldown(p: Pick<ProactiveProposal, 'id' | 'dedupeKey'>, status: 'executed' | 'dismissed' | 'accepted' | 'failed'): void {
     const key = p.dedupeKey || p.id;
     if (!key) return;
     this.dedupeCooldowns.set(key, { status, atMs: Date.now() });
@@ -377,6 +377,10 @@ export class CortexProactiveInitiativeEngine {
       const approved: Array<Record<string, any>> = Array.isArray(data?.proposals) ? data.proposals : [];
       let picked = 0;
       for (const ap of approved) {
+        // Contract: this endpoint returns approved-awaiting-pickup only.
+        // Belt-and-suspenders — if a shadowed/misrouted response ever returns
+        // mixed statuses again, never auto-execute something unapproved.
+        if (ap.status && ap.status !== 'approved') continue;
         // Stale approvals (>24h) are left for the Crew — firing an ancient
         // intent is worse than asking again.
         if (Number(ap.approvedAtMs) && Date.now() - Number(ap.approvedAtMs) > 24 * 3600_000) continue;
@@ -465,15 +469,31 @@ export class CortexProactiveInitiativeEngine {
     // 2. Audit Git & Working Tree State
     const uncommitted = options?.uncommittedFileCount ?? 0;
     if (uncommitted > 50) {
+      // Remediation, not surveillance: the old proposal ran `git status`
+      // (read-only) so approving it changed nothing and the drift regenerated
+      // the card every cooldown cycle. Now it dispatches a real triage —
+      // builder produces a drift report grouping dirty files into logical
+      // commit sets so the user can checkpoint deliberately.
       proposals.push({
         id: `init-git-${Date.now()}`,
         category: 'git_hygiene',
-        title: 'Review Git Working Tree Drift',
-        summary: `${uncommitted} modified/untracked files detected. Consider creating a clean checkpoint commit to prevent epistemic confusion.`,
+        title: `${uncommitted} uncommitted files — drift triage report`,
+        summary: `${uncommitted} modified/untracked files detected. Accept dispatches builder to produce GIT_DRIFT_TRIAGE.md — files grouped into logical commit sets with a suggested checkpoint order. Nothing is committed automatically; the report is for your review.`,
         urgency: 'low',
-        suggestedTool: 'run_command',
-        suggestedArgs: { command: 'git status --short' },
+        suggestedTool: 'cortex_agents',
+        suggestedArgs: {
+          action: 'task',
+          agentId: 'builder',
+          kind: 'doc',
+          title: 'Git working-tree drift triage',
+          input: {
+            instruction: `Run git status --porcelain and git diff --stat in /Users/Apple/syncscript. Produce GIT_DRIFT_TRIAGE.md in .cortex-runtime/: group every dirty/untracked file into logical commit sets (e.g. custody work, cortex feature work, eval artifacts, user WIP to leave alone), flag files that look like secrets or should never be committed, and propose a checkpoint order. Do NOT commit anything — report only.`,
+            outputPath: '/Users/Apple/syncscript/.cortex-runtime/GIT_DRIFT_TRIAGE.md',
+            workspace: '/Users/Apple/syncscript',
+          },
+        },
         requiresApproval: true,
+        autonomyTier: 2,
         epistemicConfidence: 0.88,
         dedupeKey: 'git_drift',
         createdAt: Date.now(),
@@ -846,7 +866,9 @@ export class CortexProactiveInitiativeEngine {
     if (!p) return;
     p.status = result.ok ? 'executed' : 'failed';
     p.executionResult = { ok: result.ok, summary: result.summary.slice(0, 300), at: Date.now() };
-    if (result.ok) this.recordCooldown(p, 'executed');
+    // Failed executions cool down too — a broken proposal must not re-ask
+    // every poll cycle. 24h (dismissed-tier) is enough for a fix to land.
+    this.recordCooldown(p, result.ok ? 'executed' : 'failed');
     try { recordOutcome(p.category, result.ok ? 'executed' : 'failed'); } catch {}
     noteHerAgency('proposal', (sm) => {
       sm.noteAgencyOutcome('proposal', result.ok ? 'executed' : 'failed');

@@ -22,12 +22,16 @@ const TOTAL_EVIDENCE_CAP = 64_000; // ~16k tokens per section call — bigger pr
 
 const GATHER_SYSTEM = `You are SCRIBE's gatherer. Given a document task, output a JSON array of READ-ONLY steps to collect the source material — each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools ONLY: read_file, list_dir, search_code. No writes, no commands. Read the files the task names first, then any indexes/manifests they point to. Output ONLY the JSON array, max ${MAX_READ_STEPS} steps.`;
 
+const TODAY = new Date().toISOString().slice(0, 10);
+
 const DRAFT_SYSTEM = `You are SCRIBE, Cortex's document author. Given a task and gathered source material, output the COMPLETE document — nothing else, no preamble, no commentary.
 
 Rules:
+- TODAY'S DATE IS ${TODAY}. Source files may contain stale relative dates ("as of May 2026", "currently", "recently") — anchor every date claim to ${TODAY} or quote the source's own date explicitly. Never repeat a stale "as of" anchor as if it were current.
 - Markdown format unless the task says otherwise.
 - NEVER emit JSON, XML, API calls, or fenced protocol commands (e.g. workspace_op blocks) — those are internal agent syntax, not document content. If gathered material contains them, ignore them entirely.
-- Record before narrative: every substantive claim cites its source (file path or document name). If a claim cannot be tied to the gathered material, it does not belong — or it goes in the gaps section.
+- Record before narrative: EVERY substantive claim (dates, amounts, names, obligations, quotes) carries an inline citation marker — [Source: filename] or [[filename:section-or-page]]. Place it immediately after the claim. If a claim cannot be tied to gathered material, mark it [UNVERIFIED] and list it in the gaps section — a fabricated citation is worse than an honest gap.
+- Write each section once. Do not restate the same table or list in multiple sections — coverage once, references thereafter.
 - End with a "## Gaps / not verified" section listing anything the sources did not support. An honest gap is a feature; a silent assumption is a failure.
 - Match the depth the task asks for. A checklist is not an essay; a hearing notebook is not a stub.`;
 
@@ -76,6 +80,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     .slice(0, MAX_READ_STEPS);
 
   const evidence: string[] = [];
+  const evidenceSources: string[] = [];
   let evidenceChars = 0;
   let readsExecuted = 0;
   let readsFailed = 0;
@@ -84,6 +89,8 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     const out = await toolExecute(String(step.tool), step.args && typeof step.args === 'object' ? step.args : {}, 45_000, ctx.telemetry);
     readsExecuted++;
     if (out.ok === false) { readsFailed++; continue; }
+    const srcPath = String((step.args as any)?.path || (step.args as any)?.file || '');
+    if (srcPath) evidenceSources.push(path.basename(srcPath));
     const text = JSON.stringify(out);
     // Agent-internal protocol dumps (workspace_op fences etc.) are never
     // case/document evidence — feeding them to the drafter teaches it to
@@ -148,10 +155,14 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
 
   const sectionBodies: string[] = [];
   const sectionGaps: string[] = [];
+  // Bounded coherence memory (RH-RAG pattern): a running compressed summary
+  // of the document so far, updated once per section by a fast-tier call.
+  // Cheaper and more consistent than feeding raw prior-section text — and it
+  // can't grow unboundedly with document length.
+  let docSoFar = '';
   for (let si = 0; si < sections.length; si++) {
     if (ctx.signal.aborted) throw new Error('cancelled');
     const sectionTitle = sections[si];
-    const prior = sectionBodies.slice(-2).map((b) => b.slice(0, 800)).join('\n\n');
     const body = await cleanDraft([
       { role: 'system', content: DRAFT_SYSTEM },
       {
@@ -161,7 +172,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
           (si === sections.length - 1 || /gaps/i.test(sectionTitle)
             ? 'This is the closing section — include "## Gaps / not verified" if not already covered.\n'
             : '') +
-          (prior ? `CONTEXT FROM PRIOR SECTIONS (do not repeat):\n${prior}\n\n` : '') +
+          (docSoFar ? `DOCUMENT SO FAR (summary — stay consistent, do not repeat):\n${docSoFar}\n\n` : '') +
           `${evidenceBlock}\n\nWrite ONLY this section in Markdown (start with "## ${sectionTitle}"). Output ONLY the section.`,
       },
     ], 4000).catch((e) => `__SECTION_FAILED__:${e?.message || 'llm error'}`);
@@ -172,7 +183,21 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       sectionGaps.push(`${sectionTitle}: empty draft`);
       sectionBodies.push(`## ${sectionTitle}\n\n*(section could not be generated — see Gaps)*`);
     } else {
-      sectionBodies.push(body.startsWith('#') ? body : `## ${sectionTitle}\n\n${body}`);
+      const kept = body.startsWith('#') ? body : `## ${sectionTitle}\n\n${body}`;
+      sectionBodies.push(kept);
+      // Update the running document summary for the next section's coherence.
+      try {
+        const upd = await ctx.llm({
+          tier: 'fast',
+          maxTokens: 250,
+          messages: [
+            { role: 'system', content: `Update this running document summary with the new section. Under 200 tokens. Preserve every established fact, date, and citation — this summary is the only memory later sections get. Output ONLY the updated summary.\n\nCURRENT SUMMARY:\n${docSoFar || '(empty)'}` },
+            { role: 'user', content: kept.slice(0, 6000) },
+          ],
+        });
+        const s = String(upd || '').trim();
+        if (s) docSoFar = s;
+      } catch { /* coherence memory is best-effort — sections still generate */ }
     }
     ctx.progress(0.55 + 0.3 * ((si + 1) / sections.length));
   }
@@ -181,6 +206,85 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   if (sectionGaps.length) {
     content += `\n\n## Gaps / not verified\n\n- Section generation failures: ${sectionGaps.join('; ')}`;
   }
+
+  // ── Deterministic verification gates (zero LLM cost) ──
+  // lawgent/casecite pattern: verify mechanically what can be verified
+  // mechanically — fabricated citations, cross-section duplication, and
+  // internal date/count contradictions are caught before the file is written.
+  const verification: Record<string, unknown> = {};
+  const gateNotes: string[] = [];
+
+  // 1. Cross-section duplication — 8-gram Jaccard-ish overlap per section pair.
+  const sectionChunks = content.split(/\n(?=## )/).filter((s) => s.trim().length > 200);
+  const ngrams = (t: string, n = 8): Set<string> => {
+    const words = t.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    const out = new Set<string>();
+    for (let i = 0; i + n <= words.length; i++) out.add(words.slice(i, i + n).join(' '));
+    return out;
+  };
+  const dupPairs: string[] = [];
+  for (let i = 0; i < sectionChunks.length; i++) {
+    for (let j = i + 1; j < sectionChunks.length; j++) {
+      const a = ngrams(sectionChunks[i]), b = ngrams(sectionChunks[j]);
+      if (!a.size || !b.size) continue;
+      let inter = 0;
+      for (const g of a) if (b.has(g)) inter++;
+      const overlap = inter / Math.min(a.size, b.size);
+      if (overlap > 0.12) {
+        const name = (s: string) => (s.match(/^##\s+(.+)/)?.[1] || 'section').slice(0, 40);
+        dupPairs.push(`"${name(sectionChunks[i])}" ↔ "${name(sectionChunks[j])}" (${(overlap * 100).toFixed(0)}% overlap)`);
+      }
+    }
+  }
+  verification.duplicateSectionPairs = dupPairs.length;
+  if (dupPairs.length) gateNotes.push(`- Duplicate content across sections: ${dupPairs.join('; ')}`);
+
+  // 2. Citation validation — every [Source: X] / [[X:pin]] must name a file
+  // we actually gathered, else it's a fabricated citation (the sanction-grade
+  // failure mode in legal AI).
+  const cited = new Set<string>();
+  for (const m of content.matchAll(/\[Source:\s*([^\]\|]+?)\s*\]|\[\[([^\]\|:]+)(?::[^\]]*)?\]\]/g)) {
+    const name = (m[1] || m[2] || '').trim();
+    if (name) cited.add(name);
+  }
+  const gatheredNames = new Set(evidenceSources.map((s) => s.toLowerCase()));
+  const fabricated: string[] = [];
+  const unverifiable: string[] = [];
+  for (const c of cited) {
+    const base = c.split('/').pop() || c;
+    const hit = [...gatheredNames].some((g) => g === base.toLowerCase() || g.endsWith(base.toLowerCase()) || base.toLowerCase().endsWith(g));
+    if (!hit) {
+      // Plausible filename but not gathered → unverifiable; obvious junk → fabricated.
+      if (/^[\w.\-/ ()]+$/.test(c) && /\.(md|txt|pdf|csv|json|markdown)$/i.test(c)) unverifiable.push(c);
+      else fabricated.push(c);
+    }
+  }
+  verification.citationsChecked = cited.size;
+  verification.citationsUnverifiable = unverifiable.length;
+  verification.citationsFabricated = fabricated.length;
+  if (fabricated.length) gateNotes.push(`- Fabricated citation markers (not valid source names): ${fabricated.join(', ')}`);
+  if (unverifiable.length) gateNotes.push(`- Citations to sources not in the gathered set: ${unverifiable.join(', ')}`);
+
+  // 3. Internal consistency — same-unit numeric claims that disagree, and
+  // "N days" arithmetic vs stated end dates are flagged, not silently shipped.
+  const consistencyFlags: string[] = [];
+  const dayClaims = new Map<string, Set<string>>();
+  for (const m of content.matchAll(/(\d+)\s*-?\s*days?[^.\n]{0,60}/gi)) {
+    const key = m[0].toLowerCase().replace(/\d+/g, '#').slice(0, 50);
+    if (!dayClaims.has(key)) dayClaims.set(key, new Set());
+    dayClaims.get(key)!.add(m[1]);
+  }
+  for (const [ctxKey, vals] of dayClaims) {
+    if (vals.size > 1) consistencyFlags.push(`Conflicting day-counts in similar context (${[...vals].join(' vs ')} days): ${ctxKey.slice(0, 60)}`);
+  }
+  verification.consistencyFlags = consistencyFlags.length;
+  if (consistencyFlags.length) gateNotes.push(`- Consistency: ${consistencyFlags.slice(0, 5).join('; ')}`);
+
+  if (gateNotes.length) {
+    content += `\n\n## Verification report (automated)\n\n${gateNotes.join('\n')}`;
+  }
+  verification.gateNotes = gateNotes.length;
+
   if (!content || content.length < 40 || isProtocolNoise(content)) {
     throw new Error(`scribe produced no usable draft (${content.length} chars${isProtocolNoise(content) ? ', protocol noise' : ''}) — refusing to write a non-document`);
   }
@@ -209,6 +313,8 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     evidenceChars,
     sections: sections.length,
     sectionFailures: sectionGaps.length,
+    coherenceMemory: docSoFar ? 'active' : 'none',
+    verification,
     verified,
     note: verified
       ? 'Document written and read-back verified.'

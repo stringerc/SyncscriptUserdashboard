@@ -14,6 +14,7 @@ import { autoApproveSafeStrategyProposals } from '../lib/cortex-agents/strategy-
 import { getAgentRuntime } from '../lib/cortex-agents/runtime';
 import { getCachedMemFreePct, probeMemorystatusFreePct } from '../lib/cortex-world-state';
 import { collectOpportunityGaps } from '../lib/cortex-agent/opportunity-sensor';
+import { BASE as TOOL_BASE, SOVEREIGN_KEY as TOOL_KEY } from '../lib/cortex-agents/workers-shared';
 import { getAutonomousVigilance } from '../lib/cortex-autonomous-vigilance';
 import {
   syncProposals as ledgerSyncProposals,
@@ -25,6 +26,84 @@ import {
   drainSafePending as ledgerDrainSafe,
   isSafeAutoProposal,
 } from '../lib/cortex-initiative-ledger';
+
+// ── Stranded-approval executor ──────────────────────────────────────
+// Proposals approved server-side (agent /decide, drainSafePending) wait at
+// status 'approved' for a browser to pick up via /ledger/approved. If no
+// client executes them within the grace window, run the tool call over
+// loopback ourselves and report the outcome — an approval must mean
+// execution, not eternal pending. The 5-minute grace lets a live browser
+// win first; server execution is the backstop, never the race winner.
+const APPROVED_EXEC_GRACE_MS = 5 * 60_000;
+const APPROVED_EXEC_MAX_PER_TICK = 3;
+const approvedExecInFlight = new Set<string>();
+
+function approvedExecSignature(p: any): string {
+  try {
+    return `${p.suggestedTool}|${JSON.stringify(p.suggestedArgs || {})}`;
+  } catch {
+    return String(p.suggestedTool || '');
+  }
+}
+
+async function drainStrandedApprovals(): Promise<void> {
+  const now = Date.now();
+  const eligible = ledgerApprovedPickup()
+    .filter((p) => {
+      const id = String(p.id || '');
+      if (!id || approvedExecInFlight.has(id)) return false;
+      const approvedAt = Number(p.approvedAtMs) || Number(p.updatedAtMs) || 0;
+      return !approvedAt || now - approvedAt >= APPROVED_EXEC_GRACE_MS;
+    })
+    // Newest approval wins — freshest intent, freshest args.
+    .sort((a, b) => (Number(b.approvedAtMs) || Number(b.updatedAtMs) || 0) - (Number(a.approvedAtMs) || Number(a.updatedAtMs) || 0));
+
+  // Collapse duplicate approvals of the identical tool call: the backlog
+  // showed the same proposal re-approved ~90×; executing each would be 90
+  // real runs of the same work. One representative executes, the rest are
+  // closed as superseded.
+  const seen = new Set<string>();
+  const toRun: any[] = [];
+  for (const p of eligible) {
+    const sig = approvedExecSignature(p);
+    if (seen.has(sig)) {
+      ledgerReportExecuted(String(p.id), true, '[server-exec] superseded — identical approved proposal already queued');
+      continue;
+    }
+    seen.add(sig);
+    toRun.push(p);
+  }
+
+  let ran = 0;
+  for (const p of toRun) {
+    if (ran >= APPROVED_EXEC_MAX_PER_TICK) break;
+    const id = String(p.id || '');
+    const tool = String(p.suggestedTool || '');
+    if (!tool) {
+      ledgerReportExecuted(id, false, 'approved proposal has no suggestedTool — cannot execute');
+      continue;
+    }
+    ran++;
+    approvedExecInFlight.add(id);
+    try {
+      const res = await fetch(`${TOOL_BASE}/api/cortex/tools/execute`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-cortex-key': TOOL_KEY },
+        body: JSON.stringify({ tool, args: p.suggestedArgs || {} }),
+        signal: AbortSignal.timeout(120_000),
+      });
+      const out = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      const text = typeof out?.text === 'string' ? out.text : JSON.stringify(out).slice(0, 400);
+      const ok = res.ok && out?.ok !== false && !/^\s*(error|🛡)/i.test(text);
+      ledgerReportExecuted(id, ok, `[server-exec] ${String(text).slice(0, 300)}`);
+      console.info(`[initiative-ledger] server-executed approved proposal ${id} (${tool}) → ${ok ? 'ok' : 'failed'}`);
+    } catch (e: any) {
+      ledgerReportExecuted(id, false, `[server-exec] ${String(e?.message || e).slice(0, 200)}`);
+    } finally {
+      approvedExecInFlight.delete(id);
+    }
+  }
+}
 
 export function registerCortexInitiativeRoutes(server: any): void {
   const agentRuntime = getAgentRuntime();
@@ -502,8 +581,14 @@ export function registerCortexInitiativeRoutes(server: any): void {
       });
 
       // GET /?status=&limit= — full ledger read.
+      // Connect use() prefix-matches: without this guard this handler also
+      // swallows /ledger/approved, /ledger/decide, /ledger/executed — which
+      // previously made the approved-pickup endpoint return the 200 newest
+      // proposals of ANY status, and the client auto-executed unapproved work.
       server.middlewares.use('/api/cortex/initiative/ledger', (req: any, res: any, next: any) => {
         if (req.method !== 'GET') return next();
+        const pathname = String(req.url || '/').split('?')[0];
+        if (pathname !== '/' && pathname !== '') return next();
         try {
           const url = new URL(req.url || '/', 'http://localhost');
           const status = url.searchParams.get('status') as any;
@@ -638,5 +723,14 @@ export function registerCortexInitiativeRoutes(server: any): void {
           }
         });
       });
+
+      // Arm the stranded-approval drain: every 60s, execute 'approved'
+      // proposals no browser picked up within the grace window.
+      const strandedTimer = setInterval(() => {
+        drainStrandedApprovals().catch((e) => {
+          console.warn('[initiative-ledger] stranded-approval drain failed:', e?.message || e);
+        });
+      }, 60_000);
+      strandedTimer.unref?.();
 
 }
