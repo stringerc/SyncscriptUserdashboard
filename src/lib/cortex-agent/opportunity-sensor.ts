@@ -186,7 +186,7 @@ export function collectOpportunityGaps(): { scanned: number; opportunities: Oppo
           agentId,
           kind: outputPath ? 'doc' : 'task',
           title: rule.title,
-          input: { instruction: rule.instruction, ...(outputPath ? { outputPath } : {}) },
+          input: { instruction: rule.instruction, workspace: root, ...(outputPath ? { outputPath } : {}) },
         },
         requiresApproval: true,
         autonomyTier: 2,

@@ -12,13 +12,13 @@
  * Every claim-citation and GAPS discipline lives in the draft prompt; the
  * worker itself never asserts content — it moves bytes and verifies them.
  */
+import path from 'node:path';
 import type { WorkerHandler } from './runtime';
 import { toolExecute, str } from './workers-shared';
 
 const MAX_READ_STEPS = 10;
-const PER_SOURCE_CAP = 24_000; // chars kept per tool result
-const TOTAL_EVIDENCE_CAP = 120_000;
-const DRAFT_MAX_TOKENS = 16_000;
+const PER_SOURCE_CAP = 16_000; // chars kept per tool result
+const TOTAL_EVIDENCE_CAP = 64_000; // ~16k tokens per section call — bigger prompts time out under load
 
 const GATHER_SYSTEM = `You are SCRIBE's gatherer. Given a document task, output a JSON array of READ-ONLY steps to collect the source material — each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools ONLY: read_file, list_dir, search_code. No writes, no commands. Read the files the task names first, then any indexes/manifests they point to. Output ONLY the JSON array, max ${MAX_READ_STEPS} steps.`;
 
@@ -26,6 +26,7 @@ const DRAFT_SYSTEM = `You are SCRIBE, Cortex's document author. Given a task and
 
 Rules:
 - Markdown format unless the task says otherwise.
+- NEVER emit JSON, XML, API calls, or fenced protocol commands (e.g. workspace_op blocks) — those are internal agent syntax, not document content. If gathered material contains them, ignore them entirely.
 - Record before narrative: every substantive claim cites its source (file path or document name). If a claim cannot be tied to the gathered material, it does not belong — or it goes in the gaps section.
 - End with a "## Gaps / not verified" section listing anything the sources did not support. An honest gap is a feature; a silent assumption is a failure.
 - Match the depth the task asks for. A checklist is not an essay; a hearing notebook is not a stub.`;
@@ -33,6 +34,7 @@ Rules:
 export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
   const outputPath = str(ctx.task.input.outputPath || ctx.task.input.path || ctx.task.input.file);
+  const workspace = str(ctx.task.input.workspace);
   if (!instruction) throw new Error('doc task requires input.instruction');
   if (!outputPath) throw new Error('doc task requires input.outputPath — the deliverable must name its destination');
 
@@ -46,16 +48,32 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       { role: 'user', content: instruction },
     ],
   });
-  let readSteps: any[] = [];
-  try {
-    const m = gatherPlanText.match(/\[[\s\S]*\]/);
-    const parsed = m ? JSON.parse(m[0]) : null;
-    if (Array.isArray(parsed)) {
-      readSteps = parsed
-        .filter((s) => s && ['read_file', 'list_dir', 'search_code'].includes(String(s.tool)))
-        .slice(0, MAX_READ_STEPS);
-    }
-  } catch { /* fall through with zero reads — draft still runs on instruction alone */ }
+  const parseSteps = (text: string): any[] => {
+    try {
+      const m = String(text || '').match(/\[[\s\S]*\]/);
+      const parsed = m ? JSON.parse(m[0]) : null;
+      if (Array.isArray(parsed)) return parsed;
+      // Tolerate {"steps":[...]} / {"reads":[...]} wrappers small models emit.
+      const obj = String(text || '').match(/\{[\s\S]*\}/);
+      const o = obj ? JSON.parse(obj[0]) : null;
+      const inner = o?.steps || o?.reads || o?.plan;
+      return Array.isArray(inner) ? inner : [];
+    } catch { return []; }
+  };
+  let readSteps: any[] = parseSteps(gatherPlanText);
+  if (!readSteps.length) {
+    // Planner flaked — deterministic fallback: read the files the instruction
+    // literally names (AGENTS.md, MEMORY.md, …) before drafting. Better a
+    // bounded read set than drafting blind and marking everything unverified.
+    const named = instruction.match(/(?:\/Users\/[^\s"'`,)]+|[\w.\-/]+\.(?:md|txt|markdown))\b/g) || [];
+    readSteps = [...new Set(named)]
+      .filter((n) => /\.(md|txt|markdown)$/i.test(n))
+      .slice(0, 8)
+      .map((n) => ({ tool: 'read_file', args: { path: n.startsWith('/') ? n : path.join(workspace || process.cwd(), n) }, why: 'named in task instruction' }));
+  }
+  readSteps = readSteps
+    .filter((s) => s && ['read_file', 'list_dir', 'search_code'].includes(String(s.tool)))
+    .slice(0, MAX_READ_STEPS);
 
   const evidence: string[] = [];
   let evidenceChars = 0;
@@ -67,6 +85,11 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     readsExecuted++;
     if (out.ok === false) { readsFailed++; continue; }
     const text = JSON.stringify(out);
+    // Agent-internal protocol dumps (workspace_op fences etc.) are never
+    // case/document evidence — feeding them to the drafter teaches it to
+    // parrot the syntax. Skip sources dominated by protocol noise.
+    const opHits = (text.match(/workspace_op|"op"\s*:\s*"(read|write|list)"/g) || []).length;
+    if (opHits >= 3) { readsFailed++; continue; }
     const kept = text.length > PER_SOURCE_CAP ? text.slice(0, PER_SOURCE_CAP) + '…[truncated]' : text;
     if (evidenceChars + kept.length > TOTAL_EVIDENCE_CAP) break;
     evidence.push(`### ${step.why || String(step.tool)}\n${kept}`);
@@ -74,27 +97,92 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     ctx.progress(0.05 + 0.45 * (readsExecuted / Math.max(readSteps.length, 1)));
   }
 
-  // ── Phase 2: draft — one full-document generation ──
+  // ── Phase 2: sectioned draft — outline → per-section generation → assemble ──
+  // Single-shot long-form generation times out under load and degrades on
+  // long horizons (AnalystBench). Sectioned drafting bounds every LLM call:
+  // a failed section becomes a Gaps entry, never a lost document.
   ctx.progress(0.55);
-  const draft = await ctx.llm({
-    tier: 'deep',
-    maxTokens: DRAFT_MAX_TOKENS,
+  const evidenceBlock = evidence.length
+    ? `GATHERED SOURCE MATERIAL:\n${evidence.join('\n\n')}`
+    : 'No source material was gathered — work only from the task description and mark everything else as unverified in Gaps.';
+  const isProtocolNoise = (text: string): boolean => {
+    const fences = text.match(/```[\s\S]*?```/g) || [];
+    const fenceChars = fences.reduce((n, f) => n + f.length, 0);
+    const hasStructure = /^(#{1,6}\s|\s*[-*]\s|\s*\d+\.\s)/m.test(text);
+    return fences.length > 0 && fenceChars > text.length * 0.5 && !hasStructure;
+  };
+  // Strip residual protocol fences from a section body; what remains is the
+  // real content. A section that was ONLY protocol noise counts as failed.
+  const stripProtocol = (text: string): string =>
+    text.replace(/```(?:workspace_op|json|tool_call|tool_use)[\s\S]*?```/gi, '').trim();
+
+  const cleanDraft = async (messages: { role: string; content: string }[], maxTokens: number): Promise<string> => {
+    let text = stripProtocol(String(await ctx.llm({ tier: 'reason', maxTokens, messages }) || ''));
+    if (!text || isProtocolNoise(text)) {
+      text = stripProtocol(String(await ctx.llm({
+        tier: 'reason',
+        maxTokens,
+        messages: [...messages, { role: 'user', content: 'CRITICAL: output plain Markdown only — no JSON, no XML, no fenced protocol blocks, no workspace_op commands.' }],
+      }) || ''));
+    }
+    return text;
+  };
+
+  // Outline: small call, JSON array of section titles. Fall back to one
+  // whole-document section when the planner flakes.
+  const outlineText = await ctx.llm({
+    tier: 'fast',
+    maxTokens: 600,
     messages: [
+      { role: 'system', content: `Break this document task into 3-8 Markdown sections. Output ONLY a JSON array of section titles, e.g. ["Case Posture","Deadlines","Witnesses","Gaps / not verified"].` },
+      { role: 'user', content: instruction },
+    ],
+  }).catch(() => '');
+  let sections: string[] = [];
+  try {
+    const m = String(outlineText || '').match(/\[[\s\S]*\]/);
+    const parsed = m ? JSON.parse(m[0]) : null;
+    if (Array.isArray(parsed)) sections = parsed.map((s) => String(s)).filter(Boolean).slice(0, 8);
+  } catch { /* fall through */ }
+  if (!sections.length) sections = ['Document'];
+
+  const sectionBodies: string[] = [];
+  const sectionGaps: string[] = [];
+  for (let si = 0; si < sections.length; si++) {
+    if (ctx.signal.aborted) throw new Error('cancelled');
+    const sectionTitle = sections[si];
+    const prior = sectionBodies.slice(-2).map((b) => b.slice(0, 800)).join('\n\n');
+    const body = await cleanDraft([
       { role: 'system', content: DRAFT_SYSTEM },
       {
         role: 'user',
         content:
-          `TASK:\n${instruction}\n\n` +
-          (evidence.length
-            ? `GATHERED SOURCE MATERIAL:\n${evidence.join('\n\n')}`
-            : 'No source material was gathered — work only from the task description and mark everything else as unverified in Gaps.') +
-          `\n\nWrite the document now. Output ONLY the document.`,
+          `TASK:\n${instruction}\n\nSECTION TO WRITE: "${sectionTitle}"\n` +
+          (si === sections.length - 1 || /gaps/i.test(sectionTitle)
+            ? 'This is the closing section — include "## Gaps / not verified" if not already covered.\n'
+            : '') +
+          (prior ? `CONTEXT FROM PRIOR SECTIONS (do not repeat):\n${prior}\n\n` : '') +
+          `${evidenceBlock}\n\nWrite ONLY this section in Markdown (start with "## ${sectionTitle}"). Output ONLY the section.`,
       },
-    ],
-  });
-  const content = String(draft || '').trim();
-  if (!content || content.length < 40) {
-    throw new Error(`scribe produced no usable draft (${content.length} chars) — refusing to write an empty deliverable`);
+    ], 4000).catch((e) => `__SECTION_FAILED__:${e?.message || 'llm error'}`);
+    if (body.startsWith('__SECTION_FAILED__')) {
+      sectionGaps.push(`${sectionTitle}: ${body.slice(18, 120)}`);
+      sectionBodies.push(`## ${sectionTitle}\n\n*(section could not be generated — see Gaps)*`);
+    } else if (!body || body.length < 20) {
+      sectionGaps.push(`${sectionTitle}: empty draft`);
+      sectionBodies.push(`## ${sectionTitle}\n\n*(section could not be generated — see Gaps)*`);
+    } else {
+      sectionBodies.push(body.startsWith('#') ? body : `## ${sectionTitle}\n\n${body}`);
+    }
+    ctx.progress(0.55 + 0.3 * ((si + 1) / sections.length));
+  }
+
+  let content = sectionBodies.join('\n\n').trim();
+  if (sectionGaps.length) {
+    content += `\n\n## Gaps / not verified\n\n- Section generation failures: ${sectionGaps.join('; ')}`;
+  }
+  if (!content || content.length < 40 || isProtocolNoise(content)) {
+    throw new Error(`scribe produced no usable draft (${content.length} chars${isProtocolNoise(content) ? ', protocol noise' : ''}) — refusing to write a non-document`);
   }
 
   // ── Phase 3: write ──
@@ -119,6 +207,8 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     readsFailed,
     readStepsPlanned: readSteps.length,
     evidenceChars,
+    sections: sections.length,
+    sectionFailures: sectionGaps.length,
     verified,
     note: verified
       ? 'Document written and read-back verified.'
