@@ -6,7 +6,8 @@
  * (the write_file content alone can exceed the plan budget). This worker
  * implements the research-backed doc pipeline instead:
  *
- *   gather (read-only tool plan) → draft (one big generation) →
+ *   gather (read-only tool plan) → outline → sectioned draft with
+ *   per-section critique→revise → deterministic verification gates →
  *   write_file → verify read-back → honest report
  *
  * Every claim-citation and GAPS discipline lives in the draft prompt; the
@@ -34,6 +35,22 @@ Rules:
 - Write each section once. Do not restate the same table or list in multiple sections — coverage once, references thereafter.
 - End with a "## Gaps / not verified" section listing anything the sources did not support. An honest gap is a feature; a silent assumption is a failure.
 - Match the depth the task asks for. A checklist is not an essay; a hearing notebook is not a stub.`;
+
+// Self-Refine/CRITIC pattern: every drafted section faces an adversarial
+// fast-tier review; only flagged sections pay for a revision pass. The
+// critic sees the task, the running document summary, and the section —
+// it judges judgment-level failures the deterministic gates can't see
+// (unsupported claims, stale-date drift, repetition, off-task drift).
+const CRITIQUE_SYSTEM = `You are SCRIBE's reviewer — an adversarial editor for a legal-grade document pipeline. Given the task, what precedes this section, and the section itself, decide if it needs revision.
+
+Output format EXACTLY:
+VERDICT: PASS
+or
+VERDICT: REVISE
+ISSUES:
+- <specific, actionable issue>
+
+Flag only real problems: substantive claims with no citation marker, dates that contradict today's date or the document-so-far, content repeating what precedes it, sections that drift off the task, fabricated-sounding specifics presented as fact. Do NOT flag style, tone, or length. Under 6 issues. Output nothing else.`;
 
 export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
@@ -160,21 +177,22 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   // Cheaper and more consistent than feeding raw prior-section text — and it
   // can't grow unboundedly with document length.
   let docSoFar = '';
+  // Critique-revise stats — surfaced in the task result so a silent
+  // quality regression is visible in agent telemetry, not just the file.
+  const critiqueStats = { reviewed: 0, passed: 0, revised: 0, revisionRejected: 0, errors: 0 };
   for (let si = 0; si < sections.length; si++) {
     if (ctx.signal.aborted) throw new Error('cancelled');
     const sectionTitle = sections[si];
-    const body = await cleanDraft([
+    const sectionPrompt =
+      `TASK:\n${instruction}\n\nSECTION TO WRITE: "${sectionTitle}"\n` +
+      (si === sections.length - 1 || /gaps/i.test(sectionTitle)
+        ? 'This is the closing section — include "## Gaps / not verified" if not already covered.\n'
+        : '') +
+      (docSoFar ? `DOCUMENT SO FAR (summary — stay consistent, do not repeat):\n${docSoFar}\n\n` : '') +
+      `${evidenceBlock}\n\nWrite ONLY this section in Markdown (start with "## ${sectionTitle}"). Output ONLY the section.`;
+    let body = await cleanDraft([
       { role: 'system', content: DRAFT_SYSTEM },
-      {
-        role: 'user',
-        content:
-          `TASK:\n${instruction}\n\nSECTION TO WRITE: "${sectionTitle}"\n` +
-          (si === sections.length - 1 || /gaps/i.test(sectionTitle)
-            ? 'This is the closing section — include "## Gaps / not verified" if not already covered.\n'
-            : '') +
-          (docSoFar ? `DOCUMENT SO FAR (summary — stay consistent, do not repeat):\n${docSoFar}\n\n` : '') +
-          `${evidenceBlock}\n\nWrite ONLY this section in Markdown (start with "## ${sectionTitle}"). Output ONLY the section.`,
-      },
+      { role: 'user', content: sectionPrompt },
     ], 4000).catch((e) => `__SECTION_FAILED__:${e?.message || 'llm error'}`);
     if (body.startsWith('__SECTION_FAILED__')) {
       sectionGaps.push(`${sectionTitle}: ${body.slice(18, 120)}`);
@@ -183,7 +201,54 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       sectionGaps.push(`${sectionTitle}: empty draft`);
       sectionBodies.push(`## ${sectionTitle}\n\n*(section could not be generated — see Gaps)*`);
     } else {
-      const kept = body.startsWith('#') ? body : `## ${sectionTitle}\n\n${body}`;
+      // ── Critique → targeted revision (bounded: one critique, one revise) ──
+      let kept = body.startsWith('#') ? body : `## ${sectionTitle}\n\n${body}`;
+      if (kept.length > 200) {
+        try {
+          critiqueStats.reviewed++;
+          const verdict = String(await ctx.llm({
+            tier: 'fast',
+            maxTokens: 500,
+            messages: [
+              { role: 'system', content: CRITIQUE_SYSTEM },
+              {
+                role: 'user',
+                content:
+                  `TODAY: ${TODAY}\nTASK:\n${instruction}\n\nDOCUMENT SO FAR:\n${docSoFar || '(first section)'}\n\nSECTION "${sectionTitle}":\n${kept.slice(0, 8000)}`,
+              },
+            ],
+          }) || '');
+          const wantsRevise = /VERDICT:\s*REVISE/i.test(verdict);
+          const issues = verdict.split('\n').filter((l) => /^\s*-\s+/.test(l)).map((l) => l.replace(/^\s*-\s+/, '').trim()).filter(Boolean).slice(0, 6);
+          if (wantsRevise && issues.length) {
+            const revised = await cleanDraft([
+              { role: 'system', content: DRAFT_SYSTEM },
+              { role: 'user', content: sectionPrompt },
+              {
+                role: 'user',
+                content:
+                  `A reviewer flagged these issues in your draft — fix EVERY one, change nothing else:\n${issues.map((i) => `- ${i}`).join('\n')}\n\nRewrite ONLY this section. Output ONLY the revised section.`,
+              },
+            ], 4000).catch(() => '');
+            const candidate = revised && !revised.startsWith('__SECTION_FAILED__')
+              ? (revised.startsWith('#') ? revised : `## ${sectionTitle}\n\n${revised}`)
+              : '';
+            // Degenerate-revision guard: a revision less than half the
+            // original length is almost always a truncated/flaked call —
+            // keep the reviewed draft rather than ship the wreck.
+            if (candidate && candidate.length >= kept.length * 0.5 && !isProtocolNoise(candidate)) {
+              kept = candidate;
+              critiqueStats.revised++;
+            } else {
+              critiqueStats.revisionRejected++;
+            }
+          } else {
+            critiqueStats.passed++;
+          }
+        } catch {
+          critiqueStats.errors++;
+        }
+      }
       sectionBodies.push(kept);
       // Update the running document summary for the next section's coherence.
       try {
@@ -314,6 +379,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     sections: sections.length,
     sectionFailures: sectionGaps.length,
     coherenceMemory: docSoFar ? 'active' : 'none',
+    critique: critiqueStats,
     verification,
     verified,
     note: verified
