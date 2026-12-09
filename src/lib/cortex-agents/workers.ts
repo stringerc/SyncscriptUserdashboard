@@ -173,11 +173,16 @@ const reviewerWorker: WorkerHandler = async (ctx) => {
   const sources: string[] = [];
 
   if (files.length) {
+    // Adaptive budget: few files → deep reads; many files → shallow slices.
+    // A single 20k-char module must not be truncated to 8k or the reviewer
+    // audits a file it cannot fully see (observed: verdicts citing
+    // "function body is cut off in the material").
+    const perFileCap = files.length === 1 ? 40000 : files.length <= 2 ? 20000 : files.length <= 4 ? 12000 : 8000;
     for (const f of files) {
       const out = await toolExecute('read_file', { path: f }, 20_000, ctx.telemetry);
       const content = typeof out?.content === 'string' ? out.content : '';
       if (out?.ok !== false && content) {
-        material += `\n\n=== ${f} ===\n${content.slice(0, 8000)}`;
+        material += `\n\n=== ${f} ===\n${content.slice(0, perFileCap)}`;
         sources.push(f);
       } else {
         sources.push(`${f} (unreadable)`);
@@ -206,7 +211,7 @@ const reviewerWorker: WorkerHandler = async (ctx) => {
     },
     {
       role: 'user',
-      content: `REVIEW REQUEST: ${instruction || 'Review the changes.'}\n\nMATERIAL:\n${material.slice(0, 28000)}`,
+      content: `REVIEW REQUEST: ${instruction || 'Review the changes.'}\n\nMATERIAL:\n${material.slice(0, 56000)}`,
     },
   ];
   let reviewOut = await ctx.llm({ tier: 'reason', maxTokens: 1600, messages: reviewMessages });
