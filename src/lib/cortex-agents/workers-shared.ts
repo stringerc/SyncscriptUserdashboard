@@ -122,7 +122,12 @@ export function verifyArtifactOnDisk(
       } catch { return { verdict: 'invalid-json', bytes }; }
       finally { if (fd !== null) { try { fs.closeSync(fd); } catch {} } }
     }
-    if (/\.(md|markdown|txt)$/i.test(absPath) && bytes < 40) return { verdict: 'stub', bytes };
+    if (/\.(md|markdown|txt)$/i.test(absPath) && bytes < 40) {
+      // Stub = tiny AND structureless. A 3-line grocery list is a real
+      // artifact; "ok" is not.
+      const lines = fs.readFileSync(absPath, 'utf8').split('\n').filter((l) => l.trim()).length;
+      if (lines <= 2) return { verdict: 'stub', bytes };
+    }
     if (via.startsWith('step:edit_file') && st.mtimeMs < taskStartMs - 5_000) {
       return { verdict: 'not-modified', bytes };
     }

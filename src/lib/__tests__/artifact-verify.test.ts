@@ -44,6 +44,11 @@ describe('verifyArtifactOnDisk — builder self-verification', () => {
     expect(verifyArtifactOnDisk(p, 'step:write_file', NOW).verdict).toBe('stub');
   });
 
+  it('small but structured artifact → verified (3-line grocery list is real)', () => {
+    const p = write('list.md', 'Chicken breast\nBroccoli\nRice\n');
+    expect(verifyArtifactOnDisk(p, 'step:write_file', NOW).verdict).toBe('verified');
+  });
+
   it('valid JSON → verified; malformed JSON → invalid-json', () => {
     const good = write('data.json', '{"a":1}');
     const bad = write('bad.json', '{"a":');

@@ -125,7 +125,10 @@ const builderWorker: WorkerHandler = async (ctx) => {
   const lanes: Record<BlastLane, number> = { contained: 0, reversible: 0, hard: 0 };
   const executedWrites: { tool: string; path: string }[] = [];
   const wsRoot = str(ctx.task.input.workspace) || process.cwd();
-  const resolveOut = (p: string) => (path.isAbsolute(p) ? p : path.resolve(wsRoot, p));
+  const resolveOut = (p: string) => {
+    const expanded = p.startsWith('~/') ? path.join(process.env.HOME || wsRoot, p.slice(2)) : p;
+    return path.isAbsolute(expanded) ? expanded : path.resolve(wsRoot, expanded);
+  };
   let i = 0;
   for (const step of steps.slice(0, 8)) {
     if (ctx.signal.aborted) throw new Error('cancelled');
@@ -173,7 +176,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
   // Instruction-declared outputs: a write-verb near a filename means the
   // task promised an artifact. If no write step produced it, that's the
   // silent-failure mode — flag it even though nothing claimed to write.
-  const DECLARE_RE = /\b(?:write|create|save|produce|generate|output|deliver|update|modify|append|edit)\b[^.\n]{0,100}?((?:[\w.\-]+\/)*[\w.\-]+\.(?:md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|csv|html))\b/gi;
+  const DECLARE_RE = /\b(?:write|create|save|produce|generate|output|deliver|update|modify|append|edit)\b[^.\n]{0,100}?((?:~?\/)?(?:[\w.\-]+\/)*[\w.\-]+\.(?:md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|csv|html))\b/gi;
   let dm: RegExpExecArray | null;
   while ((dm = DECLARE_RE.exec(instruction)) !== null) {
     addExpected(dm[1], 'instruction');
