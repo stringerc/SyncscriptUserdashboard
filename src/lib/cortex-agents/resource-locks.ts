@@ -18,10 +18,70 @@ export interface ResourceLock {
   taskId: string;
   agentId: string;
   ts: number;
+  /** Lease length captured at acquire time — adaptive per resource. */
+  ttlMs: number;
 }
 
 const locks = new Map<string, ResourceLock>();
 const LOCK_TTL_MS = 5 * 60_000;
+
+// ── Adaptive leases ──
+// Eighth turn of the wish: telemetry feeds back into TTLs. Hot resources
+// (contention waits, deadlocks, long p99 waits) get SHORT leases so a
+// crashed holder frees fast; quiet resources get LONG leases to avoid
+// churn. Bounds keep every lease above the 30s heartbeat interval.
+const ADAPT_MIN_MS = 60_000;
+const ADAPT_MAX_MS = 15 * 60_000;
+const ADAPT_COLD_MS = 10 * 60_000;
+const adaptiveTTLs = new Map<string, number>();
+let lastAdaptMs = 0;
+
+function ttlFor(key: string): number {
+  return adaptiveTTLs.get(key) ?? LOCK_TTL_MS;
+}
+
+function isLiveLock(l: ResourceLock | undefined): l is ResourceLock {
+  return !!l && Date.now() - l.ts < (l.ttlMs || LOCK_TTL_MS);
+}
+
+/** Recompute per-resource TTLs from recent events — throttled to 60s so
+ *  telemetry never becomes the bottleneck it measures. */
+function adaptLockTTLs() {
+  const now = Date.now();
+  // Throttle to 60s — but a backwards clock (test time-travel, NTP step)
+  // counts as stale, not "just ran".
+  if (now >= lastAdaptMs && now - lastAdaptMs < 60_000) return;
+  lastAdaptMs = now;
+  const cutoff = now - 15 * 60_000;
+  const stats = new Map<string, { waits: number; deadlocks: number; p99wait: number; events: number }>();
+  const waitsByRes = new Map<string, number[]>();
+  for (const e of lockEvents) {
+    if (e.ts < cutoff || e.resource === '*') continue;
+    let s = stats.get(e.resource);
+    if (!s) { s = { waits: 0, deadlocks: 0, p99wait: 0, events: 0 }; stats.set(e.resource, s); }
+    s.events++;
+    if (e.type === 'waitfail') s.waits++;
+    if (e.type === 'deadlock') s.deadlocks++;
+    if (e.durationMs != null && (e.type === 'waitfail' || e.type === 'acquire')) {
+      let arr = waitsByRes.get(e.resource);
+      if (!arr) { arr = []; waitsByRes.set(e.resource, arr); }
+      arr.push(e.durationMs);
+    }
+  }
+  for (const [res, arr] of waitsByRes) {
+    arr.sort((a, b) => a - b);
+    const s = stats.get(res)!;
+    s.p99wait = percentile(arr, 99);
+  }
+  for (const [res, s] of stats) {
+    const hot = s.deadlocks > 0 || s.waits >= 3 || s.p99wait >= 10_000;
+    adaptiveTTLs.set(res, Math.min(ADAPT_MAX_MS, Math.max(ADAPT_MIN_MS, hot ? ADAPT_MIN_MS : LOCK_TTL_MS)));
+  }
+  // Resources silent for the whole window decay to the cold lease.
+  for (const res of [...adaptiveTTLs.keys()]) {
+    if (!stats.has(res)) adaptiveTTLs.set(res, ADAPT_COLD_MS);
+  }
+}
 
 // ── Telemetry ──
 // Rolling window of lock transitions for dashboards/alerting: contention
@@ -44,6 +104,7 @@ export function recordLockEvent(e: LockEvent) {
   if (lockEvents.length > TELEMETRY_CAP) lockEvents.splice(0, lockEvents.length - TELEMETRY_CAP);
   const cutoff = Date.now() - TELEMETRY_WINDOW_MS;
   while (lockEvents.length && lockEvents[0].ts < cutoff) lockEvents.shift();
+  adaptLockTTLs();
 }
 
 function percentile(sorted: number[], p: number): number {
@@ -98,6 +159,7 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
     renewalFailures: renewFailures,
     renewalSuccessRate: renewals + renewFailures > 0 ? renewals / (renewals + renewFailures) : null,
     reclaimedLocks: reclaimed,
+    adaptiveTTLs: Object.fromEntries(adaptiveTTLs),
     resources: resources.slice(0, 20),
     topContention: resources.slice(0, 5),
   };
@@ -152,13 +214,9 @@ function detectDeadlock(waiter: string, holder: string): DeadlockInfo | null {
   return { cycle: [...back, back[0]] };
 }
 
-function live(lock: ResourceLock | undefined): lock is ResourceLock {
-  return !!lock && Date.now() - lock.ts < LOCK_TTL_MS;
-}
-
 function sweep() {
   const now = Date.now();
-  for (const [k, l] of locks) if (now - l.ts > LOCK_TTL_MS) locks.delete(k);
+  for (const [k, l] of locks) if (now - l.ts > (l.ttlMs || LOCK_TTL_MS)) locks.delete(k);
 }
 
 /** Try to take a lock. Returns the current holder on failure. */
@@ -169,8 +227,8 @@ export function tryAcquireResourceLock(
 ): { ok: boolean; holder?: ResourceLock } {
   sweep();
   const existing = locks.get(key);
-  if (live(existing) && existing!.taskId !== taskId) return { ok: false, holder: existing };
-  locks.set(key, { taskId, agentId, ts: Date.now() });
+  if (isLiveLock(existing) && existing.taskId !== taskId) return { ok: false, holder: existing };
+  locks.set(key, { taskId, agentId, ts: Date.now(), ttlMs: ttlFor(key) });
   return { ok: true };
 }
 
@@ -256,7 +314,7 @@ export function releaseResourceLock(key: string, taskId: string) {
  *  operation never loses its lock mid-write. No-op for non-owners. */
 export function renewResourceLock(key: string, taskId: string): boolean {
   const l = locks.get(key);
-  const ok = !!l && l.taskId === taskId && Date.now() - l.ts < LOCK_TTL_MS;
+  const ok = !!l && l.taskId === taskId && Date.now() - l.ts < (l.ttlMs || LOCK_TTL_MS);
   if (ok) {
     l!.ts = Date.now();
     recordLockEvent({ ts: Date.now(), type: 'renew', resource: key, taskId });
@@ -300,7 +358,7 @@ export function resourceWaitGraph(): Record<string, string[]> {
   for (const [w, hs] of waitEdges) {
     const alive = [...hs].filter((h) => {
       // prune edges to holders that no longer hold anything live
-      for (const l of locks.values()) if (l.taskId === h && live(l)) return true;
+      for (const l of locks.values()) if (l.taskId === h && isLiveLock(l)) return true;
       return false;
     });
     if (alive.length) out[w] = alive;

@@ -6,6 +6,7 @@ import {
   releaseResourceLock,
   renewResourceLock,
   reclaimStaleResourceLocks,
+  recordLockEvent,
   startLockHeartbeat,
   heldResourceLocks,
   resourceWaitGraph,
@@ -237,6 +238,25 @@ describe('resource-locks', () => {
     await Promise.all([p1, p2]);
     const t = lockTelemetry();
     expect(t.deadlocks).toBeGreaterThanOrEqual(1);
+  });
+
+  it('adaptive: hot resources get short leases, quiet ones keep the base TTL', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-02-01T00:00:00Z'));
+    const HOT = 'file:/adapt/hot.md';
+    const QUIET = 'file:/adapt/quiet.md';
+    // Plant contention: 3 waitfails with 15s waits → hot → 60s lease.
+    for (let i = 0; i < 3; i++) {
+      recordLockEvent({ ts: Date.now(), type: 'waitfail', resource: HOT, taskId: `w${i}`, durationMs: 15_000 });
+    }
+    tryAcquireResourceLock(HOT, 't1', 'builder');
+    tryAcquireResourceLock(QUIET, 't2', 'reviewer');
+    vi.setSystemTime(new Date('2026-02-01T00:01:30Z')); // 90s later
+    // Hot lease (60s) expired; quiet lease (300s) still live.
+    expect(tryAcquireResourceLock(HOT, 't3', 'sentinel').ok).toBe(true);
+    expect(tryAcquireResourceLock(QUIET, 't4', 'sentinel').ok).toBe(false);
+    releaseResourceLock(HOT, 't3');
+    releaseResourceLock(QUIET, 't2');
   });
 
   it('heldResourceLocks reports live holders for diagnostics', () => {
