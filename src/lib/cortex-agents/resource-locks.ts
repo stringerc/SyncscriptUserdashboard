@@ -145,7 +145,7 @@ function adaptLockTTLs() {
 // Rolling window of lock transitions for dashboards/alerting: contention
 // hotspots, wait-time percentiles, renewal success, deadlock frequency.
 // Bounded ring — telemetry must never become the bottleneck it measures.
-export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield' | 'heal' | 'ordergate' | 'orderresolve';
+export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield' | 'heal' | 'ordergate' | 'orderresolve' | 'intentgate';
 export interface LockEvent {
   ts: number;
   type: LockEventType;
@@ -959,6 +959,10 @@ export async function acquireSharedResourceLocks(
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
+  // Intent reschedule: if a higher-priority live intent overlaps this
+  // acquire set on 2+ paths, wait out the predicted conflict BEFORE
+  // requesting any lock — prediction becomes prevention.
+  await waitOutIntentConflict(taskId, unique, waitMs);
   const MAX_HEAL_ATTEMPTS = 2;
   const HEAL_ATTEMPT_BUDGET_MS = 4_000;
   // Order-gate enforcement (Cortex's twentieth wish): learned rules are
@@ -1054,6 +1058,10 @@ export async function acquireResourceLocks(
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
+  // Intent reschedule: if a higher-priority live intent overlaps this
+  // acquire set on 2+ paths, wait out the predicted conflict BEFORE
+  // requesting any lock — prediction becomes prevention.
+  await waitOutIntentConflict(taskId, unique, waitMs);
   // Automatic healing (Cortex's eighteenth wish): a deadlock-or-yield
   // failure rolls back, reorders keys by current contention, backs off,
   // and retries — the caller never feels the contention. Bounded: two
@@ -1201,6 +1209,44 @@ export function heldResourceLocks(): { key: string; taskId: string; agentId: str
     for (const e of m.values()) out.push({ key, taskId: e.taskId, agentId: e.agentId, ageMs: now - e.ts, mode: 'read' });
   }
   return out;
+}
+
+// ── Intent-based rescheduling (Cortex's twenty-second wish) ──
+// The intent-risk layer predicts conflicts before locks exist; this
+// gate acts on the prediction. A lower-effective-priority task whose
+// acquire set overlaps a higher-priority live intent on 2+ paths
+// waits OUT the conflict — the urgent intent proceeds uncontended,
+// and by the time we acquire, the predicted cycle never formed.
+// Bounded: IntentGate budget, then proceed anyway — prediction is
+// advisory, contention machinery remains the enforcement layer.
+const INTENT_GATE_MAX_MS = 8_000;
+const INTENT_GATE_POLL_MS = 500;
+
+async function waitOutIntentConflict(taskId: string, keys: string[], budgetMs: number): Promise<void> {
+  if (!keys.length) return;
+  const wanted = new Set(keys.map((k) => k.replace(/^file:/, '')));
+  const myPriority = fleetIntentEffectivePriority(taskId);
+  const deadline = Date.now() + Math.min(budgetMs, INTENT_GATE_MAX_MS);
+  let announced = false;
+  for (;;) {
+    // Direct check, not pair records: the acquirer need not have a
+    // declared intent — any higher-priority live intent overlapping
+    // our wanted set on 2+ paths makes us wait.
+    let blocked = false;
+    for (const i of activeFleetIntents(taskId, 50)) {
+      if (fleetIntentEffectivePriority(i.taskId) <= myPriority) continue;
+      if (i.paths.filter((p) => wanted.has(p)).length >= 2) { blocked = true; break; }
+    }
+    if (!blocked || Date.now() >= deadline) {
+      if (blocked) recordLockEvent({ ts: Date.now(), type: 'intentgate', resource: keys[0] || '*', taskId, durationMs: INTENT_GATE_MAX_MS });
+      return;
+    }
+    if (!announced) {
+      announced = true;
+      recordLockEvent({ ts: Date.now(), type: 'intentgate', resource: keys[0] || '*', taskId });
+    }
+    await new Promise((res) => setTimeout(res, INTENT_GATE_POLL_MS));
+  }
 }
 
 /** Intent-graph conflict prediction: live intent pairs whose declared
