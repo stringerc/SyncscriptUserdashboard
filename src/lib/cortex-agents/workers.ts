@@ -45,7 +45,7 @@ import { runCounselPosition } from './counsel-position';
 import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
-import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, type TaskSpec } from './workers-shared';
+import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, type TaskSpec } from './workers-shared';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { loadAgentMemory, appendAgentMemory, memoryBlock } from './workers-shared';
@@ -67,6 +67,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
   if (ctx.task.kind === 'doc' || ctx.task.kind === 'assemble') return docAssemblyWorker(ctx);
   const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
   if (!instruction) throw new Error('builder requires input.instruction');
+  const taskStartMs = Date.now();
 
   ctx.progress(0.1);
   const distilledRules = relevantRules(instruction);
@@ -122,6 +123,9 @@ const builderWorker: WorkerHandler = async (ctx) => {
 
   const results: any[] = [];
   const lanes: Record<BlastLane, number> = { contained: 0, reversible: 0, hard: 0 };
+  const executedWrites: { tool: string; path: string }[] = [];
+  const wsRoot = str(ctx.task.input.workspace) || process.cwd();
+  const resolveOut = (p: string) => (path.isAbsolute(p) ? p : path.resolve(wsRoot, p));
   let i = 0;
   for (const step of steps.slice(0, 8)) {
     if (ctx.signal.aborted) throw new Error('cancelled');
@@ -136,9 +140,52 @@ const builderWorker: WorkerHandler = async (ctx) => {
     }
     const out = await toolExecute(tool, args, 45_000, ctx.telemetry);
     results.push({ step: i, tool, lane, ok: out.ok !== false, output: JSON.stringify(out).slice(0, 800) });
+    if (out.ok !== false && (tool === 'write_file' || tool === 'edit_file')) {
+      const p = String((args as any).path || (args as any).file || '');
+      if (p) executedWrites.push({ tool, path: p });
+    }
     i++;
     ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
   }
+
+  // ── Artifact self-verification ──
+  // "completed" must mean "the artifact exists and is valid", not "the
+  // model said so" — the pretrial-checklist failure was exactly this gap:
+  // steps ran, task reported done, file never landed. Verify every path
+  // the plan claimed to write, plus outputs the instruction names, plus
+  // structured outputPath/files inputs. Deterministic fs checks only.
+  const expectedOutputs: { path: string; via: string }[] = [];
+  const seenOut = new Set<string>();
+  const addExpected = (raw: string, via: string) => {
+    const p = resolveOut(raw);
+    if (!seenOut.has(p)) { seenOut.add(p); expectedOutputs.push({ path: p, via }); }
+  };
+  for (const w of executedWrites) addExpected(w.path, `step:${w.tool}`);
+  for (const key of ['outputPath', 'output', 'file', 'path'] as const) {
+    const v = str(ctx.task.input[key]);
+    if (v && /\.(md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|csv|html)$/i.test(v)) addExpected(v, `input.${key}`);
+  }
+  if (Array.isArray(ctx.task.input.files)) {
+    for (const f of ctx.task.input.files.map(String).slice(0, 8)) {
+      if (/\.(md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|csv|html)$/i.test(f)) addExpected(f, 'input.files');
+    }
+  }
+  // Instruction-declared outputs: a write-verb near a filename means the
+  // task promised an artifact. If no write step produced it, that's the
+  // silent-failure mode — flag it even though nothing claimed to write.
+  const DECLARE_RE = /\b(?:write|create|save|produce|generate|output|deliver|update|modify|append|edit)\b[^.\n]{0,100}?((?:[\w.\-]+\/)*[\w.\-]+\.(?:md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|csv|html))\b/gi;
+  let dm: RegExpExecArray | null;
+  while ((dm = DECLARE_RE.exec(instruction)) !== null) {
+    addExpected(dm[1], 'instruction');
+    if (expectedOutputs.length >= 12) break;
+  }
+
+  const artifactChecks: { path: string; via: string; verdict: string; bytes: number }[] = [];
+  for (const exp of expectedOutputs.slice(0, 12)) {
+    const { verdict, bytes } = verifyArtifactOnDisk(exp.path, exp.via, taskStartMs);
+    artifactChecks.push({ path: exp.path, via: exp.via, verdict, bytes });
+  }
+  const artifactFailures = artifactChecks.filter((c) => c.verdict !== 'verified');
   ctx.progress(1);
   const failed = results.filter((r) => r.vetoed || r.ok === false);
   return {
@@ -147,11 +194,17 @@ const builderWorker: WorkerHandler = async (ctx) => {
     stepsExecuted: results.length,
     lanes,
     results,
-    partial: failed.length > 0,
+    partial: failed.length > 0 || artifactFailures.length > 0,
     failedSteps: failed.length,
     // Honest verification status: the spec names the check; whether it ran
     // is reported, never assumed.
     verification: spec?.verification ? { required: spec.verification, ran: results.some((r) => /test|typecheck|lint|verify|check/i.test(String(r.tool))) } : undefined,
+    artifactVerification: {
+      declared: artifactChecks.length,
+      verified: artifactChecks.length - artifactFailures.length,
+      failures: artifactFailures,
+      allVerified: artifactChecks.length > 0 && artifactFailures.length === 0,
+    },
   };
 };
 

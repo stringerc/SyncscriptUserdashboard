@@ -125,8 +125,11 @@ export function startLearningLayer(runtime: { subscribe(fn: (e: AgentEvent) => v
       // Same reward feeds both learners: the bandit tunes generation
       // parameters, flux thickens/thins the (kind → agent) routing edge
       // — the slime-mold structural layer.
+      const artifactFails = Array.isArray((t.result as any)?.artifactVerification?.failures)
+        ? (t.result as any).artifactVerification.failures.length
+        : 0;
       const reward = t.status === 'completed'
-        ? (Number((t.result as any)?.failedSteps ?? 0) > 0 ? 0.5 : 1)
+        ? (Number((t.result as any)?.failedSteps ?? 0) + artifactFails > 0 ? 0.5 : 1)
         : t.status === 'failed' ? 0 : null;
       if (reward !== null) {
         recordPolicyReward(String(t.agentId), t.kind, String(t.input?.policyArm || ''), reward);

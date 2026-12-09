@@ -90,6 +90,39 @@ export function str(v: unknown, fallback = ''): string {
   return typeof v === 'string' && v.trim() ? v.trim() : fallback;
 }
 
+/**
+ * Deterministic artifact check — "completed" must mean the file exists and
+ * is valid, not that a model said so. Verdicts:
+ *   verified | missing | not-a-file | empty | stub | invalid-json | not-modified
+ * `via` records provenance ('step:write_file', 'input.outputPath',
+ * 'instruction'); edit_file claims also require mtime >= taskStartMs.
+ */
+export function verifyArtifactOnDisk(
+  absPath: string,
+  via: string,
+  taskStartMs: number,
+): { verdict: string; bytes: number } {
+  try {
+    const st = fs.statSync(absPath);
+    if (!st.isFile()) return { verdict: 'not-a-file', bytes: 0 };
+    const bytes = st.size;
+    if (bytes === 0) return { verdict: 'empty', bytes };
+    if (/\.json$/i.test(absPath)) {
+      try {
+        JSON.parse(fs.readFileSync(absPath, 'utf8').slice(0, 262_144));
+        return { verdict: 'verified', bytes };
+      } catch { return { verdict: 'invalid-json', bytes }; }
+    }
+    if (/\.(md|markdown|txt)$/i.test(absPath) && bytes < 40) return { verdict: 'stub', bytes };
+    if (via.startsWith('step:edit_file') && st.mtimeMs < taskStartMs - 5_000) {
+      return { verdict: 'not-modified', bytes };
+    }
+    return { verdict: 'verified', bytes };
+  } catch {
+    return { verdict: 'missing', bytes: 0 };
+  }
+}
+
 /** Retry lineage note — appended to the plan prompt when the runtime
  *  resubmitted this task after a failure. The scope line is the contract:
  *  fix the failing unit, don't regrow the work. */
