@@ -487,12 +487,19 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
           { role: 'user', content: srcBlocks.join('\n\n') },
         ],
       }) || '');
-      // Last array-of-numbers match wins — prose brackets like "[2024]"
-      // earlier in the reply must not be mistaken for the verdict.
-      const matches = out.match(/\[[\d\s,]+\]/g) || [];
-      const idx = matches.length
-        ? (() => { try { const p = JSON.parse(matches[matches.length - 1]); return Array.isArray(p) ? p.filter((n) => Number.isInteger(n) && n >= 1 && n <= batch.length) : null; } catch { return null; } })()
-        : null;
+      // Verdict = first bracket-array that parses to in-range claim indexes.
+      // Prose brackets like "[2024]" fail the range check and are skipped;
+      // a trailing commentary array can't shadow an earlier valid verdict.
+      let idx: number[] | null = null;
+      for (const cand of out.match(/\[[\d\s,]*\]/g) || []) {
+        try {
+          const p = JSON.parse(cand);
+          if (Array.isArray(p) && p.every((n) => Number.isInteger(n) && n >= 1 && n <= batch.length)) {
+            idx = p;
+            break;
+          }
+        } catch { /* not JSON — try next candidate */ }
+      }
       if (idx) {
         entailBatches++;
         for (const t of batch) judgedKeys.add(t.text.trim().toLowerCase());
