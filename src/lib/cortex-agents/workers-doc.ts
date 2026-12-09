@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
 import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys, taskLockPriority } from './workers-shared';
+import { registerFleetIntent, noteFleetIntentPaths, clearFleetIntent, startFleetIntentHeartbeat, intentKeywords, fleetIntentPulseBlock } from './fleet-intents';
 import { acquireResourceLock, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import {
   verifyClaims,
@@ -87,10 +88,24 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   if (!instruction) throw new Error('doc task requires input.instruction');
   if (!outputPath) throw new Error('doc task requires input.outputPath — the deliverable must name its destination');
 
+  // Fleet intent gossip — scribe broadcasts its doc mission so sibling
+  // agents see the overlap before gathering/writing the same territory.
+  const intentKw = intentKeywords(`${instruction} ${outputPath}`);
+  registerFleetIntent({
+    taskId: ctx.task.id,
+    agentId: ctx.task.agentId || 'scribe',
+    kind: 'doc',
+    summary: instruction,
+    keywords: intentKw,
+    paths: [path.resolve(outputPath)],
+  });
+  const stopIntentHb = startFleetIntentHeartbeat(ctx.task.id);
+  const endIntent = () => { stopIntentHb(); clearFleetIntent(ctx.task.id); };
+
   // Fleet memory: what sibling agents already learned about this kind of
   // work — inject once into the gather plan, record the outcome at the end.
   const fleetFindings = loadFleetMemory(`${instruction} ${outputPath}`, 6, ctx.task.agentId);
-  const fleetCtx = fleetMemoryBlock(fleetFindings);
+  const fleetCtx = fleetMemoryBlock(fleetFindings) + fleetIntentPulseBlock({ taskId: ctx.task.id, keywords: intentKw, paths: [path.resolve(outputPath)] });
 
   // ── Phase 1: gather — read-only plan, executed deterministically ──
   ctx.progress(0.05);
@@ -154,6 +169,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       if (!r.ok) { readsFailed++; return; }
       heldShared.push(k);
     }
+    noteFleetIntentPaths(ctx.task.id, heldShared);
     let out: any;
     try {
       out = await toolExecute(String(step.tool), stepArgs, 45_000, ctx.telemetry);
@@ -608,6 +624,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   ctx.progress(0.85);
   const writeLockKey = `file:${path.resolve(outputPath)}`;
   const writeLock = await acquireResourceLock(writeLockKey, ctx.task.id, ctx.task.agentId || 'builder', 30_000, taskLockPriority(ctx.task));
+  noteFleetIntentPaths(ctx.task.id, [writeLockKey]);
   if (!writeLock.ok) {
     const dl = writeLock.deadlock ? ` — DEADLOCK cycle: ${writeLock.deadlock.cycle.join(' → ')}` : '';
     throw new Error(`scribe draft succeeded but output is locked by ${writeLock.holder?.agentId}/${writeLock.holder?.taskId}${dl} — retry the task`);
@@ -629,6 +646,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   const verify = await toolExecute('read_file', { path: outputPath }, 30_000, ctx.telemetry);
   const verified = verify.ok !== false;
   ctx.progress(1);
+  endIntent();
 
   // Fleet outcome — next doc task (any agent) inherits the stats.
   appendFleetMemory({

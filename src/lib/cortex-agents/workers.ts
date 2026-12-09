@@ -50,9 +50,20 @@ import { acquireResourceLocks, acquireSharedResourceLock, releaseResourceLock, r
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { loadAgentMemory, appendAgentMemory, memoryBlock, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
+import { registerFleetIntent, noteFleetIntentPaths, clearFleetIntent, startFleetIntentHeartbeat, intentKeywords, fleetIntentPulseBlock } from './fleet-intents';
 import { trainerEvalWorker, idleReflectWorker } from './workers-trainer';
 import { sentinelWorker, scoutWorker, librarianWorker, verifyGateWorker } from './workers-research';
 import { docAssemblyWorker } from './workers-doc';
+import {
+  formatNumberedMaterial,
+  indexUnifiedDiff,
+  verifyReviewerClaims,
+  dawidSkeneAggregate,
+  parseReviewerPayload,
+  stripCommentsForTokenCheck,
+  type BinaryCriterionVote,
+  type MaterialEntry,
+} from './judge-panel';
 export { expandTaskSpec };
 export type { TaskSpec };
 export { blastLane };
@@ -69,6 +80,19 @@ const builderWorker: WorkerHandler = async (ctx) => {
   const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
   if (!instruction) throw new Error('builder requires input.instruction');
   const taskStartMs = Date.now();
+
+  // Fleet intent gossip: broadcast what this task is doing so siblings
+  // see related live work before duplicating or colliding with it.
+  const intentKw = intentKeywords(instruction);
+  registerFleetIntent({
+    taskId: ctx.task.id,
+    agentId: ctx.task.agentId || 'builder',
+    kind: ctx.task.kind || 'build',
+    summary: instruction,
+    keywords: intentKw,
+  });
+  const stopIntentHb = startFleetIntentHeartbeat(ctx.task.id);
+  const endIntent = () => { stopIntentHb(); clearFleetIntent(ctx.task.id); };
 
   ctx.progress(0.1);
   const distilledRules = relevantRules(instruction);
@@ -88,7 +112,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
       role: 'system',
       content: `You are BUILDER, Cortex's engineering operative. Given a coding task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, mcp_list, mcp_call, computer_exec, computer_screenshot, computer_status. Prefer read/search before write. If the task needs anything destructive or external (deploy, push, rm -rf, purchases, messages to people), output {"veto": true, "reason": "..."} instead — those become user proposals, never silent execution. Output ONLY the JSON array.${mcpPromptBlock()}${computerPromptBlock()}${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with governance):\n${distilledRules}` : ''}${memoryCtx ? `\n\n${memoryCtx}` : ''}${ENGINEERING_DISCIPLINE}`,
     },
-    { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) + memoryBlock(priorMissions) + fleetMemoryBlock(fleetFindings) },
+    { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) + memoryBlock(priorMissions) + fleetMemoryBlock(fleetFindings) + fleetIntentPulseBlock({ taskId: ctx.task.id, keywords: intentKw }) },
   ];
   let planText = await ctx.llm({ tier: 'reason', maxTokens: 700, messages: planMessages });
   ctx.progress(0.3);
@@ -118,6 +142,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
   const risky = steps.find((s) => s?.veto || TIER2_RE.test(JSON.stringify(s)));
   if (risky) {
     ctx.progress(1);
+    endIntent();
     return {
       vetoed: true,
       reason: risky.reason || 'task requires tier-2 approval',
@@ -175,6 +200,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
         continue;
       }
       heldLocks = acq.acquired;
+      noteFleetIntentPaths(ctx.task.id, acq.acquired);
     } else if (sharedKeys.length) {
       // Read/write locks: readers take shared leases — they coexist with
       // each other but queue behind writers (and vice versa).
@@ -184,6 +210,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
         if (!r.ok) { blocked = r; break; }
         heldShared.push(k);
       }
+      noteFleetIntentPaths(ctx.task.id, heldShared);
       if (blocked) {
         if (!lockRetried.has(si)) {
           lockRetried.add(si);
@@ -331,6 +358,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
     note: outcomeNote || undefined,
   });
   ctx.progress(1);
+  endIntent();
   return {
     instruction,
     spec: spec ?? undefined,
@@ -640,6 +668,19 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
     const instruction = str(ctx.task.input.instruction || ctx.task.input.query || ctx.task.input.task || ctx.task.title);
     if (!instruction) throw new Error(`${spec.callSign}: task requires input.instruction|query|task`);
 
+    // Fleet intent gossip — same pulse as the builder: live related work
+    // is visible to siblings before they duplicate or collide with it.
+    const intentKw = intentKeywords(instruction);
+    registerFleetIntent({
+      taskId: ctx.task.id,
+      agentId: ctx.task.agentId || spec.callSign,
+      kind: spec.callSign,
+      summary: instruction,
+      keywords: intentKw,
+    });
+    const stopIntentHb = startFleetIntentHeartbeat(ctx.task.id);
+    const endIntent = () => { stopIntentHb(); clearFleetIntent(ctx.task.id); };
+
     const wtPath = spec.worktree
       ? path.join(process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime'), 'worktrees', String(ctx.task.agentId))
       : null;
@@ -666,7 +707,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
           role: 'system',
           content: `${spec.systemBrief}\n\nDONE CRITERIA: ${spec.doneCriteria}\n\nYou are ${spec.callSign}, an ephemeral agent. Given a task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools ONLY: ${allowedToolsList}. Prefer read before write. Anything destructive or external becomes {"veto": true, "reason": "..."}. Output ONLY the JSON array.${wtPrompt}${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with your scope):\n${distilledRules}` : ''}${ENGINEERING_DISCIPLINE}`,
         },
-        { role: 'user', content: instruction + specBlock(taskSpec) + retryNote(ctx.task.input) + memoryBlock(priorMissions) },
+        { role: 'user', content: instruction + specBlock(taskSpec) + retryNote(ctx.task.input) + memoryBlock(priorMissions) + fleetIntentPulseBlock({ taskId: ctx.task.id, keywords: intentKw }) },
       ],
     });
     ctx.progress(0.3);
@@ -773,6 +814,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
           continue;
         }
         heldLocks = acq.acquired;
+        noteFleetIntentPaths(ctx.task.id, acq.acquired);
       } else if (sharedKeys.length) {
         let blocked: any = null;
         for (const k of sharedKeys) {
@@ -797,6 +839,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
           ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
           continue;
         }
+        noteFleetIntentPaths(ctx.task.id, heldShared);
       }
       const stopHeartbeat = heldLocks.length ? startLockHeartbeat(heldLocks, ctx.task.id) : null;
       try {
@@ -811,6 +854,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
       ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
     }
     ctx.progress(1);
+    endIntent();
     const failed = results.filter((r) => r.vetoed || r.ok === false);
     appendAgentMemory(ctx.task.agentId, {
       ts: Date.now(),
