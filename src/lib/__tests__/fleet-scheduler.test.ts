@@ -10,6 +10,25 @@ function task(paths: string[], extra: Record<string, unknown> = {}) {
   return { id: `t-${Math.random().toString(36).slice(2, 8)}`, kind: 'build', input: { files: paths, ...extra } };
 }
 
+/** Seed 2 days of hourly contention — even UTC hours heavy, odd light.
+ *  A peak boundary then lands within ~2h at ANY wall-clock time. All
+ *  timestamps are >24h old: they feed the durable hour buckets but
+ *  never the live currentScore window. Idempotent — extra seeds only
+ *  strengthen the same contrast. */
+function seedEvenOddLedger() {
+  const day = 86_400_000, hour = 3_600_000;
+  const todayMidnight = Math.floor(Date.now() / day) * day;
+  for (const back of [1, 2]) {
+    for (let h = 0; h < 24; h++) {
+      const ts = todayMidnight - back * day + h * hour;
+      const n = h % 2 === 0 ? 15 : 1;
+      for (let i = 0; i < n; i++) {
+        recordLockEvent({ ts, type: 'waitfail', resource: `file:${P('seed')}`, taskId: `seed-${h}` });
+      }
+    }
+  }
+}
+
 afterEach(() => {
   clearFleetIntent('schedHi');
   clearFleetIntent('schedLo');
@@ -51,22 +70,9 @@ describe('fleet-scheduler — proactive energy rescheduling', () => {
   });
 
   it('predictive saturation: forecast sees the peak coming and shields interrupts early', () => {
-    // Seed 2 days of hourly contention — even UTC hours heavy, odd light.
-    // A peak boundary then lands within ~2h at ANY wall-clock time, so
-    // the assertions are deterministic. All seed timestamps are >24h
-    // old: they feed the durable hour buckets but never the live
-    // currentScore window.
-    const day = 86_400_000, hour = 3_600_000;
-    const todayMidnight = Math.floor(Date.now() / day) * day;
-    for (const back of [1, 2]) {
-      for (let h = 0; h < 24; h++) {
-        const ts = todayMidnight - back * day + h * hour;
-        const n = h % 2 === 0 ? 15 : 1;
-        for (let i = 0; i < n; i++) {
-          recordLockEvent({ ts, type: 'waitfail', resource: `file:${P('seed')}`, taskId: `seed-${h}` });
-        }
-      }
-    }
+    // Seed 2 days of hourly contention — even UTC hours heavy, odd
+    // light. A peak boundary lands within ~2h at ANY wall-clock time.
+    seedEvenOddLedger();
     // Two live intents lift the utilization/intent components so the
     // projected even-hour saturation crosses the 0.75 peak line.
     registerFleetIntent({ taskId: 'fcA', agentId: 'a', kind: 'k', summary: 's', paths: [`/fc-${RUN}-a.md`], priority: 1 });
@@ -78,6 +84,11 @@ describe('fleet-scheduler — proactive energy rescheduling', () => {
       expect(fc.in15m).toBeLessThanOrEqual(1);
       expect(fc.peakEtaMin).not.toBeNull();
       expect(fc.peakEtaMin!).toBeLessThanOrEqual(180);
+      // Odd hours are the learned troughs — the first calm window after
+      // the coming even-hour crest is the next odd boundary: peak ETA
+      // (≤120min) plus at most one hour boundary.
+      expect(fc.postPeakTroughInMin).not.toBeNull();
+      expect(fc.postPeakTroughInMin!).toBeLessThanOrEqual(190);
       // satNow ≈ 0.625 — below the reactive 0.7 threshold but inside the
       // forecast lead window → the interrupt is shielded EARLY.
       const plan = planTaskDispatch({ id: 'mf', kind: 'message_flush', input: {} }, fleet);
@@ -86,6 +97,25 @@ describe('fleet-scheduler — proactive energy rescheduling', () => {
     } finally {
       clearFleetIntent('fcA');
       clearFleetIntent('fcB');
+    }
+  });
+
+  it('forecast shift: non-critical file work is rescheduled past the predicted peak', () => {
+    seedEvenOddLedger();
+    // A low-priority file task must be moved to the post-peak trough —
+    // reason 'forecast-shift' — while urgent work is exempt.
+    registerFleetIntent({ taskId: 'fsA', agentId: 'a', kind: 'k', summary: 's', paths: [`/fs-${RUN}-a.md`], priority: 1 });
+    registerFleetIntent({ taskId: 'fsB', agentId: 'a', kind: 'k', summary: 's', paths: [`/fs-${RUN}-b.md`], priority: 1 });
+    try {
+      const fleet = { running: 4, capacity: 4, queued: 0 };
+      const low = planTaskDispatch(task([P('batch')], { priority: 'low' }), fleet);
+      expect(low.reasons).toContain('forecast-shift');
+      expect(low.delayMs).toBeGreaterThan(0);
+      const urgent = planTaskDispatch(task([P('batch2')], { priority: 'urgent' }), fleet);
+      expect(urgent.reasons).not.toContain('forecast-shift');
+    } finally {
+      clearFleetIntent('fsA');
+      clearFleetIntent('fsB');
     }
   });
 

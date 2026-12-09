@@ -42,6 +42,9 @@ const FOCUS_SHIELD_MAX_MS = 90_000;
 const FOCUS_FORECAST_LEAD_MIN = 180;
 const PEAK_SATURATION = 0.75;
 const INTERRUPT_KINDS = new Set(['message_flush', 'idle_reflect', 'group_speak', 'peer_verdict']);
+// Forecast-driven rescheduling gets a longer leash than reactive
+// deferrals — waiting for the post-peak trough IS the point.
+const FORECAST_SHIFT_MAX_MS = 90 * 60_000;
 
 export interface DispatchPlan {
   delayMs: number;
@@ -76,6 +79,10 @@ export interface SaturationForecast {
   /** Minutes until the next predicted peak (sat ≥0.75), ≤12h scan;
    *  null when the ledger lacks history or no peak is coming. */
   peakEtaMin: number | null;
+  /** Minutes until the first calm window AFTER that peak — the reschedule
+   *  target for non-critical work. Null when no peak or no trough follows
+   *  within the scan horizon. */
+  postPeakTroughInMin: number | null;
 }
 
 /** Predictive saturation — forecast where the fleet's energy is
@@ -95,15 +102,26 @@ export function forecastSaturation(fleet: FleetPressure): SaturationForecast {
   const in15m = satAt(contentionAt(now + 15 * 60_000));
   const in60m = satAt(contentionAt(now + 60 * 60_000));
   let peakEtaMin: number | null = null;
+  let postPeakTroughInMin: number | null = null;
   if (hourly) {
     const nextBoundary = Math.ceil(now / 3_600_000) * 3_600_000;
-    for (let i = 0; i < 12; i++) {
-      const t = nextBoundary + i * 3_600_000;
-      if (satAt(contentionAt(t)) >= PEAK_SATURATION) { peakEtaMin = Math.round((t - now) / 60_000); break; }
+    const boundaries: number[] = [];
+    for (let i = 0; i < 12; i++) boundaries.push(nextBoundary + i * 3_600_000);
+    const peakIdx = boundaries.findIndex((t) => satAt(contentionAt(t)) >= PEAK_SATURATION);
+    if (peakIdx >= 0) {
+      peakEtaMin = Math.round((boundaries[peakIdx] - now) / 60_000);
+      // First calm window after the crest: learned trough hour, or any
+      // hour whose normalized pressure sits in the bottom 40%.
+      const isTrough = (t: number) => {
+        const h = new Date(t).getUTCHours();
+        return prof.troughHours.includes(h) || (hourly[h] ?? 1) <= 0.4;
+      };
+      const troughIdx = boundaries.findIndex((t, j) => j > peakIdx && isTrough(t));
+      if (troughIdx > peakIdx) postPeakTroughInMin = Math.round((boundaries[troughIdx] - now) / 60_000);
     }
   }
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
-  return { in15m: r3(in15m), in60m: r3(in60m), peakEtaMin };
+  return { in15m: r3(in15m), in60m: r3(in60m), peakEtaMin, postPeakTroughInMin };
 }
 
 export interface FleetFocus {
@@ -214,6 +232,20 @@ export function planTaskDispatch(task: {
     }
   }
 
+  // Forecast shift: non-critical file work (priority ≤1) yields the
+  // coming crest entirely — rescheduled to the first calm window after
+  // the predicted peak, not merely staggered around it.
+  let forecastShift = false;
+  if (fleet && priority <= 1) {
+    const fc = forecastSaturation(fleet);
+    if (fc.peakEtaMin != null && fc.peakEtaMin <= FOCUS_FORECAST_LEAD_MIN && fc.postPeakTroughInMin != null) {
+      const shiftMs = fc.postPeakTroughInMin * 60_000;
+      if (shiftMs > delayMs) delayMs = shiftMs;
+      forecastShift = true;
+      reasons.push('forecast-shift');
+    }
+  }
+
   // 2+3. Energy-aware placement: learned peak/trough hours plus live
   //      contention pressure. Hard work (priority ≥2) is the candidate
   //      for trough-shifting; everyone gets a bounded stagger under load.
@@ -236,5 +268,6 @@ export function planTaskDispatch(task: {
   }
 
   if (delayMs < MIN_APPLY_MS) return { delayMs: 0, reasons: [] };
-  return { delayMs: Math.min(delayMs, MAX_TOTAL_DELAY_MS), reasons };
+  const cap = forecastShift ? FORECAST_SHIFT_MAX_MS : MAX_TOTAL_DELAY_MS;
+  return { delayMs: Math.min(delayMs, cap), reasons };
 }

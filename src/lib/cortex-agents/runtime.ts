@@ -1131,6 +1131,16 @@ export class AgentRuntime {
           this.emit({ type: 'task.schedule', taskId: peek.id, delayMs: plan.delayMs, reasons: plan.reasons, at: Date.now() });
           recordLockEvent({ ts: Date.now(), type: 'schedule', resource: peek.kind || '*', taskId: peek.id, durationMs: plan.delayMs });
           this.persist();
+          // Long reschedules (forecast shifts to a post-peak trough)
+          // rotate the task to the queue TAIL — it literally moves out
+          // of the way instead of head-blocking the agent's queue.
+          // Short defers keep head-of-line semantics. The notBefore
+          // check above still guards it when it reaches head again.
+          if (plan.delayMs > 120_000 && queue.length > 1) {
+            queue.push(queue.shift()!);
+            setTimeout(() => this.pumpAll(), plan.delayMs + 50);
+            continue;
+          }
           setTimeout(() => this.pumpAll(), plan.delayMs + 50);
           break;
         }
