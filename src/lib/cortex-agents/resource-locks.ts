@@ -14,6 +14,8 @@
  * a crashed worker can't wedge a resource forever.
  */
 
+import { fleetIntentEffectivePriority } from './fleet-intents';
+
 export interface ResourceLock {
   taskId: string;
   agentId: string;
@@ -141,7 +143,7 @@ function adaptLockTTLs() {
 // Rolling window of lock transitions for dashboards/alerting: contention
 // hotspots, wait-time percentiles, renewal success, deadlock frequency.
 // Bounded ring — telemetry must never become the bottleneck it measures.
-export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim';
+export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield';
 export interface LockEvent {
   ts: number;
   type: LockEventType;
@@ -177,12 +179,13 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
     if (!b) { b = { acquires: 0, waits: 0, deadlocks: 0, waitMs: [] }; perResource.set(k, b); }
     return b;
   };
-  let acquired = 0, waitfails = 0, deadlocks = 0, releases = 0, renewals = 0, renewFailures = 0, reclaimed = 0;
+  let acquired = 0, waitfails = 0, deadlocks = 0, releases = 0, renewals = 0, renewFailures = 0, reclaimed = 0, yields = 0;
   for (const e of ev) {
     const b = bucket(e.resource);
     if (e.type === 'acquire') { acquired++; b.acquires++; if ((e.durationMs ?? 0) > 0) b.waitMs.push(e.durationMs!); }
     else if (e.type === 'waitfail') { waitfails++; b.waits++; if (e.durationMs != null) b.waitMs.push(e.durationMs); }
     else if (e.type === 'deadlock') { deadlocks++; b.deadlocks++; }
+    else if (e.type === 'yield') yields++;
     else if (e.type === 'release') releases++;
     else if (e.type === 'renew') renewals++;
     else if (e.type === 'renewfail') renewFailures++;
@@ -208,6 +211,7 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
     acquired,
     waitfails,
     deadlocks,
+    yields,
     releases,
     renewals,
     renewalFailures: renewFailures,
@@ -274,6 +278,81 @@ function detectDeadlock(waiter: string, holder: string): DeadlockInfo | null {
   if (!back) return null;
   // back runs holder → … → waiter; the new edge waiter → holder closes it.
   return { cycle: [...back, back[0]] };
+}
+
+// ── Automatic deadlock remediation (Cortex's next wish) ──
+// Detection names the cycle; arbitration picks the victim. The
+// LOWEST-priority member of the cycle yields — its in-flight acquire
+// aborts, its transaction-held keys release, and everyone else proceeds.
+// Ties and unknown priorities fall back to the newest waiter (the
+// caller), preserving pre-arbitration semantics.
+export interface YieldRequest {
+  cycle: string[];
+  ts: number;
+  by: string;
+}
+const yieldRequests = new Map<string, YieldRequest>();
+const YIELD_REQUEST_TTL_MS = 30_000;
+
+// Last-seen acquire priority per task — arbitration ranks cycle peers
+// by what they actually queued with, not just their fleet intent.
+const priorityHints = new Map<string, { p: number; ts: number }>();
+function noteTaskPriority(taskId: string, priority: number) {
+  priorityHints.set(taskId, { p: priority, ts: Date.now() });
+  if (priorityHints.size > 500) {
+    const cutoff = Date.now() - 30 * 60_000;
+    for (const [t, h] of priorityHints) if (h.ts < cutoff) priorityHints.delete(t);
+  }
+}
+function taskPriority(taskId: string): number {
+  const hint = priorityHints.get(taskId);
+  if (hint && Date.now() - hint.ts < 30 * 60_000) return hint.p;
+  return fleetIntentEffectivePriority(taskId);
+}
+
+function cycleMembers(cycle: string[]): string[] {
+  return [...new Set(cycle)];
+}
+
+/** Choose the yield victim for a detected cycle. Returns 'caller' when
+ *  the detecting task is (tied for) lowest priority — it aborts as
+ *  before — or 'peer' after flagging the lowest-priority member to
+ *  yield at its next poll. Idempotent: a member already flagged keeps
+ *  its original request. */
+function arbitrateDeadlock(cycle: string[], waiter: string, waiterPriority: number): 'caller' | 'peer' {
+  let victim = waiter;
+  let victimPriority = waiterPriority;
+  for (const m of cycleMembers(cycle)) {
+    if (m === waiter) continue;
+    const p = taskPriority(m);
+    if (p < victimPriority) { victim = m; victimPriority = p; }
+  }
+  if (victim === waiter) return 'caller';
+  const existing = yieldRequests.get(victim);
+  if (!existing || Date.now() - existing.ts > YIELD_REQUEST_TTL_MS) {
+    yieldRequests.set(victim, { cycle: cycleMembers(cycle), ts: Date.now(), by: waiter });
+    recordLockEvent({ ts: Date.now(), type: 'yield', resource: cycle[0] || '*', taskId: victim, durationMs: victimPriority });
+  } else {
+    existing.ts = Date.now(); // still yielding — refresh, don't spam events
+  }
+  return 'peer';
+}
+
+/** Consume a pending yield request for this task. Called at the top of
+ *  every acquire poll — every wait-for cycle member is inside an
+ *  acquire loop, so the flag is always reachable. */
+function consumeYieldRequest(taskId: string): YieldRequest | null {
+  const y = yieldRequests.get(taskId);
+  if (!y) return null;
+  if (Date.now() - y.ts > YIELD_REQUEST_TTL_MS) { yieldRequests.delete(taskId); return null; }
+  yieldRequests.delete(taskId);
+  return y;
+}
+
+/** Pending yield flags — diagnostics/tests. */
+export function pendingYieldRequests(): { taskId: string; cycle: string[]; by: string; ageMs: number }[] {
+  const now = Date.now();
+  return [...yieldRequests.entries()].map(([taskId, y]) => ({ taskId, cycle: y.cycle, by: y.by, ageMs: now - y.ts }));
 }
 
 function sweep(): number {
@@ -412,6 +491,7 @@ export function predictLockDeadlock(
   agentId: string,
   priority = 1,
 ): DeadlockInfo | null {
+  noteTaskPriority(taskId, priority);
   const edges: string[] = [];
   for (const { key, mode } of keys) {
     const blockers = mode === 'write'
@@ -432,6 +512,10 @@ export function predictLockDeadlock(
   // style cleanup would also delete other waiters' edges pointing at
   // us — destroying real wait-for state and blinding the next check.
   for (const b of new Set(edges)) removeWaitEdge(taskId, b);
+  // Arbitration: if a lower-priority peer is the yield victim, the
+  // cycle is being broken — report no deadlock so the caller proceeds
+  // and its per-key acquires confirm the resolution reactively.
+  if (dl && arbitrateDeadlock(dl.cycle, taskId, priority) === 'peer') return null;
   return dl;
 }
 
@@ -446,11 +530,18 @@ export async function acquireResourceLock(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
+): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean }> {
   const t0 = Date.now();
+  noteTaskPriority(taskId, priority);
   registerWriterWaiter(key, taskId, priority); // writer preference: queue new readers behind us
   try {
     for (;;) {
+      const yieldReq = consumeYieldRequest(taskId);
+      if (yieldReq) {
+        removeOutgoingWaitEdges(taskId);
+        recordLockEvent({ ts: Date.now(), type: 'yield', resource: key, taskId });
+        return { ok: false, waitedMs: Date.now() - t0, deadlock: { cycle: yieldReq.cycle }, yielded: true };
+      }
       const r = tryAcquireResourceLock(key, taskId, agentId, priority);
       if (r.ok) {
         removeOutgoingWaitEdges(taskId);
@@ -459,14 +550,20 @@ export async function acquireResourceLock(
         return { ...r, waitedMs };
       }
       const blockers = (r.blockers?.length ? r.blockers : r.holder ? [r.holder] : []).filter((b) => b.taskId !== taskId);
+      let callerDl: DeadlockInfo | null = null;
       for (const b of blockers) {
         addWaitEdge(taskId, b.taskId);
         const dl = detectDeadlock(taskId, b.taskId);
         if (dl) {
-          removeOutgoingWaitEdges(taskId);
-          recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
-          return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: dl };
+          // Arbitration: lowest-priority cycle member yields. If that's
+          // a peer, keep waiting — its abort releases what we need.
+          if (arbitrateDeadlock(dl.cycle, taskId, priority) === 'caller' && !callerDl) callerDl = dl;
         }
+      }
+      if (callerDl) {
+        removeOutgoingWaitEdges(taskId);
+        recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
+        return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: callerDl };
       }
       if (Date.now() - t0 >= waitMs) {
         removeOutgoingWaitEdges(taskId);
@@ -490,9 +587,16 @@ export async function acquireSharedResourceLock(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
+): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean }> {
   const t0 = Date.now();
+  noteTaskPriority(taskId, priority);
   for (;;) {
+    const yieldReq = consumeYieldRequest(taskId);
+    if (yieldReq) {
+      removeOutgoingWaitEdges(taskId);
+      recordLockEvent({ ts: Date.now(), type: 'yield', resource: key, taskId });
+      return { ok: false, waitedMs: Date.now() - t0, deadlock: { cycle: yieldReq.cycle }, yielded: true };
+    }
     const r = tryAcquireSharedResourceLock(key, taskId, agentId, priority);
     if (r.ok) {
       removeOutgoingWaitEdges(taskId);
@@ -501,14 +605,18 @@ export async function acquireSharedResourceLock(
       return { ...r, waitedMs };
     }
     const blockers = (r.blockers?.length ? r.blockers : r.holder ? [r.holder] : []).filter((b) => b.taskId !== taskId);
+    let callerDl: DeadlockInfo | null = null;
     for (const b of blockers) {
       addWaitEdge(taskId, b.taskId);
       const dl = detectDeadlock(taskId, b.taskId);
       if (dl) {
-        removeOutgoingWaitEdges(taskId);
-        recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
-        return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: dl };
+        if (arbitrateDeadlock(dl.cycle, taskId, priority) === 'caller' && !callerDl) callerDl = dl;
       }
+    }
+    if (callerDl) {
+      removeOutgoingWaitEdges(taskId);
+      recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
+      return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: callerDl };
     }
     if (Date.now() - t0 >= waitMs) {
       removeOutgoingWaitEdges(taskId);
@@ -532,9 +640,10 @@ export async function acquireResourceLocks(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
+): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean }> {
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
+  noteTaskPriority(taskId, priority);
   // Predictive deadlock check: if waiting on every key's current
   // blockers would close a wait-for cycle, abort BEFORE taking any
   // lock — no partial acquisition, no mid-transaction deadlock victim.
@@ -553,7 +662,7 @@ export async function acquireResourceLocks(
     const r = await acquireResourceLock(key, taskId, agentId, remaining, priority);
     if (!r.ok) {
       for (const k of held) releaseResourceLock(k, taskId);
-      return { ok: false, acquired: [], holder: r.holder, waitedMs: Date.now() - t0, deadlock: r.deadlock };
+      return { ok: false, acquired: [], holder: r.holder, waitedMs: Date.now() - t0, deadlock: r.deadlock, yielded: r.yielded };
     }
     held.push(key);
   }

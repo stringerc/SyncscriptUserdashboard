@@ -403,4 +403,45 @@ describe('resource-locks', () => {
     expect(taskLockPriority({ input: { urgent: true } })).toBe(3);
     expect(taskLockPriority(undefined)).toBe(1);
   });
+
+  it('deadlock arbitration: lowest-priority cycle member yields, others proceed', async () => {
+    // taskB holds k2 at priority 3; taskA's transaction holds k1 and
+    // waits k2 at priority 1; taskB then waits k1 — cycle taskA↔taskB.
+    // Arbitration must pick taskA (priority 1) as yield victim: its
+    // transaction aborts, releases k1, and taskB proceeds on its own.
+    const k1 = 'file:/arb1/k1.md', k2 = 'file:/arb1/k2.md';
+    const bHold = await acquireResourceLock(k2, 'taskB', 'agentB', 2_000, 3);
+    expect(bHold.ok).toBe(true);
+    const aTx = acquireResourceLocks([k1, k2], 'taskA', 'agentA', 8_000, 1);
+    await new Promise((r) => setTimeout(r, 400)); // let taskA take k1 first
+    const bWait = acquireResourceLock(k1, 'taskB', 'agentB', 8_000, 3);
+    const [aRes, bRes] = await Promise.all([aTx, bWait]);
+    expect(bRes.ok).toBe(true);
+    expect(aRes.ok).toBe(false);
+    expect(aRes.deadlock?.cycle).toEqual(expect.arrayContaining(['taskA', 'taskB']));
+    releaseResourceLock(k2, 'taskB');
+    releaseResourceLock(k1, 'taskA');
+    releaseResourceLock(k2, 'taskA');
+  });
+
+  it('deadlock arbitration: caller yields when it is the lowest priority', async () => {
+    // Same ABBA shape, priorities flipped: taskB (priority 1) waits on
+    // taskA's transaction (priority 3). taskB must yield — as caller or
+    // via flag — then taskA completes once taskB's held k2 is freed.
+    const k1 = 'file:/arb2/k1.md', k2 = 'file:/arb2/k2.md';
+    const bHold = await acquireResourceLock(k2, 'taskB2', 'agentB', 2_000, 1);
+    expect(bHold.ok).toBe(true);
+    const aTx = acquireResourceLocks([k1, k2], 'taskA2', 'agentA', 8_000, 3);
+    await new Promise((r) => setTimeout(r, 400));
+    const bRes = await acquireResourceLock(k1, 'taskB2', 'agentB', 8_000, 1);
+    expect(bRes.ok).toBe(false);
+    expect(bRes.deadlock).toBeDefined();
+    // taskB2 still holds k2 from its first acquire — free it so taskA2's
+    // transaction can finish.
+    releaseResourceLock(k2, 'taskB2');
+    const aRes = await aTx;
+    expect(aRes.ok).toBe(true);
+    releaseResourceLock(k1, 'taskA2');
+    releaseResourceLock(k2, 'taskA2');
+  });
 });

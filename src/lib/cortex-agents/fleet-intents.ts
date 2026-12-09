@@ -81,6 +81,15 @@ export function fleetIntentBoost(taskId: string): number {
   return intents.get(taskId)?.boost || 0;
 }
 
+/** Effective priority for lock arbitration: declared priority lifted by
+ *  any inherited boost — the same value effectiveTaskLockPriority
+ *  computes at the worker layer, resolvable from taskId alone so the
+ *  lock manager can rank wait-for cycle members without task objects. */
+export function fleetIntentEffectivePriority(taskId: string): number {
+  const i = intents.get(taskId);
+  return i ? Math.max(i.priority, i.boost) : 1;
+}
+
 /** Broadcast (or refresh) this task's intent. Upserts by taskId. */
 export function registerFleetIntent(intent: {
   taskId: string;
