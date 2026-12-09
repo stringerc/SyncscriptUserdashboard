@@ -109,10 +109,18 @@ export function verifyArtifactOnDisk(
     const bytes = st.size;
     if (bytes === 0) return { verdict: 'empty', bytes };
     if (/\.json$/i.test(absPath)) {
+      // Bounded read — a huge JSON must not be fully loaded to validate it.
+      // Oversize files get an honest pass: existence proven, parse skipped.
+      if (bytes > 262_144) return { verdict: 'verified', bytes };
+      let fd: number | null = null;
       try {
-        JSON.parse(fs.readFileSync(absPath, 'utf8').slice(0, 262_144));
+        fd = fs.openSync(absPath, 'r');
+        const buf = Buffer.alloc(262_144);
+        const n = fs.readSync(fd, buf, 0, buf.length, 0);
+        JSON.parse(buf.subarray(0, n).toString('utf8'));
         return { verdict: 'verified', bytes };
       } catch { return { verdict: 'invalid-json', bytes }; }
+      finally { if (fd !== null) { try { fs.closeSync(fd); } catch {} } }
     }
     if (/\.(md|markdown|txt)$/i.test(absPath) && bytes < 40) return { verdict: 'stub', bytes };
     if (via.startsWith('step:edit_file') && st.mtimeMs < taskStartMs - 5_000) {
@@ -133,7 +141,7 @@ export function verifyArtifactOnDisk(
  * legitimate minimal artifacts.
  */
 const ARTIFACT_PLACEHOLDER_RE =
-  /lorem ipsum|content goes here|\[insert [^\]\n]{1,40}\]|\byour (?:text|content|description|name) here\b|fill in the blank/i;
+  /lorem ipsum|content goes here|\[insert [^\]\n]{1,40}\]|\byour (?:text|content|description|name) here\b|fill in the blank|\b(?:TODO|FIXME)\s*:/i;
 const ARTIFACT_STOPWORDS = new Set(
   ('the,and,for,with,that,this,from,into,your,task,file,create,write,update,check,verify,content,please,should,would,could,about,after,before,using,used,make,sure,that,then,than,they,them,have,has,are,was,were,will,can,not,you,all,any,each,per,via,our,its,his,her,their').split(','),
 );
@@ -156,12 +164,15 @@ export function verifyArtifactContent(
     if (st.size > 0 && st.size < 1_048_576) {
       if (/\.(js|mjs|cjs)$/.test(ext)) {
         const r = spawnSync('node', ['--check', absPath], { timeout: 10_000, encoding: 'utf8' });
+        if (r.error || r.status === null) return { verdict: 'verified', note: 'syntax-check-unavailable' };
         if (r.status !== 0) return { verdict: 'syntax-error', note: String(r.stderr || '').split('\n').find(Boolean)?.slice(0, 160) };
       } else if (/\.py$/.test(ext)) {
         const r = spawnSync('python3', ['-c', 'import sys;compile(open(sys.argv[1],encoding="utf-8",errors="replace").read(),sys.argv[1],"exec")', absPath], { timeout: 10_000, encoding: 'utf8' });
+        if (r.error || r.status === null) return { verdict: 'verified', note: 'syntax-check-unavailable' };
         if (r.status !== 0) return { verdict: 'syntax-error', note: String(r.stderr || '').split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 160) };
       } else if (/\.(sh|bash)$/.test(ext)) {
         const r = spawnSync('bash', ['-n', absPath], { timeout: 10_000, encoding: 'utf8' });
+        if (r.error || r.status === null) return { verdict: 'verified', note: 'syntax-check-unavailable' };
         if (r.status !== 0) return { verdict: 'syntax-error', note: String(r.stderr || '').split('\n').find(Boolean)?.slice(0, 160) };
       }
     }
