@@ -236,9 +236,17 @@ function addWaitEdge(waiter: string, holder: string) {
   s.add(holder);
 }
 
-function removeWaitEdges(waiter: string) {
+function removeWaitEdge(waiter: string, holder: string) {
+  const s = waitEdges.get(waiter);
+  if (s) { s.delete(holder); if (!s.size) waitEdges.delete(waiter); }
+}
+
+/** This task stopped waiting — drop only ITS outgoing edges. Incoming
+ *  edges (other tasks still blocked on this task's held locks) remain
+ *  accurate; deleting them would blind deadlock detection until the
+ *  next poll re-registered them. */
+function removeOutgoingWaitEdges(waiter: string) {
   waitEdges.delete(waiter);
-  for (const s of waitEdges.values()) s.delete(waiter);
 }
 
 /** DFS: is there a wait-for path from `from` back to `to`? Returns the
@@ -354,6 +362,79 @@ export function tryAcquireSharedResourceLock(
   return { ok: true };
 }
 
+/** Read-only blocker peek for a prospective EXCLUSIVE acquire — same
+ *  rules as tryAcquireResourceLock but mutates nothing. Used by
+ *  predictLockDeadlock to foresee wait-for cycles before any key is
+ *  taken (predictive vs reactive deadlock detection). */
+function peekWriteBlockers(key: string, taskId: string, priority: number): { taskId: string; agentId: string }[] {
+  sweep();
+  const out: { taskId: string; agentId: string }[] = [];
+  const w = locks.get(key);
+  if (isLiveLock(w) && w.taskId !== taskId) out.push(w);
+  // All live readers block an exclusive acquire — including our own
+  // read lease (write-after-read upgrades are refused, no upgrade
+  // deadlock). Self-edges are filtered by the predictor.
+  for (const r of liveSharedReaders(key)) out.push(r);
+  if (!out.length) {
+    const queuedMax = maxQueuedWriterPriority(key, taskId);
+    if (queuedMax > priority) {
+      for (const [t] of waitingWriters.get(key) || []) if (t !== taskId) out.push({ taskId: t, agentId: '' });
+    }
+  }
+  return out;
+}
+
+/** Read-only blocker peek for a prospective SHARED acquire. */
+function peekReadBlockers(key: string, taskId: string, priority: number): { taskId: string; agentId: string }[] {
+  sweep();
+  const out: { taskId: string; agentId: string }[] = [];
+  const w = locks.get(key);
+  if (isLiveLock(w) && w.taskId !== taskId) { out.push(w); return out; }
+  const ww = waitingWriters.get(key);
+  if (ww && ww.size) {
+    let maxW = -1;
+    for (const p of ww.values()) if (p > maxW) maxW = p;
+    if (maxW >= priority) {
+      for (const t of ww.keys()) if (t !== taskId) out.push({ taskId: t, agentId: '' });
+    }
+  }
+  return out;
+}
+
+/** Predictive deadlock check: before a multi-key acquire takes ANY
+ *  lock, compute who would block each key and test whether waiting on
+ *  all of them simultaneously closes a wait-for cycle. Catches
+ *  hold-and-wait deadlocks up front instead of mid-transaction —
+ *  the reactive path still guards the residual races. */
+export function predictLockDeadlock(
+  keys: { key: string; mode: 'write' | 'read' }[],
+  taskId: string,
+  agentId: string,
+  priority = 1,
+): DeadlockInfo | null {
+  const edges: string[] = [];
+  for (const { key, mode } of keys) {
+    const blockers = mode === 'write'
+      ? peekWriteBlockers(key, taskId, priority)
+      : peekReadBlockers(key, taskId, priority);
+    for (const b of blockers) if (b.taskId !== taskId) edges.push(b.taskId);
+  }
+  if (!edges.length) return null;
+  // Temporarily materialize the would-be edges, then test each for a
+  // cycle back to us. Surgical cleanup removes only our own edges.
+  for (const b of new Set(edges)) addWaitEdge(taskId, b);
+  let dl: DeadlockInfo | null = null;
+  for (const b of new Set(edges)) {
+    dl = detectDeadlock(taskId, b);
+    if (dl) break;
+  }
+  // Surgical cleanup: remove ONLY the edges we added. removeWaitEdges-
+  // style cleanup would also delete other waiters' edges pointing at
+  // us — destroying real wait-for state and blinding the next check.
+  for (const b of new Set(edges)) removeWaitEdge(taskId, b);
+  return dl;
+}
+
 /** Acquire with bounded waiting — polls every 250ms up to waitMs.
  *  Re-entrant for the same taskId (a task may write the same file in
  *  sequential steps). Deadlock-aware: while waiting, the task registers
@@ -372,7 +453,7 @@ export async function acquireResourceLock(
     for (;;) {
       const r = tryAcquireResourceLock(key, taskId, agentId, priority);
       if (r.ok) {
-        removeWaitEdges(taskId);
+        removeOutgoingWaitEdges(taskId);
         const waitedMs = Date.now() - t0;
         recordLockEvent({ ts: Date.now(), type: 'acquire', resource: key, taskId, durationMs: waitedMs });
         return { ...r, waitedMs };
@@ -382,13 +463,13 @@ export async function acquireResourceLock(
         addWaitEdge(taskId, b.taskId);
         const dl = detectDeadlock(taskId, b.taskId);
         if (dl) {
-          removeWaitEdges(taskId);
+          removeOutgoingWaitEdges(taskId);
           recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
           return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: dl };
         }
       }
       if (Date.now() - t0 >= waitMs) {
-        removeWaitEdges(taskId);
+        removeOutgoingWaitEdges(taskId);
         const waitedMs = Date.now() - t0;
         recordLockEvent({ ts: Date.now(), type: 'waitfail', resource: key, taskId, durationMs: waitedMs });
         return { ok: false, holder: r.holder, waitedMs };
@@ -414,7 +495,7 @@ export async function acquireSharedResourceLock(
   for (;;) {
     const r = tryAcquireSharedResourceLock(key, taskId, agentId, priority);
     if (r.ok) {
-      removeWaitEdges(taskId);
+      removeOutgoingWaitEdges(taskId);
       const waitedMs = Date.now() - t0;
       recordLockEvent({ ts: Date.now(), type: 'acquire', resource: key, taskId, durationMs: waitedMs });
       return { ...r, waitedMs };
@@ -424,13 +505,13 @@ export async function acquireSharedResourceLock(
       addWaitEdge(taskId, b.taskId);
       const dl = detectDeadlock(taskId, b.taskId);
       if (dl) {
-        removeWaitEdges(taskId);
+        removeOutgoingWaitEdges(taskId);
         recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
         return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: dl };
       }
     }
     if (Date.now() - t0 >= waitMs) {
-      removeWaitEdges(taskId);
+      removeOutgoingWaitEdges(taskId);
       const waitedMs = Date.now() - t0;
       recordLockEvent({ ts: Date.now(), type: 'waitfail', resource: key, taskId, durationMs: waitedMs });
       return { ok: false, holder: r.holder, waitedMs };
@@ -454,6 +535,14 @@ export async function acquireResourceLocks(
 ): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
+  // Predictive deadlock check: if waiting on every key's current
+  // blockers would close a wait-for cycle, abort BEFORE taking any
+  // lock — no partial acquisition, no mid-transaction deadlock victim.
+  const predicted = predictLockDeadlock(unique.map((key) => ({ key, mode: 'write' as const })), taskId, agentId, priority);
+  if (predicted) {
+    recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: unique[0] || '*', taskId });
+    return { ok: false, acquired: [], waitedMs: Date.now() - t0, deadlock: predicted };
+  }
   const held: string[] = [];
   for (const key of unique) {
     const remaining = waitMs - (Date.now() - t0);

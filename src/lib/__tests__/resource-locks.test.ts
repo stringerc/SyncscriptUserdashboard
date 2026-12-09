@@ -14,6 +14,7 @@ import {
   heldResourceLocks,
   resourceWaitGraph,
   lockTelemetry,
+  predictLockDeadlock,
 } from '../cortex-agents/resource-locks';
 import { taskLockPriority } from '../cortex-agents/workers-shared';
 
@@ -359,6 +360,39 @@ describe('resource-locks', () => {
     const writer = await writerP;
     expect(writer.ok).toBe(true); // proceeds once the barging reader releases
     releaseResourceLock(key, 'queued-writer');
+  });
+
+  it('predictive deadlock: multi-key acquire sees the cycle before taking any lock', async () => {
+    const k1 = 'file:/pred/k1.md', k2 = 'file:/pred/k2.md', k3 = 'file:/pred/k3.md';
+    // We hold k3; task A holds k1 and is waiting on k3 (edge A→us exists).
+    tryAcquireResourceLock(k3, 'us', 'builder');
+    tryAcquireResourceLock(k1, 'A', 'builder');
+    const aWait = acquireResourceLock(k3, 'A', 'builder', 3_000);
+    await new Promise((r) => setTimeout(r, 50)); // let A register its wait edge
+    // Acquiring {k1,k2} would make us wait on A — who waits on us. Predict it.
+    const dl = predictLockDeadlock([{ key: k1, mode: 'write' }, { key: k2, mode: 'write' }], 'us', 'builder', 1);
+    expect(dl).not.toBeNull();
+    expect(dl!.cycle).toContain('us');
+    expect(dl!.cycle).toContain('A');
+    // The transaction API refuses up front — no partial acquisition.
+    const tx = await acquireResourceLocks([k1, k2], 'us', 'builder', 500);
+    expect(tx.ok).toBe(false);
+    expect(tx.deadlock).not.toBeNull();
+    expect(tx.acquired).toEqual([]);
+    // Cleanup: release k3 → A proceeds → release A's locks.
+    releaseResourceLock(k3, 'us');
+    const aRes = await aWait;
+    expect(aRes.ok).toBe(true);
+    releaseResourceLock(k3, 'A');
+    releaseResourceLock(k1, 'A');
+  });
+
+  it('predictive deadlock: clean wait sets predict no cycle', () => {
+    const k1 = 'file:/pred2/k1.md', k2 = 'file:/pred2/k2.md';
+    tryAcquireResourceLock(k1, 'holder', 'builder');
+    const dl = predictLockDeadlock([{ key: k1, mode: 'write' }, { key: k2, mode: 'write' }], 'us', 'builder', 1);
+    expect(dl).toBeNull(); // holder waits on nothing — no cycle possible
+    releaseResourceLock(k1, 'holder');
   });
 
   it('priority: taskLockPriority maps dispatch priority to 0-3', () => {

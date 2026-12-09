@@ -21,6 +21,12 @@ export interface FleetIntent {
   summary: string;
   keywords: string[];
   paths: string[];
+  /** Declared lock priority 0-3 from the task's dispatch input. */
+  priority: number;
+  /** Inherited boost: max priority among overlapping higher-priority
+   *  intents — dependent lower-priority work speeds up so urgent
+   *  intents aren't stuck behind it (priority inheritance, round 13). */
+  boost: number;
   startedAt: number;
   ts: number; // last heartbeat
 }
@@ -45,6 +51,36 @@ function prune() {
   }
 }
 
+/** Two intents are "dependent" when they share a file path or keyword —
+ *  the overlap that makes one's stall the other's problem. */
+function intentsOverlap(a: FleetIntent, b: FleetIntent): boolean {
+  if (a.paths.some((p) => b.paths.includes(p))) return true;
+  const bk = new Set(b.keywords.map((k) => k.toLowerCase()));
+  return a.keywords.some((k) => bk.has(k.toLowerCase()));
+}
+
+/** Recompute inherited boosts across the live set: any intent
+ *  overlapping a higher-priority intent inherits its priority as a
+ *  boost (capped at 3). Resets first so boosts decay when overlap or
+ *  the urgent intent disappears. O(n²) but n ≤ INTENT_MAX. */
+function recomputeIntentBoosts() {
+  const all = [...intents.values()];
+  for (const i of all) i.boost = 0;
+  for (const hi of all) {
+    if (hi.priority <= 1) continue; // only high/urgent intents lift others
+    for (const lo of all) {
+      if (lo === hi || lo.priority >= hi.priority) continue;
+      if (intentsOverlap(hi, lo)) lo.boost = Math.max(lo.boost, hi.priority);
+    }
+  }
+}
+
+/** Effective lock priority for a task: declared priority lifted by any
+ *  inherited boost from overlapping urgent intents. */
+export function fleetIntentBoost(taskId: string): number {
+  return intents.get(taskId)?.boost || 0;
+}
+
 /** Broadcast (or refresh) this task's intent. Upserts by taskId. */
 export function registerFleetIntent(intent: {
   taskId: string;
@@ -53,6 +89,7 @@ export function registerFleetIntent(intent: {
   summary: string;
   keywords?: string[];
   paths?: string[];
+  priority?: number;
 }): void {
   prune();
   const now = Date.now();
@@ -64,21 +101,26 @@ export function registerFleetIntent(intent: {
     summary: intent.summary.slice(0, 160),
     keywords: [...new Set([...(prev?.keywords || []), ...(intent.keywords || [])])].slice(0, MAX_KEYWORDS),
     paths: [...new Set([...(prev?.paths || []), ...(intent.paths || [])])].slice(0, MAX_PATHS),
+    priority: intent.priority ?? prev?.priority ?? 1,
+    boost: prev?.boost || 0,
     startedAt: prev?.startedAt || now,
     ts: now,
   });
+  recomputeIntentBoosts();
 }
 
 /** Refresh liveness; optionally merge newly-touched paths/keywords. */
 export function heartbeatFleetIntent(
   taskId: string,
-  patch?: { keywords?: string[]; paths?: string[] },
+  patch?: { keywords?: string[]; paths?: string[]; priority?: number },
 ): void {
   const i = intents.get(taskId);
   if (!i) return;
   i.ts = Date.now();
+  if (patch?.priority != null) i.priority = patch.priority;
   if (patch?.keywords) i.keywords = [...new Set([...i.keywords, ...patch.keywords])].slice(0, MAX_KEYWORDS);
   if (patch?.paths) i.paths = [...new Set([...i.paths, ...patch.paths])].slice(0, MAX_PATHS);
+  recomputeIntentBoosts();
 }
 
 /** Record file paths a task is touching (from lock keys like `file:/x`). */
@@ -89,6 +131,7 @@ export function noteFleetIntentPaths(taskId: string, lockKeys: string[]): void {
 
 export function clearFleetIntent(taskId: string): void {
   intents.delete(taskId);
+  recomputeIntentBoosts();
 }
 
 /** Live intents, freshest first. */

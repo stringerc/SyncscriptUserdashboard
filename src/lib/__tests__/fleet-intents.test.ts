@@ -8,7 +8,9 @@ import {
   relatedFleetIntents,
   fleetIntentPulseBlock,
   intentKeywords,
+  fleetIntentBoost,
 } from '../cortex-agents/fleet-intents';
+import { effectiveTaskLockPriority, taskLockPriority } from '../cortex-agents/workers-shared';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -86,5 +88,39 @@ describe('fleet-intents', () => {
     expect(kw).toContain('login-flow');
     expect(kw).not.toContain('the');
     expect(kw.length).toBeLessThanOrEqual(40);
+  });
+
+  it('priority inheritance: overlapping urgent intent boosts dependent lower-priority intent', () => {
+    registerFleetIntent({ taskId: 'low', agentId: 'builder', kind: 'build', summary: 'refactor auth', keywords: ['auth'], paths: ['/repo/src/auth.ts'], priority: 1 });
+    expect(fleetIntentBoost('low')).toBe(0);
+    registerFleetIntent({ taskId: 'high', agentId: 'sentinel', kind: 'verify', summary: 'urgent auth audit', keywords: ['auth'], paths: ['/repo/src/auth.ts'], priority: 3 });
+    expect(fleetIntentBoost('low')).toBe(3); // overlap → inherits urgent priority
+    expect(fleetIntentBoost('high')).toBe(0); // top of chain, nothing to inherit
+    // effective lock priority reflects the boost (declared side comes
+    // from task input — same source registerFleetIntent reads)
+    expect(effectiveTaskLockPriority({ id: 'low', input: {} })).toBe(3);
+    expect(effectiveTaskLockPriority({ id: 'high', input: { priority: 'urgent' } })).toBe(3);
+  });
+
+  it('priority inheritance: non-overlapping intents do not boost', () => {
+    registerFleetIntent({ taskId: 'low', agentId: 'builder', kind: 'build', summary: 'docs work', keywords: ['docs'], paths: ['/repo/docs'], priority: 1 });
+    registerFleetIntent({ taskId: 'high', agentId: 'sentinel', kind: 'verify', summary: 'urgent auth audit', keywords: ['auth'], paths: ['/repo/src/auth.ts'], priority: 3 });
+    expect(fleetIntentBoost('low')).toBe(0);
+    expect(effectiveTaskLockPriority({ id: 'low', input: {} })).toBe(1);
+  });
+
+  it('priority inheritance: boost decays when the urgent intent clears', () => {
+    registerFleetIntent({ taskId: 'low', agentId: 'builder', kind: 'build', summary: 'refactor auth', keywords: ['auth'], priority: 1 });
+    registerFleetIntent({ taskId: 'high', agentId: 'sentinel', kind: 'verify', summary: 'urgent auth audit', keywords: ['auth'], priority: 3 });
+    expect(fleetIntentBoost('low')).toBe(3);
+    clearFleetIntent('high');
+    expect(fleetIntentBoost('low')).toBe(0);
+    expect(effectiveTaskLockPriority({ id: 'low', input: {} })).toBe(1);
+  });
+
+  it('effectiveTaskLockPriority: declared urgent beats boost math', () => {
+    expect(effectiveTaskLockPriority({ id: 'x', input: { priority: 'urgent' } })).toBe(3);
+    expect(effectiveTaskLockPriority({ id: 'x', input: { priority: 'low' } })).toBe(0);
+    expect(taskLockPriority({ input: { priority: 'high' } })).toBe(2);
   });
 });

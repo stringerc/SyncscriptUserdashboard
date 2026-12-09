@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { fleetIntentBoost } from './fleet-intents';
 
 // ── Per-agent memory (spawned agents only) ────────────────────────
 // JSONL journal at .cortex-runtime/agent-memory/<agentId>.jsonl — the
@@ -160,6 +161,14 @@ export function taskLockPriority(task: { input?: Record<string, unknown> } | und
   if (p === 'high') return 2;
   if (p === 'low' || p === 'background') return 0;
   return 1;
+}
+
+/** Effective priority = declared priority lifted by any boost inherited
+ *  through the fleet-intent gossip layer (an overlapping urgent intent
+ *  raises this task's lock priority so dependent work unblocks faster). */
+export function effectiveTaskLockPriority(task: { id?: string; input?: Record<string, unknown> } | undefined): number {
+  const boost = task?.id ? fleetIntentBoost(task.id) : 0;
+  return Math.max(taskLockPriority(task), boost);
 }
 
 /** Tools whose execution mutates a filesystem artifact — they must hold a

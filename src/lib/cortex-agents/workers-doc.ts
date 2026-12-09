@@ -16,9 +16,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
-import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys, taskLockPriority } from './workers-shared';
+import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys, taskLockPriority, effectiveTaskLockPriority } from './workers-shared';
 import { registerFleetIntent, noteFleetIntentPaths, clearFleetIntent, startFleetIntentHeartbeat, intentKeywords, fleetIntentPulseBlock } from './fleet-intents';
-import { acquireResourceLock, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
+import { acquireResourceLock, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat, predictLockDeadlock } from './resource-locks';
 import {
   verifyClaims,
   mergeEntailmentVerdicts,
@@ -98,6 +98,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     summary: instruction,
     keywords: intentKw,
     paths: [path.resolve(outputPath)],
+    priority: taskLockPriority(ctx.task),
   });
   const stopIntentHb = startFleetIntentHeartbeat(ctx.task.id);
   const endIntent = () => { stopIntentHb(); clearFleetIntent(ctx.task.id); };
@@ -164,8 +165,15 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       return path.isAbsolute(expanded) ? expanded : path.resolve(workspace || process.cwd(), expanded);
     });
     const heldShared: string[] = [];
+    // Predictive deadlock check — scribe gather reads take shared leases
+    // per step; foresee a wait-for cycle before holding any of them.
+    const predictedDl = predictLockDeadlock(
+      readKeys.map((k) => ({ key: k, mode: 'read' as const })),
+      ctx.task.id, ctx.task.agentId || 'builder', effectiveTaskLockPriority(ctx.task),
+    );
+    if (predictedDl) { readsFailed++; return; }
     for (const k of readKeys) {
-      const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId || 'builder', 15_000, taskLockPriority(ctx.task));
+      const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId || 'builder', 15_000, effectiveTaskLockPriority(ctx.task));
       if (!r.ok) { readsFailed++; return; }
       heldShared.push(k);
     }
@@ -623,7 +631,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   // task can't interleave a write to the same deliverable (resource-locks.ts).
   ctx.progress(0.85);
   const writeLockKey = `file:${path.resolve(outputPath)}`;
-  const writeLock = await acquireResourceLock(writeLockKey, ctx.task.id, ctx.task.agentId || 'builder', 30_000, taskLockPriority(ctx.task));
+  const writeLock = await acquireResourceLock(writeLockKey, ctx.task.id, ctx.task.agentId || 'builder', 30_000, effectiveTaskLockPriority(ctx.task));
   noteFleetIntentPaths(ctx.task.id, [writeLockKey]);
   if (!writeLock.ok) {
     const dl = writeLock.deadlock ? ` — DEADLOCK cycle: ${writeLock.deadlock.cycle.join(' → ')}` : '';
