@@ -36,6 +36,11 @@ const MIN_APPLY_MS = 1_000;                // sub-second plans proceed immediate
 // so they don't fragment deep work — Cortex's "meeting creep" wish.
 const FOCUS_THRESHOLD = 0.7;
 const FOCUS_SHIELD_MAX_MS = 90_000;
+// Predictive saturation: when the learned hour-of-day ledger says a
+// peak is landing within this lead window, interrupt shielding engages
+// EARLY (lower effective threshold) — decline/shift before the crest.
+const FOCUS_FORECAST_LEAD_MIN = 180;
+const PEAK_SATURATION = 0.75;
 const INTERRUPT_KINDS = new Set(['message_flush', 'idle_reflect', 'group_speak', 'peer_verdict']);
 
 export interface DispatchPlan {
@@ -50,17 +55,60 @@ export interface FleetPressure {
   queued: number;
 }
 
+function saturationParts(p: FleetPressure) {
+  const utilise = p.capacity > 0 ? Math.min(1, p.running / p.capacity) : 0;
+  const intentLoad = Math.min(1, activeFleetIntents(undefined, 50).length / 8);
+  const contention = fleetContentionProfile().currentScore;
+  return { utilise, intentLoad, contention };
+}
+
 /** 0..1 saturation: utilization dominates, live intents and lock
  *  contention contribute. This is the fleet's "energy" signal. */
 export function fleetSaturation(p: FleetPressure): number {
-  const util = p.capacity > 0 ? Math.min(1, p.running / p.capacity) : 0;
-  const intentLoad = Math.min(1, activeFleetIntents(undefined, 50).length / 8);
-  const contention = fleetContentionProfile().currentScore;
-  return Math.min(1, 0.55 * util + 0.3 * intentLoad + 0.15 * contention);
+  const c = saturationParts(p);
+  return Math.min(1, 0.55 * c.utilise + 0.3 * c.intentLoad + 0.15 * c.contention);
+}
+
+export interface SaturationForecast {
+  /** Predicted saturation 15min / 60min out (hour-of-day ledger). */
+  in15m: number;
+  in60m: number;
+  /** Minutes until the next predicted peak (sat ≥0.75), ≤12h scan;
+   *  null when the ledger lacks history or no peak is coming. */
+  peakEtaMin: number | null;
+}
+
+/** Predictive saturation — forecast where the fleet's energy is
+ *  heading BEFORE it gets there. Utilization and intent load are held
+ *  at current levels (arrivals are unknowable); the contention
+ *  component is projected from the learned hour-of-day ledger. When
+ *  the ledger is 'low' confidence the forecast degrades to "now" —
+ *  honest, never invented. */
+export function forecastSaturation(fleet: FleetPressure): SaturationForecast {
+  const { utilise, intentLoad } = saturationParts(fleet);
+  const prof = fleetContentionProfile();
+  const hourly = prof.hourlyAvg;
+  const contentionAt = (ts: number) =>
+    hourly ? hourly[new Date(ts).getUTCHours()] ?? 0 : prof.currentScore;
+  const satAt = (c: number) => Math.min(1, 0.55 * utilise + 0.3 * intentLoad + 0.15 * c);
+  const now = Date.now();
+  const in15m = satAt(contentionAt(now + 15 * 60_000));
+  const in60m = satAt(contentionAt(now + 60 * 60_000));
+  let peakEtaMin: number | null = null;
+  if (hourly) {
+    const nextBoundary = Math.ceil(now / 3_600_000) * 3_600_000;
+    for (let i = 0; i < 12; i++) {
+      const t = nextBoundary + i * 3_600_000;
+      if (satAt(contentionAt(t)) >= PEAK_SATURATION) { peakEtaMin = Math.round((t - now) / 60_000); break; }
+    }
+  }
+  const r3 = (n: number) => Math.round(n * 1000) / 1000;
+  return { in15m: r3(in15m), in60m: r3(in60m), peakEtaMin };
 }
 
 export interface FleetFocus {
   saturation: number;
+  forecast: SaturationForecast;
   level: 'calm' | 'busy' | 'peak';
   running: number;
   capacity: number;
@@ -75,6 +123,7 @@ export function fleetFocusSnapshot(p: FleetPressure): FleetFocus {
   const prof = fleetContentionProfile();
   return {
     saturation: Math.round(saturation * 1000) / 1000,
+    forecast: forecastSaturation(p),
     level: saturation >= 0.75 ? 'peak' : saturation >= FOCUS_THRESHOLD ? 'busy' : 'calm',
     running: p.running,
     capacity: p.capacity,
@@ -129,9 +178,15 @@ export function planTaskDispatch(task: {
   //    deep work. Bounded yield, never a lock-layer concern.
   if (fleet && INTERRUPT_KINDS.has(task.kind || '')) {
     const sat = fleetSaturation(fleet);
-    if (sat >= FOCUS_THRESHOLD) {
-      delayMs = Math.round(((sat - FOCUS_THRESHOLD) / (1 - FOCUS_THRESHOLD)) * FOCUS_SHIELD_MAX_MS);
-      reasons.push('focus-shield');
+    // Predictive: a learned peak landing within the lead window drops
+    // the shield threshold so interrupts are declined/shifted BEFORE
+    // the crest — not after the fleet is already saturated.
+    const fc = forecastSaturation(fleet);
+    const early = fc.peakEtaMin != null && fc.peakEtaMin <= FOCUS_FORECAST_LEAD_MIN;
+    const threshold = early ? FOCUS_THRESHOLD - 0.2 : FOCUS_THRESHOLD;
+    if (sat >= threshold) {
+      delayMs = Math.round(((sat - threshold) / (1 - threshold)) * FOCUS_SHIELD_MAX_MS);
+      reasons.push(sat < FOCUS_THRESHOLD ? 'focus-forecast' : 'focus-shield');
     }
   }
 

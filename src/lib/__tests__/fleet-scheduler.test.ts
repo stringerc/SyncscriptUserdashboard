@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { planTaskDispatch, fleetFocusSnapshot } from '../cortex-agents/fleet-scheduler';
+import { planTaskDispatch, fleetFocusSnapshot, forecastSaturation } from '../cortex-agents/fleet-scheduler';
 import { registerFleetIntent, clearFleetIntent } from '../cortex-agents/fleet-intents';
 import { recordLockEvent } from '../cortex-agents/resource-locks';
 
@@ -48,6 +48,45 @@ describe('fleet-scheduler — proactive energy rescheduling', () => {
     });
     const plan = planTaskDispatch(task([P('a'), P('b')])); // shares only P('a')
     expect(plan.reasons.some((r) => r.startsWith('intent-yield:'))).toBe(false);
+  });
+
+  it('predictive saturation: forecast sees the peak coming and shields interrupts early', () => {
+    // Seed 2 days of hourly contention — even UTC hours heavy, odd light.
+    // A peak boundary then lands within ~2h at ANY wall-clock time, so
+    // the assertions are deterministic. All seed timestamps are >24h
+    // old: they feed the durable hour buckets but never the live
+    // currentScore window.
+    const day = 86_400_000, hour = 3_600_000;
+    const todayMidnight = Math.floor(Date.now() / day) * day;
+    for (const back of [1, 2]) {
+      for (let h = 0; h < 24; h++) {
+        const ts = todayMidnight - back * day + h * hour;
+        const n = h % 2 === 0 ? 15 : 1;
+        for (let i = 0; i < n; i++) {
+          recordLockEvent({ ts, type: 'waitfail', resource: `file:${P('seed')}`, taskId: `seed-${h}` });
+        }
+      }
+    }
+    // Two live intents lift the utilization/intent components so the
+    // projected even-hour saturation crosses the 0.75 peak line.
+    registerFleetIntent({ taskId: 'fcA', agentId: 'a', kind: 'k', summary: 's', paths: [`/fc-${RUN}-a.md`], priority: 1 });
+    registerFleetIntent({ taskId: 'fcB', agentId: 'a', kind: 'k', summary: 's', paths: [`/fc-${RUN}-b.md`], priority: 1 });
+    try {
+      const fleet = { running: 4, capacity: 4, queued: 0 };
+      const fc = forecastSaturation(fleet);
+      expect(fc.in15m).toBeGreaterThanOrEqual(0);
+      expect(fc.in15m).toBeLessThanOrEqual(1);
+      expect(fc.peakEtaMin).not.toBeNull();
+      expect(fc.peakEtaMin!).toBeLessThanOrEqual(180);
+      // satNow ≈ 0.625 — below the reactive 0.7 threshold but inside the
+      // forecast lead window → the interrupt is shielded EARLY.
+      const plan = planTaskDispatch({ id: 'mf', kind: 'message_flush', input: {} }, fleet);
+      expect(plan.delayMs).toBeGreaterThan(0);
+      expect(plan.reasons).toContain('focus-forecast');
+    } finally {
+      clearFleetIntent('fcA');
+      clearFleetIntent('fcB');
+    }
   });
 
   it('learned contention shifts file work out of measured pressure', () => {

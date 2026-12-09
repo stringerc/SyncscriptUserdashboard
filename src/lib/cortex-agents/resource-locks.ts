@@ -291,6 +291,9 @@ export interface ContentionProfile {
   peakHours: number[];
   /** UTC hours historically calm. */
   troughHours: number[];
+  /** Normalized 0..1 average pressure per UTC hour (24 entries) — the
+   *  forecast input. Null until the ledger has enough history. */
+  hourlyAvg: number[] | null;
   /** 'low' until the ledger spans ≥2 distinct days. */
   confidence: 'low' | 'medium' | 'high';
 }
@@ -319,13 +322,16 @@ export function fleetContentionProfile(): ContentionProfile {
   const confidence: ContentionProfile['confidence'] =
     allDays.size >= 7 ? 'high' : allDays.size >= 2 ? 'medium' : 'low';
   if (confidence === 'low' || byHour.size < 4) {
-    return { currentScore, peakHours: [], troughHours: [], confidence };
+    return { currentScore, peakHours: [], troughHours: [], hourlyAvg: null, confidence };
   }
   const avgs = [...byHour.entries()].map(([h, b]) => ({ h, avg: b.score / Math.max(1, b.days.size), days: b.days.size }));
   const mean = avgs.reduce((s, a) => s + a.avg, 0) / avgs.length;
   const peakHours = avgs.filter((a) => a.days >= 2 && a.avg > mean * 1.3).map((a) => a.h).sort((x, y) => x - y);
   const troughHours = avgs.filter((a) => a.days >= 2 && a.avg < mean * 0.7).map((a) => a.h).sort((x, y) => x - y);
-  return { currentScore, peakHours, troughHours, confidence };
+  const maxAvg = Math.max(...avgs.map((a) => a.avg), 0.0001);
+  const hourlyAvg = new Array<number>(24).fill(0);
+  for (const a of avgs) hourlyAvg[a.h] = Math.round((a.avg / maxAvg) * 1000) / 1000;
+  return { currentScore, peakHours, troughHours, hourlyAvg, confidence };
 }
 
 // Wait-for graph: waiter taskId → set of holder taskIds it's blocked on.
