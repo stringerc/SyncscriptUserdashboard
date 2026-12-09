@@ -71,6 +71,9 @@ export interface AgentTask {
   error?: string;
   /** Post-completion venture-asset verification note (scoped tasks only). */
   assetCheck?: string;
+  /** Live resource conflicts detected at pump time (resource-conflicts.ts).
+   *  hard=true means a write∩write overlap — the task held in queue. */
+  conflicts?: { taskId: string; agentId: string; kind: string; hard: boolean; shared: string[] }[];
   telemetry?: TaskTelemetry;
   createdAt: number;
   startedAt?: number;
@@ -170,6 +173,7 @@ export type AgentEvent =
   | { type: 'agent.status'; agentId: AgentId; status: AgentStatus; at: number }
   | { type: 'task.transition'; task: AgentTask; at: number }
   | { type: 'task.progress'; taskId: string; progress: number; at: number }
+  | { type: 'task.conflict'; taskId: string; conflicts: { taskId: string; agentId: string; kind: string; hard: boolean; shared: string[] }[]; at: number }
   | { type: 'model.health'; model: ModelHealth; at: number }
   | { type: 'model.discovered'; model: ModelHealth; at: number }
   | { type: 'matrix.changed'; tier: RouteTier; candidates: string[]; at: number }

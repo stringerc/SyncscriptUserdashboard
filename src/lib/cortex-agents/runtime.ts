@@ -22,6 +22,7 @@ import { ambientBlock } from './signals';
 import './verification'; // registers the verdict.request vote hook on the message bus
 import { extractVerifyRequests } from './verification';
 import { selectPolicy } from './learning';
+import { extractTaskResources, findTaskConflicts, conflictAdvisoryBlock, type TaskResources } from './resource-conflicts';
 import { isValidVenture, listVentures } from '../cortex-ventures';
 import { tickPlans } from './plan';
 import type {
@@ -389,6 +390,11 @@ export class AgentRuntime {
   private tasks = new Map<string, AgentTask>();
   private queues = new Map<AgentId, AgentTask[]>();
   private running = new Map<string, AbortController>();
+  /** Resource footprints of in-flight tasks — conflict detection reads
+   *  this at pump time; entries die with their task. */
+  private runningResources = new Map<string, TaskResources>();
+  /** taskIds already announced as conflicted — emit once per task. */
+  private conflictNotified = new Set<string>();
   private handlers = new Map<AgentId, WorkerHandler>();
   private idleReflectHandler: WorkerHandler | null = null;
   private groupSpeakHandler: WorkerHandler | null = null;
@@ -664,6 +670,8 @@ export class AgentRuntime {
       if (i >= 0) q.splice(i, 1);
     }
     this.running.get(taskId)?.abort();
+    this.runningResources.delete(taskId);
+    this.conflictNotified.delete(taskId);
     this.transition(task, 'cancelled');
     return true;
   }
@@ -1079,12 +1087,36 @@ export class AgentRuntime {
     const handler = this.handlers.get(agentId);
     if (!agent || !queue || !handler) return;
     while (queue.length && this.activeCount(agentId) < agent.concurrency && this.running.size < GLOBAL_CONCURRENCY) {
+      // Conflict gate: peek before committing. A write∩write overlap with
+      // any in-flight task holds this task in queue (serialized, not
+      // dropped); softer overlaps stamp task.conflicts for advisory.
+      const peek = queue[0];
+      const runningList = [...this.running.keys()].map((id) => ({
+        id,
+        agentId: this.tasks.get(id)?.agentId || '',
+        kind: this.tasks.get(id)?.kind || '',
+        resources: this.runningResources.get(id) || { writes: new Set(), reads: new Set() },
+      }));
+      const conflicts = findTaskConflicts(peek, runningList);
+      if (conflicts.some((c) => c.hard)) {
+        if (!this.conflictNotified.has(peek.id)) {
+          this.conflictNotified.add(peek.id);
+          peek.conflicts = conflicts;
+          this.emit({ type: 'task.conflict', taskId: peek.id, conflicts, at: Date.now() });
+          this.persist();
+        }
+        break; // head-of-line block: later tasks in THIS queue may be
+        // conflict-free, but FIFO order is the honest contract — a jumped
+        // task would silently reorder the agent's commitments.
+      }
+      if (conflicts.length) peek.conflicts = conflicts;
       const task = queue.shift()!;
       agent.currentTaskId = task.id;
       this.setStatus(agentId, 'working');
       this.transition(task, 'running');
       const ac = new AbortController();
       this.running.set(task.id, ac);
+      this.runningResources.set(task.id, extractTaskResources(task));
       const telemetry: TaskTelemetry = { llmCalls: 0, tokensIn: 0, tokensOut: 0, llmMs: 0, toolCalls: 0, toolFailures: 0 };
       task.telemetry = telemetry;
       const ctx: AgentContext = {
@@ -1116,7 +1148,8 @@ export class AgentRuntime {
           const assetBlock = vid
             ? `VENTURE ASSETS: this task is scoped to venture "${vid}". If you produce files or deliverables (images, exports, docs, renders), save them under .cortex-runtime/venture-assets/${vid}/ — the venture console ASSETS tab lists that directory.`
             : '';
-          const injected = [dirBlock, msgBlock, wsBlock, ambBlock, assetBlock].filter(Boolean).join('\n\n');
+          const conflictBlk = task.conflicts?.length ? conflictAdvisoryBlock(task.conflicts) : '';
+          const injected = [dirBlock, msgBlock, wsBlock, ambBlock, assetBlock, conflictBlk].filter(Boolean).join('\n\n');
           const llmT0 = Date.now();
           const r = await this.llmBridge({
             ...opts,
@@ -1196,6 +1229,8 @@ export class AgentRuntime {
         })
         .finally(() => {
           this.running.delete(task.id);
+          this.runningResources.delete(task.id);
+          this.conflictNotified.delete(task.id);
           this.persist();
           // Global cap is shared across agents: a task queued behind
           // GLOBAL_CONCURRENCY only gets pumped when ITS agent finishes —
