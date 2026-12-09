@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { planTaskDispatch } from '../cortex-agents/fleet-scheduler';
+import { planTaskDispatch, fleetFocusSnapshot } from '../cortex-agents/fleet-scheduler';
 import { registerFleetIntent, clearFleetIntent } from '../cortex-agents/fleet-intents';
 import { recordLockEvent } from '../cortex-agents/resource-locks';
 
@@ -61,5 +61,36 @@ describe('fleet-scheduler — proactive energy rescheduling', () => {
     const plan = planTaskDispatch(task([P('c')], { priority: 'low' }));
     expect(plan.delayMs).toBeGreaterThanOrEqual(1_000);
     expect(plan.reasons).toContain('contention-stagger');
+  });
+
+  it('focus shield: housekeeping yields when the whole fleet is saturated', () => {
+    // 6 live intents + full utilization + residual contention → sat ≈ 0.85.
+    for (let i = 0; i < 6; i++) {
+      registerFleetIntent({ taskId: `fu${i}`, agentId: 'a', kind: 'k', summary: 's', paths: [`/fu-${RUN}-${i}.md`], priority: 1 });
+    }
+    const fleet = { running: 4, capacity: 4, queued: 3 };
+    const interrupt = planTaskDispatch({ id: 'm1', kind: 'message_flush', input: {} }, fleet);
+    expect(interrupt.delayMs).toBeGreaterThan(0);
+    expect(interrupt.reasons).toContain('focus-shield');
+    // Deep work is never shielded — it IS the work being protected.
+    const deep = planTaskDispatch(task([P('deep')]), fleet);
+    expect(deep.reasons).not.toContain('focus-shield');
+    for (let i = 0; i < 6; i++) clearFleetIntent(`fu${i}`);
+  });
+
+  it('no shield when the fleet is calm', () => {
+    const plan = planTaskDispatch({ id: 'm2', kind: 'message_flush', input: {} }, { running: 1, capacity: 4, queued: 0 });
+    expect(plan.delayMs).toBe(0);
+  });
+
+  it('fleetFocusSnapshot exposes the team energy level with components', () => {
+    for (let i = 0; i < 6; i++) {
+      registerFleetIntent({ taskId: `ff${i}`, agentId: 'a', kind: 'k', summary: 's', paths: [`/ff-${RUN}-${i}.md`], priority: 1 });
+    }
+    const f = fleetFocusSnapshot({ running: 4, capacity: 4, queued: 2 });
+    expect(f.level).toBe('peak');
+    expect(f.saturation).toBeGreaterThan(0.75);
+    expect(f.liveIntents).toBeGreaterThanOrEqual(6);
+    for (let i = 0; i < 6; i++) clearFleetIntent(`ff${i}`);
   });
 });

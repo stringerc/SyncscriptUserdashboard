@@ -31,10 +31,57 @@ const STAGGER_SCALE_MS = 20_000;           // score 1.0 → up to 20s × priorit
 const MAX_TOTAL_DELAY_MS = 10 * 60_000;    // trough-shifts never exceed 10min
 const SHIFT_HORIZON_MS = 2 * 3_600_000;    // only shift to troughs ≤2h away
 const MIN_APPLY_MS = 1_000;                // sub-second plans proceed immediately
+// Focus shield: when the whole fleet is saturated, housekeeping kinds
+// (message flushes, peer verdicts, idle reflection, group speak) yield
+// so they don't fragment deep work — Cortex's "meeting creep" wish.
+const FOCUS_THRESHOLD = 0.7;
+const FOCUS_SHIELD_MAX_MS = 90_000;
+const INTERRUPT_KINDS = new Set(['message_flush', 'idle_reflect', 'group_speak', 'peer_verdict']);
 
 export interface DispatchPlan {
   delayMs: number;
   reasons: string[];
+}
+
+/** Live fleet pressure snapshot — supplied by the runtime at pump time. */
+export interface FleetPressure {
+  running: number;
+  capacity: number;
+  queued: number;
+}
+
+/** 0..1 saturation: utilization dominates, live intents and lock
+ *  contention contribute. This is the fleet's "energy" signal. */
+export function fleetSaturation(p: FleetPressure): number {
+  const util = p.capacity > 0 ? Math.min(1, p.running / p.capacity) : 0;
+  const intentLoad = Math.min(1, activeFleetIntents(undefined, 50).length / 8);
+  const contention = fleetContentionProfile().currentScore;
+  return Math.min(1, 0.55 * util + 0.3 * intentLoad + 0.15 * contention);
+}
+
+export interface FleetFocus {
+  saturation: number;
+  level: 'calm' | 'busy' | 'peak';
+  running: number;
+  capacity: number;
+  queued: number;
+  liveIntents: number;
+  contentionScore: number;
+}
+
+/** "See when the whole team is at peak energy" — one honest snapshot. */
+export function fleetFocusSnapshot(p: FleetPressure): FleetFocus {
+  const saturation = fleetSaturation(p);
+  const prof = fleetContentionProfile();
+  return {
+    saturation: Math.round(saturation * 1000) / 1000,
+    level: saturation >= 0.75 ? 'peak' : saturation >= FOCUS_THRESHOLD ? 'busy' : 'calm',
+    running: p.running,
+    capacity: p.capacity,
+    queued: p.queued,
+    liveIntents: activeFleetIntents(undefined, 50).length,
+    contentionScore: prof.currentScore,
+  };
 }
 
 function collectTaskPaths(input: Record<string, unknown> | undefined): string[] {
@@ -70,17 +117,33 @@ export function planTaskDispatch(task: {
   id: string;
   kind?: string;
   input?: Record<string, unknown>;
-}): DispatchPlan {
+}, fleet?: FleetPressure): DispatchPlan {
   const input = task.input || {};
   const priority = taskLockPriority({ input });
   const reasons: string[] = [];
   let delayMs = 0;
 
+  // 0. Focus shield — runs BEFORE the pathless bypass: housekeeping
+  //    kinds carry no file paths by design, but during fleet-wide peak
+  //    saturation they are exactly the "meeting creep" that fragments
+  //    deep work. Bounded yield, never a lock-layer concern.
+  if (fleet && INTERRUPT_KINDS.has(task.kind || '')) {
+    const sat = fleetSaturation(fleet);
+    if (sat >= FOCUS_THRESHOLD) {
+      delayMs = Math.round(((sat - FOCUS_THRESHOLD) / (1 - FOCUS_THRESHOLD)) * FOCUS_SHIELD_MAX_MS);
+      reasons.push('focus-shield');
+    }
+  }
+
   const paths = collectTaskPaths(input);
   // No declared file targets → no predicted resource conflict → no
-  // deferral. Fleet-wide contention must never add latency to
-  // interactive/pathless work; it only schedules file-touching tasks.
-  if (!paths.length) return { delayMs: 0, reasons: [] };
+  // deferral beyond the focus shield above. Fleet-wide contention must
+  // never add latency to interactive/pathless work; it only schedules
+  // file-touching tasks.
+  if (!paths.length) {
+    if (delayMs < MIN_APPLY_MS) return { delayMs: 0, reasons: [] };
+    return { delayMs: Math.min(delayMs, MAX_TOTAL_DELAY_MS), reasons };
+  }
 
   // 1. Intent yield: higher-priority live intents overlapping our
   //    declared paths on 2+ files push us back before we start.

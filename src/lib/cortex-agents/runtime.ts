@@ -1123,7 +1123,7 @@ export class AgentRuntime {
         break;
       }
       if ((peek.scheduleDeferrals || 0) < 3) {
-        const plan = planTaskDispatch(peek);
+        const plan = planTaskDispatch(peek, this.fleetPressure());
         if (plan.delayMs > 0) {
           peek.notBefore = Date.now() + plan.delayMs;
           peek.dispatchPlan = plan;
@@ -1303,6 +1303,15 @@ export class AgentRuntime {
 
   private pumpAll() {
     for (const agentId of this.queues.keys()) this.pump(agentId);
+  }
+
+  /** Live fleet pressure for the scheduler + focus snapshot: running vs
+   *  summed per-agent concurrency, plus total queued depth. */
+  fleetPressure(): { running: number; capacity: number; queued: number } {
+    let capacity = 0, queued = 0;
+    for (const a of this.agents.values()) capacity += a.concurrency || 1;
+    for (const q of this.queues.values()) queued += q.length;
+    return { running: this.running.size, capacity: capacity || GLOBAL_CONCURRENCY, queued };
   }
 
   /**
