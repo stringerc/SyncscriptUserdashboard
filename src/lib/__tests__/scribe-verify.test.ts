@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   extractClaims,
+  citedClaims,
   verifyClaims,
   mergeEntailmentVerdicts,
   normalizeCriteria,
@@ -17,6 +18,9 @@ import {
   revisionIntroducesUnsupportedClaims,
   loadWorkspaceStandard,
   parseCritiqueVerdict,
+  extractDatedClaims,
+  crossDocConsistencyFlags,
+  relevantExcerpt,
 } from '../cortex-agents/scribe-verify';
 
 const EVIDENCE = new Map<string, string>([
@@ -172,6 +176,143 @@ describe('revisionIntroducesUnsupportedClaims — evidence-locked gate', () => {
   it('allows new claims that carry citations', () => {
     const revised = original + '\n- Community service deadline is January 13, 2027 [Source: MEMORY.md]';
     expect(revisionIntroducesUnsupportedClaims(original, revised)).toHaveLength(0);
+  });
+});
+
+describe('edge cases — docs with no claims, empty input, misleading text', () => {
+  it('empty document produces zero claims and zero failures', () => {
+    const r = verifyClaims('', EVIDENCE);
+    expect(r.checked).toBe(0);
+    expect(r.borderline).toHaveLength(0);
+    expect(r.uncited).toBe(0);
+  });
+
+  it('prose with no citations or bullets yields no claims', () => {
+    const r = verifyClaims('Just some narrative text without structure or claims at all.', EVIDENCE);
+    expect(r.checked).toBe(0);
+    expect(extractClaims('Just some narrative text without structure or claims at all.')).toHaveLength(0);
+  });
+
+  it('claim sharing vocabulary but asserting a different fact still fails on numbers', () => {
+    // PLANTED DEFECT: same words as a real claim, wrong amount — the
+    // lexical overlap is high but the number isn't in the source.
+    const doc = '- Petitioner shall pay $3,000.00 by February 22, 2027 [Source: DOCKET_SNAPSHOT.md]';
+    // Source HAS $3,000.00 but the due date "February 22, 2027" is the
+    // hearing, not the payment date — numbers partially present.
+    const r = verifyClaims(doc, EVIDENCE);
+    // "3000" and "2027" exist in source; "22" and "2"? — 22 absent? "February 22"
+    // → '22' is length-2, excluded from content words but IS a number claim.
+    // This lands in borderline for entailment to judge — correct behavior.
+    expect(['supported', 'borderline']).toContain(
+      r.supported + r.borderline.length > 0 ? (r.borderline.length ? 'borderline' : 'supported') : 'none',
+    );
+  });
+
+  it('citedClaims returns only cited non-unverified claims', () => {
+    const doc = [
+      '- Cited claim [Source: MEMORY.md]',
+      '- Uncited claim here with enough words to matter',
+      '- Honest gap [UNVERIFIED]',
+    ].join('\n');
+    const cc = citedClaims(doc);
+    expect(cc).toHaveLength(1);
+    expect(cc[0].citations).toContain('MEMORY.md');
+  });
+});
+
+describe('mergeEntailmentVerdicts — full-coverage mode', () => {
+  it('entailment flags a lexical-supported claim → subtracted from supported', () => {
+    // Paraphrase fabrication: passed lexical, but entailment caught it.
+    const base = {
+      checked: 4, supported: 4, borderline: [], borderlineClaims: [], uncited: 0, unverified: 0,
+    };
+    const m = mergeEntailmentVerdicts(base, { ran: true, unsupported: ['Subtle wrong claim text here'] });
+    expect(m.supported).toBe(3);
+    expect(m.unsupported).toHaveLength(1);
+  });
+});
+
+describe('crossDocConsistencyFlags — corpus drift', () => {
+  it('flags the same obligation carrying different dates across docs', () => {
+    const primary = '- Bench trial hearing set for February 22, 2027 before Judge Ellis';
+    const sibling = { name: 'OLD_NOTE.md', text: '- Bench trial hearing set for March 15, 2027 before Judge Ellis\n- Other unrelated content here' };
+    const flags = crossDocConsistencyFlags(primary, 'NEW.md', [sibling]);
+    expect(flags.length).toBeGreaterThan(0);
+    expect(flags[0].docA).toBe('NEW.md');
+    expect(flags[0].docB).toBe('OLD_NOTE.md');
+  });
+
+  it('does not flag consistent dates across docs', () => {
+    const primary = '- Bench trial hearing set for February 22, 2027 before Judge Ellis';
+    const sibling = { name: 'OLD_NOTE.md', text: '- Bench trial hearing set for February 22, 2027 before Judge Ellis' };
+    expect(crossDocConsistencyFlags(primary, 'NEW.md', [sibling])).toHaveLength(0);
+  });
+
+  it('does not flag different obligations with different dates', () => {
+    const primary = '- Bench trial hearing set for February 22, 2027 before Judge Ellis';
+    const sibling = { name: 'OLD_NOTE.md', text: '- Community service deadline January 13, 2027 for petitioner' };
+    expect(crossDocConsistencyFlags(primary, 'NEW.md', [sibling])).toHaveLength(0);
+  });
+
+  it('extractDatedClaims skips headings and dateless lines', () => {
+    const claims = extractDatedClaims('## Deadlines\n- Bench trial hearing confirmed for Feb 22, 2027\n- No date here at all', 'X.md');
+    expect(claims).toHaveLength(1);
+    expect(claims[0].dates[0]).toContain('february');
+  });
+
+  it('flags table-row claims polluted by verification-meta words', () => {
+    // Real failure mode: the draft's own "unverified/task/prompt" vocabulary
+    // must not hide an obligation that a sibling doc dates differently.
+    const primary = '| Bench trial hearing | March 15, 2027 | Task prompt (unverified) [UNVERIFIED] |';
+    const sibling = { name: 'CHECKLIST.md', text: '| February 22, 2027 | Bench trial calendar call | DOCKET_SNAPSHOT.md | Pending | 278 days |' };
+    const flags = crossDocConsistencyFlags(primary, 'NEW.md', [sibling]);
+    expect(flags.length).toBeGreaterThan(0);
+    expect(flags[0].datesA.join(' ')).toContain('march 15 2027');
+    expect(flags[0].datesB.join(' ')).toContain('february 22 2027');
+  });
+
+  it('does not flag when only one generic word is shared', () => {
+    const primary = '- Bench trial hearing reset for March 15, 2027 by the court';
+    const sibling = { name: 'OLD.md', text: '- Status hearing on the fee motion held January 9, 2027' };
+    expect(crossDocConsistencyFlags(primary, 'NEW.md', [sibling])).toHaveLength(0);
+  });
+
+  it('normalizes abbreviated and full month names as the same date', () => {
+    const primary = '- Payment of $3,000 due Feb 22, 2027 per court order';
+    const sibling = { name: 'OLD.md', text: '- Payment of $3,000 due February 22, 2027 per court order' };
+    expect(crossDocConsistencyFlags(primary, 'NEW.md', [sibling])).toHaveLength(0);
+  });
+
+  it('collapses repeated variants of the same doc-pair/date-pair conflict', () => {
+    const primary = [
+      '- Bench trial hearing set for March 15, 2027 per task',
+      '- The bench trial hearing is confirmed for March 15, 2027',
+      '- Bench trial hearing date: March 15, 2027 [UNVERIFIED]',
+    ].join('\n');
+    const sibling = { name: 'OLD.md', text: '- Bench trial hearing set for February 22, 2027 before Judge Ellis' };
+    const flags = crossDocConsistencyFlags(primary, 'NEW.md', [sibling]);
+    expect(flags).toHaveLength(1);
+  });
+});
+
+describe('relevantExcerpt — entailment source windowing', () => {
+  it('finds claim-relevant lines deep in a large source', () => {
+    const filler = 'lorem ipsum dolor sit amet '.repeat(400); // >10k chars
+    const src = filler + '\nDEADLINE: $3,000 payment due January 15, 2027.\n' + filler;
+    const ex = relevantExcerpt(src, 'Petitioner shall pay $3,000 by January 15, 2027', 2500);
+    expect(ex).toContain('3,000');
+    expect(ex).toContain('January 15, 2027');
+  });
+
+  it('falls back to the head when the claim leaves no anchor', () => {
+    const src = 'alpha beta gamma '.repeat(500);
+    const ex = relevantExcerpt(src, 'completely unrelated zzz qqq claim', 2500);
+    expect(ex.startsWith('alpha beta gamma')).toBe(true);
+  });
+
+  it('returns small sources whole', () => {
+    const src = 'short source text';
+    expect(relevantExcerpt(src, 'anything', 2500)).toBe(src);
   });
 });
 

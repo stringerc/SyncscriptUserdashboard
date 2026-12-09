@@ -159,6 +159,51 @@ export function resolveCitationSource(citation: string, evidenceBySource: Map<st
   return '';
 }
 
+/**
+ * Relevant-window excerpt of a source for a claim. Sources run to 40KB;
+ * handing an entailment judge the head slice means deadline lines deeper
+ * in the document look "unsupported" when they're simply unseen. Anchor
+ * windows on the claim's numbers/dates first (highest-stakes tokens),
+ * then its rarest content words; fall back to the head when nothing
+ * matches — a fabricated claim leaves no anchor, which is itself signal.
+ */
+export function relevantExcerpt(sourceText: string, claimText: string, cap = 2500): string {
+  const src = String(sourceText || '');
+  if (src.length <= cap) return src;
+  const anchors: string[] = [];
+  for (const n of claimNumbers(claimText)) {
+    const norm = n.replace(/[$,%]/g, '');
+    if (norm.length >= 2) anchors.push(norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  }
+  const dateMatches = claimText.match(DATE_RE) || [];
+  for (const d of dateMatches) anchors.push(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const cw = [...contentWords(claimText)].filter((w) => w.length >= 5).slice(0, 6);
+  anchors.push(...cw.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  if (!anchors.length) return src.slice(0, cap);
+  const re = new RegExp(anchors.join('|'), 'gi');
+  const windows: { start: number; end: number; text: string }[] = [];
+  let m: RegExpExecArray | null;
+  let guard = 0;
+  while ((m = re.exec(src)) && guard++ < 40) {
+    const start = Math.max(0, m.index - 350);
+    const end = Math.min(src.length, m.index + 350);
+    if (windows.length && start <= windows[windows.length - 1].end) {
+      windows[windows.length - 1].end = end;
+      windows[windows.length - 1].text = src.slice(windows[windows.length - 1].start, end);
+    } else {
+      windows.push({ start, end, text: src.slice(start, end) });
+    }
+    if (windows.length >= 6) break;
+  }
+  if (!windows.length) return src.slice(0, cap);
+  let out = '';
+  for (const w of windows) {
+    if (out.length + w.text.length > cap) break;
+    out += (out ? '\n[…]\n' : '') + w.text;
+  }
+  return out || src.slice(0, cap);
+}
+
 export interface ClaimVerificationResult {
   checked: number;
   supported: number;
@@ -208,13 +253,167 @@ export function mergeEntailmentVerdicts(
   entailment: { ran: boolean; unsupported: string[] },
 ): { supported: number; unsupported: string[] } {
   const confirmed = new Set(entailment.unsupported.map((s) => s.trim().toLowerCase()));
+  const borderlineKeys = new Set(base.borderline.map((s) => s.trim().toLowerCase()));
   let supported = base.supported;
   const unsupported: string[] = [];
   for (const b of base.borderline) {
     if (!entailment.ran || confirmed.has(b.trim().toLowerCase())) unsupported.push(b);
     else supported++;
   }
+  // Full-coverage mode: entailment also judged lexical-supported claims.
+  // A flagged claim outside the borderline set is a paraphrase
+  // fabrication lexical scoring missed — subtract it from supported.
+  if (entailment.ran) {
+    for (const f of entailment.unsupported) {
+      const key = f.trim().toLowerCase();
+      if (borderlineKeys.has(key)) continue; // already counted above
+      unsupported.push(f);
+      if (supported > 0) supported--;
+    }
+  }
   return { supported, unsupported };
+}
+
+/** Cited, non-unverified claims — the entailment pass's full target set. */
+export function citedClaims(markdown: string): DocClaim[] {
+  return extractClaims(markdown).filter((c) => c.citations.length > 0 && !c.unverified);
+}
+
+// ── Cross-document consistency ──────────────────────────────────────
+// Corpus-level check: the same obligation must not carry different dates
+// in different workspace artifacts. Heuristic by design — dated claim
+// lines are compared by content-word similarity; report-only, never
+// blocking, because sibling docs legitimately describe different aspects.
+
+const MONTH = '(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\.?';
+const DATE_RE = new RegExp(`${MONTH}\\s+\\d{1,2},?\\s+\\d{4}|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\/\\d{1,2}\\/\\d{2,4}`, 'gi');
+
+export interface DatedClaim {
+  doc: string;
+  text: string;
+  dates: string[];
+  words: Set<string>;
+}
+
+const MONTH_ABBREV: Record<string, string> = {
+  jan: 'january', feb: 'february', mar: 'march', apr: 'april', jun: 'june',
+  jul: 'july', aug: 'august', sep: 'september', sept: 'september', oct: 'october',
+  nov: 'november', dec: 'december', may: 'may',
+};
+
+/** Normalize a date string so "Feb 22, 2027" == "February 22 2027". */
+function normalizeDate(d: string): string {
+  const cleaned = d.toLowerCase().replace(/[,./-]/g, ' ').replace(/\s+/g, ' ').trim();
+  const first = cleaned.split(' ')[0];
+  const full = MONTH_ABBREV[first] || first;
+  return [full, ...cleaned.split(' ').slice(1)].join(' ');
+}
+
+// Meta/document vocabulary — words that describe the *act of verifying*
+// rather than the obligation itself. Left in, every unverifiable claim
+// line carries "unverified/source/gathered/task" noise that destroys
+// cross-doc similarity. Domain terms (hearing, trial, custody, payment)
+// must survive; only verification-meta words are stripped.
+const DATED_META_WORDS = new Set(
+  ('unverified verified verification verify verifies source sources material materials ' +
+   'gathered gathering gather task tasks prompt description document documents doc docs ' +
+   'stated states stating state claim claims claiming including cannot cant only against ' +
+   'appears appear audit audited identified identify supported supporting support supports ' +
+   'located locate file files test testing note notes see based using use used new also ' +
+   'per via within without across into onto upon over under again further then once ' +
+   'here there when where while during before after above below out off up down').split(' '),
+);
+
+/** Content words for dated-claim matching: brackets stripped, meta words removed. */
+function datedClaimWords(line: string): Set<string> {
+  const noBrackets = line.replace(/\[[^\]]*\]/g, ' ');
+  const out = new Set<string>();
+  for (const w of contentWords(noBrackets)) {
+    if (!DATED_META_WORDS.has(w)) out.add(w);
+  }
+  return out;
+}
+
+export function extractDatedClaims(text: string, docName: string, cap = 40): DatedClaim[] {
+  const out: DatedClaim[] = [];
+  for (const line of String(text || '').split('\n')) {
+    if (out.length >= cap) break;
+    if (/^#{1,6}\s/.test(line)) continue;
+    const dates = [...new Set((line.match(DATE_RE) || []).map(normalizeDate))];
+    if (!dates.length) continue;
+    const words = datedClaimWords(line.replace(DATE_RE, ' '));
+    if (words.size < 2) continue;
+    out.push({ doc: docName, text: line.trim().slice(0, 160), dates: [...new Set(dates)], words });
+  }
+  return out;
+}
+
+/** Szymkiewicz–Simpson overlap: |A∩B| / min(|A|,|B|). Claims describing the
+ * same obligation often appear as a table row in one doc and a sentence
+ * in another — the shorter claim's words are largely contained in the
+ * longer one's, which Jaccard punishes but overlap rewards. */
+function wordOverlap(a: Set<string>, b: Set<string>): { score: number; shared: string[] } {
+  const shared: string[] = [];
+  for (const w of a) if (b.has(w)) shared.push(w);
+  const score = shared.length / Math.max(1, Math.min(a.size, b.size));
+  return { score, shared };
+}
+
+export interface CrossDocFlag {
+  claimA: string;
+  docA: string;
+  claimB: string;
+  docB: string;
+  datesA: string[];
+  datesB: string[];
+}
+
+/**
+ * Compare dated claims in `primary` against sibling workspace docs.
+ * Two claims describing the same obligation (≥2 shared content anchors,
+ * ≥50% containment of the shorter claim) but carrying disjoint date
+ * sets are flagged — "hearing Feb 22" vs
+ * "hearing March 15" across artifacts is exactly the drift that ships
+ * wrong deadlines to court.
+ */
+export function crossDocConsistencyFlags(
+  primary: string,
+  primaryName: string,
+  siblings: { name: string; text: string }[],
+): CrossDocFlag[] {
+  const primaryClaims = extractDatedClaims(primary, primaryName);
+  // Coarse key per doc-pair + date-pair: a draft repeats the same
+  // obligation across sections, and each variant would otherwise emit
+  // its own flag. Keep only the highest-overlap claim pair per conflict.
+  const best = new Map<string, { flag: CrossDocFlag; score: number }>();
+  for (const sib of siblings.slice(0, 8)) {
+    for (const sc of extractDatedClaims(sib.text, sib.name)) {
+      for (const pc of primaryClaims) {
+        const { score, shared } = wordOverlap(pc.words, sc.words);
+        // Same obligation needs ≥2 shared content anchors and majority
+        // containment of the shorter claim — one shared word ("hearing")
+        // is too generic to call two dated lines the same obligation.
+        if (shared.length < 2 || score < 0.5) continue;
+        const disjoint = !pc.dates.some((d) => sc.dates.includes(d));
+        if (!disjoint) continue;
+        const key = [pc.doc, sc.doc, [...pc.dates].sort().join(','), [...sc.dates].sort().join(',')].join('|');
+        const prev = best.get(key);
+        if (!prev || score > prev.score) {
+          best.set(key, {
+            score,
+            flag: {
+              claimA: pc.text, docA: pc.doc, datesA: pc.dates,
+              claimB: sc.text, docB: sc.doc, datesB: sc.dates,
+            },
+          });
+        }
+      }
+    }
+  }
+  return [...best.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 10)
+    .map((b) => b.flag);
 }
 
 // ── Acceptance criteria (spec-anchored conformance) ─────────────────

@@ -13,6 +13,7 @@
  * Every claim-citation and GAPS discipline lives in the draft prompt; the
  * worker itself never asserts content — it moves bytes and verifies them.
  */
+import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
 import { toolExecute, str } from './workers-shared';
@@ -20,11 +21,15 @@ import {
   verifyClaims,
   mergeEntailmentVerdicts,
   resolveCitationSource,
+  relevantExcerpt,
   normalizeCriteria,
   checkAcceptanceCriteria,
   revisionIntroducesUnsupportedClaims,
   loadWorkspaceStandard,
   parseCritiqueVerdict,
+  citedClaims,
+  claimNumbers,
+  crossDocConsistencyFlags,
 } from './scribe-verify';
 
 const MAX_READ_STEPS = 10;
@@ -109,8 +114,10 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     // literally names (AGENTS.md, MEMORY.md, …) before drafting. Better a
     // bounded read set than drafting blind and marking everything unverified.
     const named = instruction.match(/(?:\/Users\/[^\s"'`,)]+|[\w.\-/]+\.(?:md|txt|markdown))\b/g) || [];
+    const outAbs = path.resolve(outputPath);
     readSteps = [...new Set(named)]
       .filter((n) => /\.(md|txt|markdown)$/i.test(n))
+      .filter((n) => path.resolve(n.startsWith('/') ? n : path.join(workspace || process.cwd(), n)) !== outAbs)
       .slice(0, 8)
       .map((n) => ({ tool: 'read_file', args: { path: n.startsWith('/') ? n : path.join(workspace || process.cwd(), n) }, why: 'named in task instruction' }));
   }
@@ -126,11 +133,11 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   let evidenceChars = 0;
   let readsExecuted = 0;
   let readsFailed = 0;
-  for (const step of readSteps) {
+  const execReadStep = async (step: any): Promise<void> => {
     if (ctx.signal.aborted) throw new Error('cancelled');
     const out = await toolExecute(String(step.tool), step.args && typeof step.args === 'object' ? step.args : {}, 45_000, ctx.telemetry);
     readsExecuted++;
-    if (out.ok === false) { readsFailed++; continue; }
+    if (out.ok === false) { readsFailed++; return; }
     const srcPath = String((step.args as any)?.path || (step.args as any)?.file || '');
     const srcName = srcPath ? path.basename(srcPath) : `tool:${step.tool}`;
     if (srcPath) evidenceSources.push(path.basename(srcPath));
@@ -139,13 +146,35 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     // case/document evidence — feeding them to the drafter teaches it to
     // parrot the syntax. Skip sources dominated by protocol noise.
     const opHits = (text.match(/workspace_op|"op"\s*:\s*"(read|write|list)"/g) || []).length;
-    if (opHits >= 3) { readsFailed++; continue; }
+    if (opHits >= 3) { readsFailed++; return; }
     const kept = text.length > PER_SOURCE_CAP ? text.slice(0, PER_SOURCE_CAP) + '…[truncated]' : text;
-    if (evidenceChars + kept.length > TOTAL_EVIDENCE_CAP) break;
+    if (evidenceChars + kept.length > TOTAL_EVIDENCE_CAP) return;
     evidence.push(`### ${step.why || String(step.tool)}\n${kept}`);
     evidenceBySource.set(srcName, ((evidenceBySource.get(srcName) || '') + '\n' + kept).slice(0, 40_000));
     evidenceChars += kept.length;
     ctx.progress(0.05 + 0.45 * (readsExecuted / Math.max(readSteps.length, 1)));
+  };
+  for (const step of readSteps) await execReadStep(step);
+
+  // Rescue gather — the planner named files that don't exist (or named
+  // only the output file), leaving zero evidence and forcing the drafter
+  // to mark everything unverified. Before accepting a blind draft, read
+  // the workspace's canonical context anchors — the files every serious
+  // workspace keeps for exactly this purpose.
+  if (!evidenceChars && workspace) {
+    const ANCHORS = ['AGENTS.md', 'MEMORY.md', 'context.md', 'DOCKET_SNAPSHOT.md', 'CLAUDE.md', 'README.md'];
+    const outAbs2 = path.resolve(outputPath);
+    const anchors = ANCHORS
+      .map((f) => path.join(workspace, f))
+      .filter((p) => {
+        try { return fs.existsSync(p) && fs.statSync(p).isFile() && path.resolve(p) !== outAbs2; }
+        catch { return false; }
+      })
+      .slice(0, 4);
+    for (const p of anchors) {
+      if (evidenceChars >= TOTAL_EVIDENCE_CAP) break;
+      await execReadStep({ tool: 'read_file', args: { path: p }, why: 'workspace context anchor (rescue gather)' });
+    }
   }
 
   // ── Phase 2: sectioned draft — outline → per-section generation → assemble ──
@@ -155,7 +184,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   ctx.progress(0.55);
   const evidenceBlock = evidence.length
     ? `GATHERED SOURCE MATERIAL:\n${evidence.join('\n\n')}`
-    : 'No source material was gathered — work only from the task description and mark everything else as unverified in Gaps.';
+    : 'No source material was gathered — work only from the task description and mark everything else as unverified in Gaps. State the missing-evidence limitation ONCE (in Gaps or the first section); do not repeat it in every section.';
   const isProtocolNoise = (text: string): boolean => {
     const fences = text.match(/```[\s\S]*?```/g) || [];
     const fenceChars = fences.reduce((n, f) => n + f.length, 0);
@@ -166,6 +195,11 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   // real content. A section that was ONLY protocol noise counts as failed.
   const stripProtocol = (text: string): string =>
     text.replace(/```(?:workspace_op|json|tool_call|tool_use)[\s\S]*?```/gi, '').trim();
+
+  // Single-section fallback ('Document') shouldn't wrap the model's own
+  // markdown in an empty "## Document" heading.
+  const wrapSection = (title: string, b: string): string =>
+    b.startsWith('#') || title === 'Document' ? b : `## ${title}\n\n${b}`;
 
   const cleanDraft = async (messages: { role: string; content: string }[], maxTokens: number): Promise<string> => {
     let text = stripProtocol(String(await ctx.llm({ tier: 'reason', maxTokens, messages }) || ''));
@@ -200,11 +234,12 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   // Outline: small call, JSON array of section titles. Fall back to one
   // whole-document section when the planner flakes. Required sections
   // from the contract are appended so the outline can't omit them.
+  const noEvidence = evidence.length === 0;
   const outlineText = await ctx.llm({
     tier: 'fast',
     maxTokens: 600,
     messages: [
-      { role: 'system', content: `Break this document task into 3-8 Markdown sections. Output ONLY a JSON array of section titles, e.g. ["Case Posture","Deadlines","Witnesses","Gaps / not verified"].` },
+      { role: 'system', content: `Break this document task into 3-8 Markdown sections. Output ONLY a JSON array of section titles, e.g. ["Case Posture","Deadlines","Witnesses","Gaps / not verified"].${noEvidence ? ' NOTE: no source material exists for this task — keep the document SHORT (3-4 sections) and do not pad with repeated statements about missing sources.' : ''}` },
       { role: 'user', content: instruction + (acceptanceCriteria?.requiredSections?.length ? `\n\nMust include sections covering: ${acceptanceCriteria.requiredSections.join(', ')}.` : '') },
     ],
   }).catch(() => '');
@@ -212,9 +247,9 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   try {
     const m = String(outlineText || '').match(/\[[\s\S]*\]/);
     const parsed = m ? JSON.parse(m[0]) : null;
-    if (Array.isArray(parsed)) sections = parsed.map((s) => String(s)).filter(Boolean).slice(0, 8);
+    if (Array.isArray(parsed)) sections = parsed.map((s) => String(s)).filter(Boolean).slice(0, noEvidence ? 4 : 8);
   } catch { /* fall through */ }
-  if (!sections.length) sections = ['Document'];
+  if (!sections.length) sections = noEvidence ? ['Summary', 'Gaps / not verified'] : ['Document'];
 
   const sectionBodies: string[] = [];
   const sectionGaps: string[] = [];
@@ -249,7 +284,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       sectionBodies.push(`## ${sectionTitle}\n\n*(section could not be generated — see Gaps)*`);
     } else {
       // ── Critique → targeted revision (bounded: one critique, one revise) ──
-      let kept = body.startsWith('#') ? body : `## ${sectionTitle}\n\n${body}`;
+      let kept = wrapSection(sectionTitle, body);
       if (kept.length > 200) {
         try {
           critiqueStats.reviewed++;
@@ -279,7 +314,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
               },
             ], 4000).catch(() => '');
             const candidate = revised && !revised.startsWith('__SECTION_FAILED__')
-              ? (revised.startsWith('#') ? revised : `## ${sectionTitle}\n\n${revised}`)
+              ? wrapSection(sectionTitle, revised)
               : '';
             // Degenerate-revision guard: a revision less than half the
             // original length is almost always a truncated/flaked call —
@@ -409,16 +444,38 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
 
   // 5. Claim-level verification — a citation marker proves a source was
   // gathered, not that it supports the claim. Lexical scoring finds
-  // borderline claims; a bounded entailment pass judges them against the
-  // actual source text. Unsupported claims are reported, never silently
-  // shipped or silently dropped.
+  // borderline claims; the entailment pass then judges claims against the
+  // actual source text. Coverage policy:
+  //   ≤24 cited claims → judge ALL of them (closes the paraphrase hole —
+  //     lexical-passing fabrications get judged too, not just borderline).
+  //   >24 → borderline claims first, then every claim carrying numbers
+  //     or dates (highest stakes), capped at 36 claims in batches of 12.
+  // Unsupported claims are reported, never silently shipped or dropped.
   const cv = verifyClaims(content, evidenceBySource);
-  let entailment = { ran: false, unsupported: [] as string[] };
-  if (cv.borderline.length) {
-    const batch = cv.borderlineClaims.slice(0, 12);
+  const allCited = citedClaims(content);
+  const toTarget = (c: { text: string; citations: string[] }) => ({ text: c.text.slice(0, 140), citations: c.citations });
+  const targets: { text: string; citations: string[] }[] = [];
+  if (allCited.length <= 24) {
+    for (const c of allCited) targets.push(toTarget(c));
+  } else {
+    const seenT = new Set<string>();
+    for (const c of [...cv.borderlineClaims, ...allCited.filter((x) => claimNumbers(x.text).length > 0)]) {
+      const k = c.text.slice(0, 100).toLowerCase();
+      if (seenT.has(k)) continue;
+      seenT.add(k);
+      targets.push(toTarget(c));
+      if (targets.length >= 36) break;
+    }
+  }
+  const entailUnsupported: string[] = [];
+  const judgedKeys = new Set<string>();
+  let entailBatches = 0;
+  for (let b = 0; b < targets.length; b += 12) {
+    if (ctx.signal.aborted) break;
+    const batch = targets.slice(b, b + 12);
     try {
       const srcBlocks = batch.map((c, i) =>
-        `CLAIM ${i + 1}: ${c.text}\nSOURCES:\n${c.citations.map((cit) => `[${cit}]\n${resolveCitationSource(cit, evidenceBySource).slice(0, 1500) || '(source text unavailable)'}`).join('\n')}`,
+        `CLAIM ${i + 1}: ${c.text}\nSOURCES:\n${c.citations.map((cit) => `[${cit}]\n${relevantExcerpt(resolveCitationSource(cit, evidenceBySource), c.text) || '(source text unavailable)'}`).join('\n')}`,
       );
       const out = String(await ctx.llm({
         tier: 'fast',
@@ -431,10 +488,18 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       const m = out.match(/\[[\s\d,\s]*\]/);
       const idx = m ? (JSON.parse(m[0]) as number[]).filter((n) => Number.isInteger(n) && n >= 1 && n <= batch.length) : null;
       if (idx) {
-        entailment = { ran: true, unsupported: idx.map((n) => batch[n - 1].text) };
+        entailBatches++;
+        for (const t of batch) judgedKeys.add(t.text.trim().toLowerCase());
+        entailUnsupported.push(...idx.map((n) => batch[n - 1].text));
       }
-    } catch { /* entailment is best-effort — borderline stays conservative */ }
+    } catch { /* failed batch → its borderline claims stay conservative below */ }
   }
+  // Borderline claims entailment never judged stay conservatively
+  // unsupported — an unjudged claim is not a verified claim.
+  for (const b of cv.borderline) {
+    if (!judgedKeys.has(b.trim().toLowerCase())) entailUnsupported.push(b);
+  }
+  const entailment = { ran: entailBatches > 0, unsupported: entailUnsupported };
   const mergedClaims = mergeEntailmentVerdicts(cv, entailment);
   verification.claimsChecked = cv.checked;
   verification.claimsSupported = mergedClaims.supported;
@@ -442,8 +507,42 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   verification.claimsUncited = cv.uncited;
   verification.claimsUnverified = cv.unverified;
   verification.entailmentRan = entailment.ran;
+  verification.entailmentClaimsJudged = judgedKeys.size;
+  verification.entailmentTargets = targets.length;
   if (mergedClaims.unsupported.length) {
     gateNotes.push(`- Claims not supported by their cited sources: ${mergedClaims.unsupported.slice(0, 5).map((s) => `"${s.slice(0, 80)}"`).join('; ')}`);
+  }
+
+  // 6. Cross-document consistency — corpus-level drift check. The same
+  // obligation carrying different dates across workspace artifacts is
+  // exactly how wrong deadlines ship to court. Report-only: sibling docs
+  // legitimately describe different aspects, so this flags for review,
+  // never blocks the write.
+  if (workspace) {
+    try {
+      const outAbs = path.resolve(outputPath);
+      // Freshest artifacts first — readdir order is arbitrary, and the
+      // most recently maintained docs are the ones a new artifact must
+      // agree with. Cap at 8 to bound the cross-doc scan.
+      const siblings = fs.readdirSync(workspace)
+        .filter((f) => /\.md$/i.test(f) && path.resolve(workspace, f) !== outAbs && !/^OPPORTUNITIES\.json$/i.test(f))
+        .map((f) => {
+          try { return { f, m: fs.statSync(path.join(workspace, f)).mtimeMs }; }
+          catch { return { f, m: 0 }; }
+        })
+        .sort((a, b) => b.m - a.m)
+        .slice(0, 8)
+        .map(({ f }) => ({ name: f, text: fs.readFileSync(path.join(workspace, f), 'utf8').slice(0, 30_000) }))
+        .filter((s) => s.text.length > 200);
+      if (siblings.length) {
+        const xflags = crossDocConsistencyFlags(content, path.basename(outputPath), siblings);
+        verification.crossDocChecked = siblings.length;
+        verification.crossDocFlags = xflags.length;
+        for (const f of xflags.slice(0, 5)) {
+          gateNotes.push(`- Cross-doc date conflict: "${f.claimA.slice(0, 70)}" (${f.docA}: ${f.datesA.join(' / ')}) vs "${f.claimB.slice(0, 70)}" (${f.docB}: ${f.datesB.join(' / ')})`);
+        }
+      }
+    } catch { /* sibling scan is best-effort — never blocks the write */ }
   }
 
   if (gateNotes.length) {
