@@ -51,6 +51,13 @@ export interface LedgerProposal {
   snoozedUntilMs?: number;
   approvedBy?: string;
   approvedAtMs?: number;
+  /** How the client accepted: 'manual' (human tapped approve) vs 'auto'
+   *  (trust-ladder). Absent on legacy records — treat as unverified. */
+  acceptedVia?: 'manual' | 'auto';
+  /** Audit annotations applied post-hoc — e.g. 'unverified-tier2-execution'
+   *  for records from the approved-pickup shadowing window where a tier-2
+   *  proposal executed without provable human approval. */
+  auditFlags?: string[];
   decisionNote?: string;
   executionResult?: { ok: boolean; summary: string; atMs: number };
 }
@@ -144,6 +151,7 @@ function normalize(input: any): LedgerProposal | null {
     status: 'pending',
     createdAtMs: Number(input.createdAtMs) || Date.now(),
     updatedAtMs: Date.now(),
+    acceptedVia: input.acceptedVia === 'manual' || input.acceptedVia === 'auto' ? input.acceptedVia : undefined,
   };
 }
 
@@ -198,7 +206,7 @@ export function syncProposals(inputs: any[]): { upserted: number; keptDecisions:
         }
       } else if (incomingAccepted) {
         inc.status = 'approved';
-        inc.approvedBy = 'client:auto';
+        inc.approvedBy = inc.acceptedVia === 'manual' ? 'client:manual' : inc.acceptedVia === 'auto' ? 'client:auto' : 'client:unknown';
         inc.approvedAtMs = Date.now();
       }
       ledger.proposals.push(inc);
@@ -218,8 +226,10 @@ export function syncProposals(inputs: any[]): { upserted: number; keptDecisions:
       if (raw.executionResult) existing.executionResult = raw.executionResult;
     } else if (incomingAccepted && (existing.status === 'pending' || existing.status === 'snoozed')) {
       existing.status = 'approved';
-      existing.approvedBy = existing.approvedBy || 'client:auto';
+      const via = raw.acceptedVia === 'manual' ? 'client:manual' : raw.acceptedVia === 'auto' ? 'client:auto' : 'client:unknown';
+      existing.approvedBy = existing.approvedBy || via;
       existing.approvedAtMs = existing.approvedAtMs || Date.now();
+      if (raw.acceptedVia === 'manual' || raw.acceptedVia === 'auto') existing.acceptedVia = raw.acceptedVia;
     } else if (existing.status === 'pending' || existing.status === 'snoozed') {
       existing.status = 'pending';
     }

@@ -449,7 +449,9 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   //   ≤24 cited claims → judge ALL of them (closes the paraphrase hole —
   //     lexical-passing fabrications get judged too, not just borderline).
   //   >24 → borderline claims first, then every claim carrying numbers
-  //     or dates (highest stakes), capped at 36 claims in batches of 12.
+  //     or dates (highest stakes), capped at 48 claims in batches of 12.
+  //     Coverage is reported honestly — partial judging is visible, never
+  //     mistaken for full verification.
   // Unsupported claims are reported, never silently shipped or dropped.
   const cv = verifyClaims(content, evidenceBySource);
   const allCited = citedClaims(content);
@@ -464,7 +466,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       if (seenT.has(k)) continue;
       seenT.add(k);
       targets.push(toTarget(c));
-      if (targets.length >= 36) break;
+      if (targets.length >= 48) break;
     }
   }
   const entailUnsupported: string[] = [];
@@ -509,6 +511,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   verification.entailmentRan = entailment.ran;
   verification.entailmentClaimsJudged = judgedKeys.size;
   verification.entailmentTargets = targets.length;
+  verification.entailmentCoverage = allCited.length ? Math.round((judgedKeys.size / allCited.length) * 100) / 100 : 1;
   if (mergedClaims.unsupported.length) {
     gateNotes.push(`- Claims not supported by their cited sources: ${mergedClaims.unsupported.slice(0, 5).map((s) => `"${s.slice(0, 80)}"`).join('; ')}`);
   }

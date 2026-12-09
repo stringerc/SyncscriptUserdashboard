@@ -283,6 +283,21 @@ describe('crossDocConsistencyFlags — corpus drift', () => {
     expect(crossDocConsistencyFlags(primary, 'NEW.md', [sibling])).toHaveLength(0);
   });
 
+  it('does not false-flag when shared words come from a cited filename', () => {
+    // Real corpus bug: a license-suspension line citing
+    // HEARING_PREP_BENCH_TRIAL_NOV30_2026.md inherited bench/trial/hearing
+    // from the filename and false-flagged against the actual hearing claim.
+    const primary = 'The bench trial hearing is confirmed for March 15, 2027 per the task directive.';
+    const sibling = { name: 'NB.md', text: "- Dec 16, 2026 driver's-license suspension end (Spalding sentence) — `HEARING_PREP_BENCH_TRIAL_NOV30_2026.md` §4G." };
+    expect(crossDocConsistencyFlags(primary, 'NEW.md', [sibling])).toHaveLength(0);
+  });
+
+  it('still flags the true conflict after filename stripping', () => {
+    const primary = 'The bench trial hearing is confirmed for March 15, 2027 per the task directive.';
+    const sibling = { name: 'CHECKLIST.md', text: '| February 22, 2027 | Bench trial calendar call | DOCKET_SNAPSHOT.md | Pending |' };
+    expect(crossDocConsistencyFlags(primary, 'NEW.md', [sibling]).length).toBeGreaterThan(0);
+  });
+
   it('collapses repeated variants of the same doc-pair/date-pair conflict', () => {
     const primary = [
       '- Bench trial hearing set for March 15, 2027 per task',

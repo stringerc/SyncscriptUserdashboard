@@ -101,16 +101,31 @@ describe('initiative ledger', () => {
     ledger.syncProposals([prop({ id: 'acc-1', status: 'accepted' })]);
     const p = ledger.getProposal('acc-1');
     expect(p?.status).toBe('approved');
-    expect(p?.approvedBy).toBe('client:auto');
+    // No acceptedVia on legacy syncs → provenance is honestly unknown,
+    // never silently labeled auto OR manual.
+    expect(p?.approvedBy).toBe('client:unknown');
     // and it is not re-approvable
     expect(ledger.approveProposal('acc-1', 'agent:prep')).toBeNull();
   });
 
+  it('acceptedVia distinguishes manual approval from trust-ladder auto-execution', () => {
+    ledger.syncProposals([
+      prop({ id: 'man-1', status: 'accepted', acceptedVia: 'manual' }),
+      prop({ id: 'auto-1', status: 'accepted', acceptedVia: 'auto' }),
+    ]);
+    expect(ledger.getProposal('man-1')?.approvedBy).toBe('client:manual');
+    expect(ledger.getProposal('man-1')?.acceptedVia).toBe('manual');
+    expect(ledger.getProposal('auto-1')?.approvedBy).toBe('client:auto');
+    expect(ledger.getProposal('auto-1')?.acceptedVia).toBe('auto');
+  });
+
   it('isSafeAutoProposal rejects tier-2 and non-whitelisted tools', () => {
     expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'cortex_metacognition' })).toBe(true);
-    expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'cortex_search' })).toBe(true);
+    // cortex_search/cortex_govtech were phantom tool names — pruned from
+    // SAFE_AUTO_TOOLS because they exist nowhere in the dispatch layer.
+    expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'cortex_search' })).toBe(false);
     expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'read_file' })).toBe(true);
-    expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'cortex_govtech' })).toBe(true);
+    expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'cortex_govtech' })).toBe(false);
     expect(ledger.isSafeAutoProposal({ autonomyTier: 2, requiresApproval: false, suggestedTool: 'cortex_goals' })).toBe(false);
     expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: true, suggestedTool: 'cortex_goals' })).toBe(false);
     expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'gmail_send' })).toBe(false);

@@ -56,6 +56,11 @@ export interface ProactiveProposal {
   autonomyTier?: 0 | 1 | 2;
   status?: 'pending' | 'accepted' | 'dismissed' | 'snoozed' | 'executed' | 'failed';
   acceptedAt?: number;
+  /** How the proposal was accepted — 'manual' = a human tapped approve,
+   *  'auto' = trust-ladder/self-initiated. Provenance for the ledger audit
+   *  trail; without it a phantom auto-accept is indistinguishable from a
+   *  real approval. */
+  acceptedVia?: 'manual' | 'auto';
   snoozedUntil?: number;
   executionResult?: { ok: boolean; summary: string; at: number };
   source?: 'engine' | 'sensor' | 'llm' | 'voice';
@@ -829,6 +834,7 @@ export class CortexProactiveInitiativeEngine {
     const wasAccepted = p.status === 'accepted';
     p.status = 'accepted';
     p.acceptedAt = Date.now();
+    if (!wasAccepted) p.acceptedVia = opts?.auto ? 'auto' : 'manual';
     this.recordCooldown(p, 'accepted');
     if (!wasAccepted) {
       if (opts?.auto) {

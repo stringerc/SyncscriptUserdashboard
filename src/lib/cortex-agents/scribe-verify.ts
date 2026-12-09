@@ -324,11 +324,19 @@ const DATED_META_WORDS = new Set(
    'here there when where while during before after above below out off up down').split(' '),
 );
 
-/** Content words for dated-claim matching: brackets stripped, meta words removed. */
+/** Content words for dated-claim matching: citations, brackets, and
+ * provenance stripped, meta words removed. Filename references
+ * (`HEARING_PREP_BENCH_TRIAL_NOV30_2026.md`) inject the *cited doc's*
+ * vocabulary into the claim — a license-suspension line that cites the
+ * hearing notebook would otherwise "share" bench/trial/hearing and
+ * false-flag against the real hearing claim. */
 function datedClaimWords(line: string): Set<string> {
-  const noBrackets = line.replace(/\[[^\]]*\]/g, ' ');
+  const noProvenance = line
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/[\w.\-/]+\.(?:md|txt|markdown|pdf)\b/gi, ' ');
   const out = new Set<string>();
-  for (const w of contentWords(noBrackets)) {
+  for (const w of contentWords(noProvenance)) {
     if (!DATED_META_WORDS.has(w)) out.add(w);
   }
   return out;
@@ -371,7 +379,7 @@ export interface CrossDocFlag {
 /**
  * Compare dated claims in `primary` against sibling workspace docs.
  * Two claims describing the same obligation (≥2 shared content anchors,
- * ≥50% containment of the shorter claim) but carrying disjoint date
+ * ≥40% containment of the shorter claim) but carrying disjoint date
  * sets are flagged — "hearing Feb 22" vs
  * "hearing March 15" across artifacts is exactly the drift that ships
  * wrong deadlines to court.
@@ -390,10 +398,13 @@ export function crossDocConsistencyFlags(
     for (const sc of extractDatedClaims(sib.text, sib.name)) {
       for (const pc of primaryClaims) {
         const { score, shared } = wordOverlap(pc.words, sc.words);
-        // Same obligation needs ≥2 shared content anchors and majority
-        // containment of the shorter claim — one shared word ("hearing")
-        // is too generic to call two dated lines the same obligation.
-        if (shared.length < 2 || score < 0.5) continue;
+        // Same obligation needs ≥2 shared content anchors and ≥40%
+        // containment of the shorter claim — table rows vs prose describe
+        // the same deadline with different surrounding vocabulary, so a
+        // strict majority threshold loses true matches. One shared word
+        // ("hearing") is still too generic to call two dated lines the
+        // same obligation.
+        if (shared.length < 2 || score < 0.4) continue;
         const disjoint = !pc.dates.some((d) => sc.dates.includes(d));
         if (!disjoint) continue;
         const key = [pc.doc, sc.doc, [...pc.dates].sort().join(','), [...sc.dates].sort().join(',')].join('|');
