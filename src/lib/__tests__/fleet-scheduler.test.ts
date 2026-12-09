@@ -1,4 +1,16 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+
+// Hermetic contention ledger: the live dev server writes real lock
+// events into .cortex-runtime/lock-contention.json, and a burst in one
+// UTC hour can normalize hourlyAvg enough to move the forecast peak
+// outside the test's 180min assertion window. Point the ledger at a
+// tmp file BEFORE any module import so seeds fully determine the
+// hour-of-day profile. (vi.hoisted runs pre-import — no node imports.)
+vi.hoisted(() => {
+  process.env.CORTEX_LOCK_CONTENTION_FILE =
+    `${process.env.TMPDIR || '/tmp'}/lock-contention-test-${Date.now()}-${Math.random().toString(36).slice(2)}.json`;
+});
+
 import { planTaskDispatch, fleetFocusSnapshot, forecastSaturation } from '../cortex-agents/fleet-scheduler';
 import { registerFleetIntent, clearFleetIntent } from '../cortex-agents/fleet-intents';
 import { recordLockEvent } from '../cortex-agents/resource-locks';
@@ -169,6 +181,47 @@ describe('fleet-scheduler — proactive energy rescheduling', () => {
       expect(f.deepWorkQueued).toBe(2);
     } finally {
       for (let i = 0; i < 6; i++) clearFleetIntent(`fw${i}`);
+    }
+  });
+
+  it('cross-team deep work: siblings yield to a live deep-work window on overlapping paths', () => {
+    registerFleetIntent({
+      taskId: 'dwX', agentId: 'other-agent', kind: 'build', summary: 'focus',
+      paths: [P('a'), P('b')], priority: 2, deepWork: true,
+    });
+    try {
+      // A high-priority sibling overlapping both paths routes around
+      // the window — the fleet sees it, not just the owner's queue.
+      const sib = planTaskDispatch(task([P('a'), P('b')], { priority: 'high' }));
+      expect(sib.reasons.some((r) => r.startsWith('deep-work-yield:'))).toBe(true);
+      expect(sib.delayMs).toBeGreaterThan(0);
+      // Urgent work is exempt — emergencies still dispatch.
+      const urg = planTaskDispatch(task([P('a'), P('b')], { priority: 'urgent' }));
+      expect(urg.reasons.some((r) => r.startsWith('deep-work-yield:'))).toBe(false);
+      // Non-overlapping work is untouched.
+      const free = planTaskDispatch(task([P('x'), P('y')], { priority: 'high' }));
+      expect(free.reasons.some((r) => r.startsWith('deep-work-yield:'))).toBe(false);
+      // The deep-work task itself never yields to its own window.
+      const self = planTaskDispatch(
+        { id: 'dwX', kind: 'build', input: { files: [P('a'), P('b')], deepWork: true } },
+      );
+      expect(self.delayMs).toBe(0);
+    } finally {
+      clearFleetIntent('dwX');
+    }
+  });
+
+  it('a live deep-work window flips fleet posture to protect', () => {
+    registerFleetIntent({
+      taskId: 'dwY', agentId: 'a', kind: 'build', summary: 's',
+      paths: [P('d1')], priority: 2, deepWork: true,
+    });
+    try {
+      const f = fleetFocusSnapshot({ running: 1, capacity: 4, queued: 0 });
+      expect(f.deepWorkActive).toBe(1);
+      expect(f.posture).toBe('protect');
+    } finally {
+      clearFleetIntent('dwY');
     }
   });
 

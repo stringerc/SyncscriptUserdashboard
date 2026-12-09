@@ -45,7 +45,7 @@ import { runCounselPosition } from './counsel-position';
 import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
-import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, readStepLockKeys, effectiveTaskLockPriority, taskLockPriority, type TaskSpec } from './workers-shared';
+import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, readStepLockKeys, effectiveTaskLockPriority, isDeepWorkTask, taskLockPriority, type TaskSpec } from './workers-shared';
 import { acquireResourceLocks, acquireSharedResourceLocks, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
@@ -91,6 +91,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
     summary: instruction,
     keywords: intentKw,
     priority: taskLockPriority(ctx.task),
+    deepWork: isDeepWorkTask(ctx.task),
   });
   const stopIntentHb = startFleetIntentHeartbeat(ctx.task.id);
   const endIntent = () => { stopIntentHb(); clearFleetIntent(ctx.task.id); };
@@ -678,6 +679,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
       summary: instruction,
       keywords: intentKw,
       priority: taskLockPriority(ctx.task),
+      deepWork: isDeepWorkTask(ctx.task),
     });
     const stopIntentHb = startFleetIntentHeartbeat(ctx.task.id);
     const endIntent = () => { stopIntentHb(); clearFleetIntent(ctx.task.id); };

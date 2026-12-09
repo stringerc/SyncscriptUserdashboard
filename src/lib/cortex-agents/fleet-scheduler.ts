@@ -27,6 +27,9 @@ import { adaptiveThresholds } from './fleet-outcomes';
 
 const INTENT_TTL_MS = 4 * 60_000;          // mirrors fleet-intents INTENT_TTL_MS
 const INTENT_MAX_DELAY_MS = 3 * 60_000;    // never park on one intent longer
+const DEEP_WORK_YIELD_MAX_MS = 10 * 60_000;// route-around window per deferral —
+                                         // deep work runs long; the 3x
+                                         // deferral cap still bounds starvation
 const STAGGER_AT_SCORE = 0.4;              // live pressure that starts staggering
 const STAGGER_SCALE_MS = 20_000;           // score 1.0 → up to 20s × priority weight
 const MAX_TOTAL_DELAY_MS = 10 * 60_000;    // trough-shifts never exceed 10min
@@ -145,6 +148,9 @@ export interface FleetFocus {
   posture: 'protect' | 'normal';
   /** How many queued tasks declared deepWork — what we're protecting. */
   deepWorkQueued: number;
+  /** Live deep-work intents broadcasting right now — siblings in
+   *  protected focus windows the whole fleet routes around. */
+  deepWorkActive: number;
 }
 
 /** "See when the whole team is at peak energy" — one honest snapshot. */
@@ -153,9 +159,12 @@ export function fleetFocusSnapshot(p: FleetPressure): FleetFocus {
   const prof = fleetContentionProfile();
   const forecast = forecastSaturation(p);
   const th = adaptiveThresholds();
+  const live = activeFleetIntents(undefined, 50);
+  const deepWorkActive = live.filter((i) => i.deepWork).length;
   const posture =
     saturation >= th.focusThreshold ||
-    (forecast.peakEtaMin != null && forecast.peakEtaMin <= th.forecastLeadMin)
+    (forecast.peakEtaMin != null && forecast.peakEtaMin <= th.forecastLeadMin) ||
+    deepWorkActive > 0
       ? 'protect'
       : 'normal';
   return {
@@ -165,10 +174,11 @@ export function fleetFocusSnapshot(p: FleetPressure): FleetFocus {
     running: p.running,
     capacity: p.capacity,
     queued: p.queued,
-    liveIntents: activeFleetIntents(undefined, 50).length,
+    liveIntents: live.length,
     contentionScore: prof.currentScore,
     posture,
     deepWorkQueued: p.deepWorkQueued ?? 0,
+    deepWorkActive,
   };
 }
 
@@ -259,6 +269,23 @@ export function planTaskDispatch(task: {
       const d = Math.max(0, Math.min(remaining, INTENT_MAX_DELAY_MS));
       if (d > delayMs) delayMs = d;
       reasons.push(`intent-yield:${i.taskId}`);
+    }
+
+    // Deep-work yield: a sibling's live deep-work intent overlapping
+    // 2+ of our declared paths means someone's protected focus window
+    // is live — route around it fleet-wide, not just on their own
+    // queue. Urgent work (priority 3) is exempt; the lock layer still
+    // arbitrates real file conflicts at acquire time.
+    if (priority < 3) {
+      const wanted = new Set(paths);
+      for (const i of activeFleetIntents(task.id, 50)) {
+        if (!i.deepWork) continue;
+        if (i.paths.filter((p) => wanted.has(p)).length < 2) continue;
+        const remaining = i.ts + INTENT_TTL_MS - Date.now();
+        const d = Math.max(0, Math.min(remaining, DEEP_WORK_YIELD_MAX_MS));
+        if (d > delayMs) delayMs = d;
+        reasons.push(`deep-work-yield:${i.taskId}`);
+      }
     }
   }
 

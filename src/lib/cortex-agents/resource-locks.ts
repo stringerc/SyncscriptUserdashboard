@@ -245,7 +245,9 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
 // fleet learns its peak/trough hours across restarts. Raw events age
 // out of lockEvents after 30min — the hourly buckets are the durable
 // memory that makes "shift hard work to calm windows" possible.
-const CONTENTION_FILE = path.resolve(process.cwd(), '.cortex-runtime', 'lock-contention.json');
+const CONTENTION_FILE =
+  process.env.CORTEX_LOCK_CONTENTION_FILE ||
+  path.resolve(process.cwd(), '.cortex-runtime', 'lock-contention.json');
 const CONTENTION_MAX_AGE_MS = 14 * 86_400_000;
 const HOUR_BUCKETS = new Map<number, number>(); // hourStartMs → pressure weight
 let lastContentionPersist = 0;

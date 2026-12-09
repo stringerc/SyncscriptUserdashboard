@@ -23,6 +23,10 @@ export interface FleetIntent {
   paths: string[];
   /** Declared lock priority 0-3 from the task's dispatch input. */
   priority: number;
+  /** True when the task declared deepWork — the whole fleet routes
+   *  around this window: siblings' schedulers yield on overlapping
+   *  paths and the focus posture treats it as protected time. */
+  deepWork?: boolean;
   /** Inherited boost: max priority among overlapping higher-priority
    *  intents — dependent lower-priority work speeds up so urgent
    *  intents aren't stuck behind it (priority inheritance, round 13). */
@@ -99,6 +103,7 @@ export function registerFleetIntent(intent: {
   keywords?: string[];
   paths?: string[];
   priority?: number;
+  deepWork?: boolean;
 }): void {
   prune();
   const now = Date.now();
@@ -111,6 +116,7 @@ export function registerFleetIntent(intent: {
     keywords: [...new Set([...(prev?.keywords || []), ...(intent.keywords || [])])].slice(0, MAX_KEYWORDS),
     paths: [...new Set([...(prev?.paths || []), ...(intent.paths || [])])].slice(0, MAX_PATHS),
     priority: intent.priority ?? prev?.priority ?? 1,
+    deepWork: intent.deepWork ?? prev?.deepWork ?? false,
     boost: prev?.boost || 0,
     startedAt: prev?.startedAt || now,
     ts: now,

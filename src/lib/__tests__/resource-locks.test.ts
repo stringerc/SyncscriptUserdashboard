@@ -1,4 +1,13 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+
+// Hermetic contention ledger — test lock events must not pollute the
+// live fleet's hour-of-day contention profile (and vice versa).
+// (vi.hoisted runs pre-import — no node imports available inside.)
+vi.hoisted(() => {
+  process.env.CORTEX_LOCK_CONTENTION_FILE =
+    `${process.env.TMPDIR || '/tmp'}/lock-contention-test-${Date.now()}-${Math.random().toString(36).slice(2)}.json`;
+});
+
 import {
   tryAcquireResourceLock,
   tryAcquireSharedResourceLock,

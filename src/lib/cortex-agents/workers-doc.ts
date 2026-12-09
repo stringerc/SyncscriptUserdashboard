@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
-import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys, taskLockPriority, effectiveTaskLockPriority } from './workers-shared';
+import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys, isDeepWorkTask, taskLockPriority, effectiveTaskLockPriority } from './workers-shared';
 import { registerFleetIntent, noteFleetIntentPaths, clearFleetIntent, startFleetIntentHeartbeat, intentKeywords, fleetIntentPulseBlock } from './fleet-intents';
 import { acquireResourceLock, acquireSharedResourceLocks, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import {
@@ -99,6 +99,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     keywords: intentKw,
     paths: [path.resolve(outputPath)],
     priority: taskLockPriority(ctx.task),
+    deepWork: isDeepWorkTask(ctx.task),
   });
   const stopIntentHb = startFleetIntentHeartbeat(ctx.task.id);
   const endIntent = () => { stopIntentHb(); clearFleetIntent(ctx.task.id); };
