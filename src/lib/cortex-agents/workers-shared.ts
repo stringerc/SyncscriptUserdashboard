@@ -152,6 +152,16 @@ export function str(v: unknown, fallback = ''): string {
   return typeof v === 'string' && v.trim() ? v.trim() : fallback;
 }
 
+/** Lock priority 0-3 derived from task input — 'urgent' dispatches jump
+ *  queued writers/readers via priority inheritance in resource-locks. */
+export function taskLockPriority(task: { input?: Record<string, unknown> } | undefined): number {
+  const p = str(task?.input?.priority || '').toLowerCase();
+  if (p === 'urgent' || p === 'critical' || task?.input?.urgent === true) return 3;
+  if (p === 'high') return 2;
+  if (p === 'low' || p === 'background') return 0;
+  return 1;
+}
+
 /** Tools whose execution mutates a filesystem artifact — they must hold a
  *  resource lock before running (resource-locks.ts). */
 export const WRITE_STEP_TOOLS = new Set(['write_file', 'edit_file', 'patch_file']);

@@ -20,6 +20,10 @@ export interface ResourceLock {
   ts: number;
   /** Lease length captured at acquire time — adaptive per resource. */
   ttlMs: number;
+  /** Waiter/holder priority 0-3 (low/normal/high/urgent) — drives
+   *  priority inheritance: queued high-priority waiters make lower-
+   *  priority newcomers yield instead of cutting in line. */
+  priority: number;
 }
 
 const locks = new Map<string, ResourceLock>();
@@ -37,9 +41,10 @@ export interface SharedLockEntry {
   agentId: string;
   ts: number;
   ttlMs: number;
+  priority: number;
 }
 const sharedLocks = new Map<string, Map<string, SharedLockEntry>>(); // key → taskId → entry
-const waitingWriters = new Map<string, Set<string>>(); // key → taskIds queued for exclusive
+const waitingWriters = new Map<string, Map<string, number>>(); // key → taskId → priority
 
 // ── Adaptive leases ──
 // Eighth turn of the wish: telemetry feeds back into TTLs. Hot resources
@@ -73,15 +78,24 @@ function liveSharedReaders(key: string, exceptTaskId?: string): SharedLockEntry[
   return out;
 }
 
-function registerWriterWaiter(key: string, taskId: string) {
+function registerWriterWaiter(key: string, taskId: string, priority: number) {
   let s = waitingWriters.get(key);
-  if (!s) { s = new Set(); waitingWriters.set(key, s); }
-  s.add(taskId);
+  if (!s) { s = new Map(); waitingWriters.set(key, s); }
+  s.set(taskId, priority);
 }
 
 function unregisterWriterWaiter(key: string, taskId: string) {
   const s = waitingWriters.get(key);
   if (s) { s.delete(taskId); if (!s.size) waitingWriters.delete(key); }
+}
+
+/** Highest priority among OTHER tasks queued for exclusive on this key. */
+function maxQueuedWriterPriority(key: string, exceptTaskId: string): number {
+  const s = waitingWriters.get(key);
+  if (!s) return -1;
+  let max = -1;
+  for (const [tid, p] of s) if (tid !== exceptTaskId && p > max) max = p;
+  return max;
 }
 
 /** Recompute per-resource TTLs from recent events — throttled to 60s so
@@ -273,6 +287,7 @@ export function tryAcquireResourceLock(
   key: string,
   taskId: string,
   agentId: string,
+  priority = 1,
 ): { ok: boolean; holder?: ResourceLock; blockers?: { taskId: string; agentId: string }[] } {
   sweep();
   const existing = locks.get(key);
@@ -288,7 +303,17 @@ export function tryAcquireResourceLock(
     // refused (no upgrades → no upgrade deadlock). holder = first blocker.
     return { ok: false, holder: (blockers[0] || ownRead) as ResourceLock | undefined, blockers };
   }
-  locks.set(key, { taskId, agentId, ts: Date.now(), ttlMs: ttlFor(key) });
+  // Priority inheritance: a lower-priority writer yields to a higher-
+  // priority writer already queued for this key — urgent work never
+  // queues behind normal work that arrived later.
+  const queuedMax = maxQueuedWriterPriority(key, taskId);
+  if (queuedMax > priority) {
+    const blockers = [...(waitingWriters.get(key) || new Map())]
+      .filter(([t, p]) => t !== taskId && p === queuedMax)
+      .map(([t]) => ({ taskId: t, agentId: '' }));
+    return { ok: false, blockers };
+  }
+  locks.set(key, { taskId, agentId, ts: Date.now(), ttlMs: ttlFor(key), priority });
   return { ok: true };
 }
 
@@ -299,6 +324,7 @@ export function tryAcquireSharedResourceLock(
   key: string,
   taskId: string,
   agentId: string,
+  priority = 1,
 ): { ok: boolean; holder?: ResourceLock; blockers?: { taskId: string; agentId: string }[] } {
   sweep();
   const m = sharedLocks.get(key);
@@ -306,18 +332,25 @@ export function tryAcquireSharedResourceLock(
   if (isLiveShared(own)) {
     own.ts = Date.now();
     own.ttlMs = ttlFor(key);
+    own.priority = priority;
     return { ok: true }; // re-entrant reader refresh — bypasses writer preference
   }
   const w = locks.get(key);
   if (isLiveLock(w) && w.taskId !== taskId) return { ok: false, holder: w, blockers: [w] };
   const ww = waitingWriters.get(key);
   if (ww && ww.size) {
-    const blockers = [...ww].filter((t) => t !== taskId).map((t) => ({ taskId: t, agentId: '' }));
-    return { ok: false, blockers };
+    // Writer preference — but an urgent reader outranks queued normal
+    // writers and may barge; equal/lower priority queues behind them.
+    let maxW = -1;
+    for (const p of ww.values()) if (p > maxW) maxW = p;
+    if (maxW >= priority) {
+      const blockers = [...ww.keys()].filter((t) => t !== taskId && ww.get(t) === maxW).map((t) => ({ taskId: t, agentId: '' }));
+      return { ok: false, blockers };
+    }
   }
   let mm = sharedLocks.get(key);
   if (!mm) { mm = new Map(); sharedLocks.set(key, mm); }
-  mm.set(taskId, { taskId, agentId, ts: Date.now(), ttlMs: ttlFor(key) });
+  mm.set(taskId, { taskId, agentId, ts: Date.now(), ttlMs: ttlFor(key), priority });
   return { ok: true };
 }
 
@@ -331,12 +364,13 @@ export async function acquireResourceLock(
   taskId: string,
   agentId: string,
   waitMs = 15_000,
+  priority = 1,
 ): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
   const t0 = Date.now();
-  registerWriterWaiter(key, taskId); // writer preference: queue new readers behind us
+  registerWriterWaiter(key, taskId, priority); // writer preference: queue new readers behind us
   try {
     for (;;) {
-      const r = tryAcquireResourceLock(key, taskId, agentId);
+      const r = tryAcquireResourceLock(key, taskId, agentId, priority);
       if (r.ok) {
         removeWaitEdges(taskId);
         const waitedMs = Date.now() - t0;
@@ -374,10 +408,11 @@ export async function acquireSharedResourceLock(
   taskId: string,
   agentId: string,
   waitMs = 15_000,
+  priority = 1,
 ): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
   const t0 = Date.now();
   for (;;) {
-    const r = tryAcquireSharedResourceLock(key, taskId, agentId);
+    const r = tryAcquireSharedResourceLock(key, taskId, agentId, priority);
     if (r.ok) {
       removeWaitEdges(taskId);
       const waitedMs = Date.now() - t0;
@@ -415,6 +450,7 @@ export async function acquireResourceLocks(
   taskId: string,
   agentId: string,
   waitMs = 15_000,
+  priority = 1,
 ): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
@@ -425,7 +461,7 @@ export async function acquireResourceLocks(
       for (const k of held) releaseResourceLock(k, taskId);
       return { ok: false, acquired: [], waitedMs: Date.now() - t0 };
     }
-    const r = await acquireResourceLock(key, taskId, agentId, remaining);
+    const r = await acquireResourceLock(key, taskId, agentId, remaining, priority);
     if (!r.ok) {
       for (const k of held) releaseResourceLock(k, taskId);
       return { ok: false, acquired: [], holder: r.holder, waitedMs: Date.now() - t0, deadlock: r.deadlock };

@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
-import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys } from './workers-shared';
+import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys, taskLockPriority } from './workers-shared';
 import { acquireResourceLock, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import {
   verifyClaims,
@@ -150,7 +150,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     });
     const heldShared: string[] = [];
     for (const k of readKeys) {
-      const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId || 'builder', 15_000);
+      const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId || 'builder', 15_000, taskLockPriority(ctx.task));
       if (!r.ok) { readsFailed++; return; }
       heldShared.push(k);
     }
@@ -607,7 +607,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   // task can't interleave a write to the same deliverable (resource-locks.ts).
   ctx.progress(0.85);
   const writeLockKey = `file:${path.resolve(outputPath)}`;
-  const writeLock = await acquireResourceLock(writeLockKey, ctx.task.id, ctx.task.agentId || 'builder', 30_000);
+  const writeLock = await acquireResourceLock(writeLockKey, ctx.task.id, ctx.task.agentId || 'builder', 30_000, taskLockPriority(ctx.task));
   if (!writeLock.ok) {
     const dl = writeLock.deadlock ? ` — DEADLOCK cycle: ${writeLock.deadlock.cycle.join(' → ')}` : '';
     throw new Error(`scribe draft succeeded but output is locked by ${writeLock.holder?.agentId}/${writeLock.holder?.taskId}${dl} — retry the task`);

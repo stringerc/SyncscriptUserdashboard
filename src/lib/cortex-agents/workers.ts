@@ -45,7 +45,7 @@ import { runCounselPosition } from './counsel-position';
 import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
-import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, readStepLockKeys, type TaskSpec } from './workers-shared';
+import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, readStepLockKeys, taskLockPriority, type TaskSpec } from './workers-shared';
 import { acquireResourceLocks, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
@@ -156,7 +156,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
     let heldLocks: string[] = [];
     let heldShared: string[] = [];
     if (lockKeys.length) {
-      const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000);
+      const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000, taskLockPriority(ctx.task));
       if (!acq.ok) {
         // Self-healing coordination: a lock-blocked step (incl. deadlock
         // victim aborts) retries once after a pause — the cycle is broken
@@ -180,7 +180,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
       // each other but queue behind writers (and vice versa).
       let blocked: any = null;
       for (const k of sharedKeys) {
-        const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId, 15_000);
+        const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId, 15_000, taskLockPriority(ctx.task));
         if (!r.ok) { blocked = r; break; }
         heldShared.push(k);
       }
@@ -754,7 +754,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
       let heldLocks: string[] = [];
       let heldShared: string[] = [];
       if (lockKeys.length) {
-        const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000);
+        const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000, taskLockPriority(ctx.task));
         if (!acq.ok) {
           // Self-healing: lock-blocked steps (incl. deadlock victim
           // aborts) retry once after a pause — same policy as builder.
@@ -776,7 +776,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
       } else if (sharedKeys.length) {
         let blocked: any = null;
         for (const k of sharedKeys) {
-          const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId, 15_000);
+          const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId, 15_000, taskLockPriority(ctx.task));
           if (!r.ok) { blocked = r; break; }
           heldShared.push(k);
         }

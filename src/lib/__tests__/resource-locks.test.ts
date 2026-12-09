@@ -15,6 +15,7 @@ import {
   resourceWaitGraph,
   lockTelemetry,
 } from '../cortex-agents/resource-locks';
+import { taskLockPriority } from '../cortex-agents/workers-shared';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -323,5 +324,49 @@ describe('resource-locks', () => {
     expect(held.some((l) => l.key === 'file:/x/a.md' && l.taskId === 't1')).toBe(true);
     releaseResourceLock('file:/x/a.md', 't1');
     expect(heldResourceLocks().some((l) => l.key === 'file:/x/a.md')).toBe(false);
+  });
+
+  it('priority: urgent writer queued behind readers beats a later normal writer', async () => {
+    const key = 'file:/prio/a.md';
+    tryAcquireSharedResourceLock(key, 'reader', 'builder');
+    // urgent writer queues (blocked by the reader); normal writer queues too
+    const urgentP = acquireResourceLock(key, 'urgent-task', 'builder', 3_000, 3);
+    await new Promise((r) => setTimeout(r, 50)); // let it register as waiter
+    const normalP = acquireResourceLock(key, 'normal-task', 'builder', 800, 1);
+    releaseSharedResourceLock(key, 'reader');
+    const urgent = await urgentP;
+    expect(urgent.ok).toBe(true); // won the drain race via priority
+    const normal = await normalP;
+    expect(normal.ok).toBe(false); // timed out while urgent held — no cut-in
+    releaseResourceLock(key, 'urgent-task');
+  });
+
+  it('priority: urgent reader barges a queued normal writer; equal priority queues', async () => {
+    const key = 'file:/prio/b.md';
+    tryAcquireResourceLock(key, 'holder', 'builder');
+    // normal writer queues behind the held write lock
+    const writerP = acquireResourceLock(key, 'queued-writer', 'builder', 1_200, 1);
+    await new Promise((r) => setTimeout(r, 50));
+    // still blocked by the held writer regardless of reader priority
+    expect(tryAcquireSharedResourceLock(key, 'urgent-reader', 'builder', 3).ok).toBe(false);
+    releaseResourceLock(key, 'holder');
+    // now the queued normal writer is the only writer waiter — urgent
+    // reader (3) outranks it (1) and barges in
+    expect(tryAcquireSharedResourceLock(key, 'urgent-reader', 'builder', 3).ok).toBe(true);
+    // equal-priority reader still queues behind the waiting writer
+    expect(tryAcquireSharedResourceLock(key, 'normal-reader', 'builder', 1).ok).toBe(false);
+    releaseSharedResourceLock(key, 'urgent-reader');
+    const writer = await writerP;
+    expect(writer.ok).toBe(true); // proceeds once the barging reader releases
+    releaseResourceLock(key, 'queued-writer');
+  });
+
+  it('priority: taskLockPriority maps dispatch priority to 0-3', () => {
+    expect(taskLockPriority({ input: { priority: 'urgent' } })).toBe(3);
+    expect(taskLockPriority({ input: { priority: 'high' } })).toBe(2);
+    expect(taskLockPriority({ input: {} })).toBe(1);
+    expect(taskLockPriority({ input: { priority: 'low' } })).toBe(0);
+    expect(taskLockPriority({ input: { urgent: true } })).toBe(3);
+    expect(taskLockPriority(undefined)).toBe(1);
   });
 });
