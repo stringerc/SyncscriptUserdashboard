@@ -145,7 +145,7 @@ function adaptLockTTLs() {
 // Rolling window of lock transitions for dashboards/alerting: contention
 // hotspots, wait-time percentiles, renewal success, deadlock frequency.
 // Bounded ring — telemetry must never become the bottleneck it measures.
-export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield' | 'heal';
+export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield' | 'heal' | 'ordergate';
 export interface LockEvent {
   ts: number;
   type: LockEventType;
@@ -431,8 +431,9 @@ function persistLearnedOrder() {
 
 /** Record "before must be acquired before after". Weight accumulates
  *  per observation; a strictly stronger reverse rule suppresses the
- *  new one so the fleet converges instead of flip-flopping. */
-function recordLearnedOrder(before: string, after: string, weight = 1) {
+ *  new one so the fleet converges instead of flip-flopping. Exported
+ *  for migration tooling and tests. */
+export function recordLearnedOrder(before: string, after: string, weight = 1) {
   ensureOrderLoaded();
   const rev = learnedOrder.get(after)?.get(before);
   if (rev !== undefined && rev >= weight) return; // established opposite rule wins
@@ -469,11 +470,15 @@ export function learnedLockOrder(): { before: string; after: string; weight: num
   return out.sort((x, y) => x.before.localeCompare(y.before) || x.after.localeCompare(y.after));
 }
 
-/** Order a key set for acquisition: learned edges are hard constraints
- *  (topological), the tiebreak comparator handles the rest. If learned
- *  rules contradict each other on this subset, fall back to the plain
- *  tiebreak order — a wrong guess is worse than no guess. */
-export function planResourceLockOrder(keys: string[], tiebreak?: (a: string, b: string) => number): string[] {
+interface LockOrderPlan { order: string[]; conflict: boolean }
+
+/** Internal planner: learned edges are hard constraints (topological),
+ *  the tiebreak comparator handles the rest. `conflict` reports that
+ *  the learned rules contradict each other on this key subset — the
+ *  order returned is then just the tiebreak fallback, which may
+ *  violate BOTH rules. Callers that must not proceed blindly (the
+ *  acquire gate) check the flag and reject instead. */
+function planLockOrderInternal(keys: string[], tiebreak?: (a: string, b: string) => number): LockOrderPlan {
   ensureOrderLoaded();
   const set = new Set(keys);
   const tb = tiebreak || ((a: string, b: string) => a.localeCompare(b));
@@ -504,7 +509,15 @@ export function planResourceLockOrder(keys: string[], tiebreak?: (a: string, b: 
       }
     }
   }
-  return out.length === keys.length ? out : [...keys].sort(tb);
+  return { order: out.length === keys.length ? out : [...keys].sort(tb), conflict: out.length !== keys.length };
+}
+
+/** Order a key set for acquisition under learned lock-order rules.
+ *  On contradictory learned rules the tiebreak order is returned —
+ *  inspect planLockOrderInternal's conflict flag at gates that must
+ *  reject rather than guess. */
+export function planResourceLockOrder(keys: string[], tiebreak?: (a: string, b: string) => number): string[] {
+  return planLockOrderInternal(keys, tiebreak).order;
 }
 
 function sweep(): number {
@@ -794,15 +807,22 @@ export async function acquireSharedResourceLocks(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean }> {
+): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean; orderConflict?: string[] }> {
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
   const MAX_HEAL_ATTEMPTS = 2;
   const HEAL_ATTEMPT_BUDGET_MS = 4_000;
-  // Learned immunity: keys with a recorded before/after rule acquire in
-  // that order — the same collision cannot form twice.
-  let order = planResourceLockOrder(unique);
+  // Order-gate enforcement (Cortex's twentieth wish): learned rules are
+  // vetted BEFORE anything is acquired. A contradictory rule set on
+  // this key subset can't be ordered safely — reject honestly instead
+  // of guessing an order that could rebuild the deadlock.
+  const plan = planLockOrderInternal(unique);
+  if (plan.conflict) {
+    recordLockEvent({ ts: Date.now(), type: 'ordergate', resource: unique[0] || '*', taskId });
+    return { ok: false, acquired: [], waitedMs: Date.now() - t0, orderConflict: unique };
+  }
+  let order = plan.order;
   let lastDeadlock: DeadlockInfo | undefined;
   let lastYielded = false;
   for (let attempt = 0; ; attempt++) {
@@ -858,10 +878,11 @@ export async function acquireSharedResourceLocks(
     }
     if (result.ok || attempt >= MAX_HEAL_ATTEMPTS || !(result.deadlock || result.yielded)) return result;
     recordLockEvent({ ts: Date.now(), type: 'heal', resource: unique[0] || '*', taskId });
-    order = planResourceLockOrder(unique, (a, b) => {
+    const healPlan = planLockOrderInternal(unique, (a, b) => {
       const d = peekReadBlockers(a, taskId, priority).length - peekReadBlockers(b, taskId, priority).length;
       return d !== 0 ? d : a.localeCompare(b);
     });
+    if (!healPlan.conflict) order = healPlan.order; // keep last safe order on conflict
     await new Promise((res) => setTimeout(res, 300 * (attempt + 1)));
   }
 }
@@ -878,7 +899,7 @@ export async function acquireResourceLocks(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean }> {
+): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean; orderConflict?: string[] }> {
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
@@ -888,9 +909,16 @@ export async function acquireResourceLocks(
   // heal attempts with a short per-attempt budget on top of waitMs.
   const MAX_HEAL_ATTEMPTS = 2;
   const HEAL_ATTEMPT_BUDGET_MS = 4_000;
-  // Learned immunity: keys with a recorded before/after rule acquire in
-  // that order — the same collision cannot form twice.
-  let order = planResourceLockOrder(unique);
+  // Order-gate enforcement (Cortex's twentieth wish): learned rules are
+  // vetted BEFORE anything is acquired. A contradictory rule set on
+  // this key subset can't be ordered safely — reject honestly instead
+  // of guessing an order that could rebuild the deadlock.
+  const plan = planLockOrderInternal(unique);
+  if (plan.conflict) {
+    recordLockEvent({ ts: Date.now(), type: 'ordergate', resource: unique[0] || '*', taskId });
+    return { ok: false, acquired: [], waitedMs: Date.now() - t0, orderConflict: unique };
+  }
+  let order = plan.order;
   let lastDeadlock: DeadlockInfo | undefined;
   let lastYielded = false;
   for (let attempt = 0; ; attempt++) {
@@ -956,10 +984,11 @@ export async function acquireResourceLocks(
     // Heal: contention-adaptive reorder — least-blocked keys first —
     // then a short backoff before the next attempt.
     recordLockEvent({ ts: Date.now(), type: 'heal', resource: unique[0] || '*', taskId });
-    order = planResourceLockOrder(unique, (a, b) => {
+    const healPlan = planLockOrderInternal(unique, (a, b) => {
       const d = peekWriteBlockers(a, taskId, priority).length - peekWriteBlockers(b, taskId, priority).length;
       return d !== 0 ? d : a.localeCompare(b);
     });
+    if (!healPlan.conflict) order = healPlan.order; // keep last safe order on conflict
     await new Promise((res) => setTimeout(res, 300 * (attempt + 1)));
   }
 }

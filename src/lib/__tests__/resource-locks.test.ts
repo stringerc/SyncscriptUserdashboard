@@ -18,8 +18,14 @@ import {
   predictLockDeadlock,
   learnedLockOrder,
   planResourceLockOrder,
+  recordLearnedOrder,
 } from '../cortex-agents/resource-locks';
 import { taskLockPriority } from '../cortex-agents/workers-shared';
+
+// Learned lock-order persists across runs (.cortex-runtime/lock-order.json)
+// — deadlock-scenario tests must use run-unique keys or immunity from a
+// previous run legitimately prevents the cycle they assert on.
+const RUN = Date.now().toString(36);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -412,7 +418,7 @@ describe('resource-locks', () => {
     // waits k2 at priority 1; taskB then waits k1 — cycle taskA↔taskB.
     // Arbitration must pick taskA (priority 1) as yield victim: its
     // transaction aborts, releases k1, and taskB proceeds on its own.
-    const k1 = 'file:/arb1/k1.md', k2 = 'file:/arb1/k2.md';
+    const k1 = `file:/arb1-${RUN}/k1.md`, k2 = `file:/arb1-${RUN}/k2.md`;
     const bHold = await acquireResourceLock(k2, 'taskB', 'agentB', 2_000, 3);
     expect(bHold.ok).toBe(true);
     const aTx = acquireResourceLocks([k1, k2], 'taskA', 'agentA', 3_000, 1);
@@ -431,7 +437,7 @@ describe('resource-locks', () => {
     // Same ABBA cycle, but taskB frees its holds once it wins k1 —
     // taskA's heal-retry must complete the transaction with ok:true and
     // NO deadlock surfaced to the caller.
-    const k1 = 'file:/heal1/k1.md', k2 = 'file:/heal1/k2.md';
+    const k1 = `file:/heal1-${RUN}/k1.md`, k2 = `file:/heal1-${RUN}/k2.md`;
     const bHold = await acquireResourceLock(k2, 'taskB3', 'agentB', 2_000, 3);
     expect(bHold.ok).toBe(true);
     const aTx = acquireResourceLocks([k1, k2], 'taskA3', 'agentA', 6_000, 1);
@@ -464,7 +470,7 @@ describe('resource-locks', () => {
     // Same ABBA shape, priorities flipped: taskB (priority 1) waits on
     // taskA's transaction (priority 3). taskB must yield — as caller or
     // via flag — then taskA completes once taskB's held k2 is freed.
-    const k1 = 'file:/arb2/k1.md', k2 = 'file:/arb2/k2.md';
+    const k1 = `file:/arb2-${RUN}/k1.md`, k2 = `file:/arb2-${RUN}/k2.md`;
     const bHold = await acquireResourceLock(k2, 'taskB2', 'agentB', 2_000, 1);
     expect(bHold.ok).toBe(true);
     const aTx = acquireResourceLocks([k1, k2], 'taskA2', 'agentA', 8_000, 3);
@@ -486,7 +492,7 @@ describe('resource-locks', () => {
     // taskA4 waits k2 while holding k1 → the fleet must learn
     // "k2 before k1" and planResourceLockOrder must honor it even
     // though k1 sorts first lexicographically.
-    const k1 = 'file:/imm1/k1.md', k2 = 'file:/imm1/k2.md';
+    const k1 = `file:/imm1-${RUN}/k1.md`, k2 = `file:/imm1-${RUN}/k2.md`;
     const bHold = await acquireResourceLock(k2, 'taskB4', 'agentB', 2_000, 3);
     expect(bHold.ok).toBe(true);
     const aTx = acquireResourceLocks([k1, k2], 'taskA4', 'agentA', 3_000, 1);
@@ -504,5 +510,27 @@ describe('resource-locks', () => {
     releaseResourceLock(k2, 'taskB4');
     releaseResourceLock(k1, 'taskA4');
     releaseResourceLock(k2, 'taskA4');
+  });
+
+  it('order gate: contradictory learned rules reject before any acquire', { timeout: 20_000 }, async () => {
+    // A→B, B→C, C→A is a cycle no ordering can satisfy. The gate must
+    // refuse the transaction outright — proceeding under the tiebreak
+    // fallback could rebuild the very deadlock the rules prevent.
+    const a = 'file:/gate1/a.md', b = 'file:/gate1/b.md', c = 'file:/gate1/c.md';
+    recordLearnedOrder(a, b);
+    recordLearnedOrder(b, c);
+    recordLearnedOrder(c, a);
+    const res = await acquireResourceLocks([a, b, c], 'gateT', 'agent', 1_000, 1);
+    expect(res.ok).toBe(false);
+    expect(res.orderConflict).toEqual([a, b, c]);
+    expect(res.acquired).toEqual([]);
+    const sres = await acquireSharedResourceLocks([a, b, c], 'gateT2', 'agent', 1_000, 1);
+    expect(sres.ok).toBe(false);
+    expect(sres.orderConflict).toBeDefined();
+    // A subset that doesn't close the cycle still acquires normally.
+    const ok = await acquireResourceLocks([a, b], 'gateT3', 'agent', 1_000, 1);
+    expect(ok.ok).toBe(true);
+    releaseResourceLock(a, 'gateT3');
+    releaseResourceLock(b, 'gateT3');
   });
 });
