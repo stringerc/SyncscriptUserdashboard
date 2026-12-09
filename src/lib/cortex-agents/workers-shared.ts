@@ -152,6 +152,23 @@ export function str(v: unknown, fallback = ''): string {
   return typeof v === 'string' && v.trim() ? v.trim() : fallback;
 }
 
+/** Tools whose execution mutates a filesystem artifact — they must hold a
+ *  resource lock before running (resource-locks.ts). */
+export const WRITE_STEP_TOOLS = new Set(['write_file', 'edit_file', 'patch_file']);
+
+/** Lock key for a write step's target path, or null for non-write tools /
+ *  pathless calls. `resolve` maps the raw arg to the path the OS will see. */
+export function writeStepLockKey(
+  tool: string,
+  args: Record<string, unknown>,
+  resolve: (p: string) => string,
+): string | null {
+  if (!WRITE_STEP_TOOLS.has(tool)) return null;
+  const raw = str((args as any).path || (args as any).file || '');
+  if (!raw) return null;
+  return `file:${resolve(raw)}`;
+}
+
 /**
  * Deterministic artifact check — "completed" must mean the file exists and
  * is valid, not that a model said so. Verdicts:

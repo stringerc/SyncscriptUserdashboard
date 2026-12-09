@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
 import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
+import { acquireResourceLock, releaseResourceLock } from './resource-locks';
 import {
   verifyClaims,
   mergeEntailmentVerdicts,
@@ -584,9 +585,20 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     throw new Error(`scribe produced no usable draft (${content.length} chars${isProtocolNoise(content) ? ', protocol noise' : ''}) — refusing to write a non-document`);
   }
 
-  // ── Phase 3: write ──
+  // ── Phase 3: write — under the atomic resource lock so a concurrent
+  // task can't interleave a write to the same deliverable (resource-locks.ts).
   ctx.progress(0.85);
-  const write = await toolExecute('write_file', { path: outputPath, content }, 60_000, ctx.telemetry);
+  const writeLockKey = `file:${path.resolve(outputPath)}`;
+  const writeLock = await acquireResourceLock(writeLockKey, ctx.task.id, ctx.task.agentId || 'builder', 30_000);
+  if (!writeLock.ok) {
+    throw new Error(`scribe draft succeeded but output is locked by ${writeLock.holder?.agentId}/${writeLock.holder?.taskId} — retry the task`);
+  }
+  let write: any;
+  try {
+    write = await toolExecute('write_file', { path: outputPath, content }, 60_000, ctx.telemetry);
+  } finally {
+    releaseResourceLock(writeLockKey, ctx.task.id);
+  }
   if (write.ok === false) {
     throw new Error(`scribe draft succeeded but write_file failed: ${JSON.stringify(write).slice(0, 300)}`);
   }
