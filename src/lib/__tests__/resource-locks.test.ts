@@ -16,6 +16,8 @@ import {
   resourceWaitGraph,
   lockTelemetry,
   predictLockDeadlock,
+  learnedLockOrder,
+  planResourceLockOrder,
 } from '../cortex-agents/resource-locks';
 import { taskLockPriority } from '../cortex-agents/workers-shared';
 
@@ -477,5 +479,30 @@ describe('resource-locks', () => {
     expect(aRes.ok).toBe(true);
     releaseResourceLock(k1, 'taskA2');
     releaseResourceLock(k2, 'taskA2');
+  });
+
+  it('deadlock immunity: healed cycle permanently learns the safe key order', { timeout: 20_000 }, async () => {
+    // Same ABBA yield as the arbitration test, unique keys. Victim
+    // taskA4 waits k2 while holding k1 → the fleet must learn
+    // "k2 before k1" and planResourceLockOrder must honor it even
+    // though k1 sorts first lexicographically.
+    const k1 = 'file:/imm1/k1.md', k2 = 'file:/imm1/k2.md';
+    const bHold = await acquireResourceLock(k2, 'taskB4', 'agentB', 2_000, 3);
+    expect(bHold.ok).toBe(true);
+    const aTx = acquireResourceLocks([k1, k2], 'taskA4', 'agentA', 3_000, 1);
+    await new Promise((r) => setTimeout(r, 400));
+    const bRes = await acquireResourceLock(k1, 'taskB4', 'agentB', 8_000, 3);
+    expect(bRes.ok).toBe(true);
+    const aRes = await aTx;
+    expect(aRes.ok).toBe(false);
+    const learned = learnedLockOrder().filter((e) => e.before === k2 && e.after === k1);
+    expect(learned.length).toBe(1);
+    expect(planResourceLockOrder([k1, k2])).toEqual([k2, k1]);
+    // Unrelated keys keep lexicographic order — immunity is surgical.
+    expect(planResourceLockOrder(['file:/imm1/z.md', 'file:/imm1/a.md'])).toEqual(['file:/imm1/a.md', 'file:/imm1/z.md']);
+    releaseResourceLock(k1, 'taskB4');
+    releaseResourceLock(k2, 'taskB4');
+    releaseResourceLock(k1, 'taskA4');
+    releaseResourceLock(k2, 'taskA4');
   });
 });

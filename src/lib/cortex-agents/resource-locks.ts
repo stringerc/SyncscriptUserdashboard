@@ -14,6 +14,8 @@
  * a crashed worker can't wedge a resource forever.
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { fleetIntentEffectivePriority } from './fleet-intents';
 
 export interface ResourceLock {
@@ -230,21 +232,35 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
 // success/timeout. Cycle in this graph = deadlock — the newest waiter
 // (the edge that closed the cycle) is aborted and the cycle is named.
 const waitEdges = new Map<string, Set<string>>();
+// Parallel key index: which resource key each wait edge is blocked on.
+// Feeds deadlock-immunity learning — a healed cycle teaches the fleet
+// the relative order its keys must be acquired in.
+const waitEdgeKeys = new Map<string, Map<string, string>>(); // waiter → holder → key
 
 export interface DeadlockInfo {
   /** Task ids in the cycle, waiter first. */
   cycle: string[];
+  /** waitedKeys[i] = resource key cycle[i] waits on (held by cycle[i+1]).
+   *  Undefined entries mean the edge predates key tracking. */
+  waitedKeys?: (string | undefined)[];
 }
 
-function addWaitEdge(waiter: string, holder: string) {
+function addWaitEdge(waiter: string, holder: string, key?: string) {
   let s = waitEdges.get(waiter);
   if (!s) { s = new Set(); waitEdges.set(waiter, s); }
   s.add(holder);
+  if (key !== undefined) {
+    let m = waitEdgeKeys.get(waiter);
+    if (!m) { m = new Map(); waitEdgeKeys.set(waiter, m); }
+    m.set(holder, key);
+  }
 }
 
 function removeWaitEdge(waiter: string, holder: string) {
   const s = waitEdges.get(waiter);
   if (s) { s.delete(holder); if (!s.size) waitEdges.delete(waiter); }
+  const m = waitEdgeKeys.get(waiter);
+  if (m) { m.delete(holder); if (!m.size) waitEdgeKeys.delete(waiter); }
 }
 
 /** This task stopped waiting — drop only ITS outgoing edges. Incoming
@@ -253,6 +269,7 @@ function removeWaitEdge(waiter: string, holder: string) {
  *  next poll re-registered them. */
 function removeOutgoingWaitEdges(waiter: string) {
   waitEdges.delete(waiter);
+  waitEdgeKeys.delete(waiter);
 }
 
 /** DFS: is there a wait-for path from `from` back to `to`? Returns the
@@ -279,7 +296,10 @@ function detectDeadlock(waiter: string, holder: string): DeadlockInfo | null {
   const back = waitPath(holder, waiter);
   if (!back) return null;
   // back runs holder → … → waiter; the new edge waiter → holder closes it.
-  return { cycle: [...back, back[0]] };
+  const cycle = [...back, back[0]];
+  const waitedKeys = cycle.slice(0, -1).map((from, i) =>
+    waitEdgeKeys.get(from)?.get(cycle[i + 1]));
+  return { cycle, waitedKeys };
 }
 
 // ── Automatic deadlock remediation (Cortex's next wish) ──
@@ -321,7 +341,8 @@ function cycleMembers(cycle: string[]): string[] {
  *  before — or 'peer' after flagging the lowest-priority member to
  *  yield at its next poll. Idempotent: a member already flagged keeps
  *  its original request. */
-function arbitrateDeadlock(cycle: string[], waiter: string, waiterPriority: number): 'caller' | 'peer' {
+function arbitrateDeadlock(dl: DeadlockInfo, waiter: string, waiterPriority: number): 'caller' | 'peer' {
+  const cycle = dl.cycle;
   let victim = waiter;
   let victimPriority = waiterPriority;
   for (const m of cycleMembers(cycle)) {
@@ -329,6 +350,9 @@ function arbitrateDeadlock(cycle: string[], waiter: string, waiterPriority: numb
     const p = taskPriority(m);
     if (p < victimPriority) { victim = m; victimPriority = p; }
   }
+  // Immunity: every confirmed cycle permanently teaches the key order
+  // that would have prevented it — learned before edges are cleaned up.
+  learnFromDeadlock(dl, victim);
   if (victim === waiter) return 'caller';
   const existing = yieldRequests.get(victim);
   if (!existing || Date.now() - existing.ts > YIELD_REQUEST_TTL_MS) {
@@ -355,6 +379,132 @@ function consumeYieldRequest(taskId: string): YieldRequest | null {
 export function pendingYieldRequests(): { taskId: string; cycle: string[]; by: string; ageMs: number }[] {
   const now = Date.now();
   return [...yieldRequests.entries()].map(([taskId, y]) => ({ taskId, cycle: y.cycle, by: y.by, ageMs: now - y.ts }));
+}
+
+// ── Deadlock immunity (Cortex's nineteenth wish) ──
+// Every confirmed cycle teaches a permanent ordering rule: the key the
+// yield victim was WAITING on must be acquired BEFORE the key it was
+// already HOLDING. Had it ordered that way, it would have blocked
+// holding nothing and the cycle could never close. Learned edges form
+// a weighted graph persisted to .cortex-runtime/lock-order.json —
+// immunity survives restarts. Conflicting observations (A→B vs B→A)
+// accumulate weights; the stronger rule wins, so the fleet converges
+// on one canonical order per contended pair instead of oscillating.
+const learnedOrder = new Map<string, Map<string, number>>(); // before → after → weight
+const ORDER_FILE = path.resolve(process.cwd(), '.cortex-runtime', 'lock-order.json');
+const ORDER_MAX_EDGES = 1000;
+let orderLoaded = false;
+let orderSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+function ensureOrderLoaded() {
+  if (orderLoaded) return;
+  orderLoaded = true;
+  try {
+    const raw = JSON.parse(fs.readFileSync(ORDER_FILE, 'utf8'));
+    for (const [k, w] of Object.entries(raw?.edges || {})) {
+      const sep = k.indexOf('\u0001');
+      if (sep < 0 || typeof w !== 'number') continue;
+      const a = k.slice(0, sep), b = k.slice(sep + 1);
+      let m = learnedOrder.get(a);
+      if (!m) { m = new Map(); learnedOrder.set(a, m); }
+      m.set(b, w);
+    }
+  } catch { /* absent/corrupt file → start clean */ }
+}
+
+function persistLearnedOrder() {
+  if (orderSaveTimer) return;
+  orderSaveTimer = setTimeout(() => {
+    orderSaveTimer = null;
+    try {
+      fs.mkdirSync(path.dirname(ORDER_FILE), { recursive: true });
+      const edges: Record<string, number> = {};
+      for (const [a, m] of learnedOrder) for (const [b, w] of m) edges[`${a}\u0001${b}`] = w;
+      const keys = Object.keys(edges).sort();
+      const trimmed: Record<string, number> = {};
+      for (const k of keys.slice(-ORDER_MAX_EDGES)) trimmed[k] = edges[k];
+      fs.writeFileSync(ORDER_FILE, JSON.stringify({ edges: trimmed }));
+    } catch { /* persistence is best-effort; memory still enforces */ }
+  }, 1_000);
+  orderSaveTimer.unref?.();
+}
+
+/** Record "before must be acquired before after". Weight accumulates
+ *  per observation; a strictly stronger reverse rule suppresses the
+ *  new one so the fleet converges instead of flip-flopping. */
+function recordLearnedOrder(before: string, after: string, weight = 1) {
+  ensureOrderLoaded();
+  const rev = learnedOrder.get(after)?.get(before);
+  if (rev !== undefined && rev >= weight) return; // established opposite rule wins
+  let m = learnedOrder.get(before);
+  if (!m) { m = new Map(); learnedOrder.set(before, m); }
+  m.set(after, (m.get(after) || 0) + weight);
+  const rm = learnedOrder.get(after);
+  if (rm) { rm.delete(before); if (!rm.size) learnedOrder.delete(after); }
+  persistLearnedOrder();
+}
+
+/** Extract the ordering lesson from a confirmed deadlock. For the
+ *  yield victim: the key it was waiting on should precede the key it
+ *  held that closed the cycle — waited-before-held is the order that
+ *  makes hold-and-wait impossible for this pair. */
+function learnFromDeadlock(dl: DeadlockInfo, victim: string) {
+  const { cycle, waitedKeys } = dl;
+  if (!waitedKeys?.length) return;
+  const vi = cycle.indexOf(victim);
+  if (vi < 0 || vi >= cycle.length - 1) return;
+  const npairs = cycle.length - 1;
+  const waitedKey = waitedKeys[vi];
+  const heldKey = waitedKeys[(vi - 1 + npairs) % npairs];
+  if (waitedKey && heldKey && waitedKey !== heldKey) {
+    recordLearnedOrder(waitedKey, heldKey, Math.max(1, taskPriority(victim)));
+  }
+}
+
+/** Learned ordering snapshot — diagnostics/tests. */
+export function learnedLockOrder(): { before: string; after: string; weight: number }[] {
+  ensureOrderLoaded();
+  const out: { before: string; after: string; weight: number }[] = [];
+  for (const [a, m] of learnedOrder) for (const [b, w] of m) out.push({ before: a, after: b, weight: w });
+  return out.sort((x, y) => x.before.localeCompare(y.before) || x.after.localeCompare(y.after));
+}
+
+/** Order a key set for acquisition: learned edges are hard constraints
+ *  (topological), the tiebreak comparator handles the rest. If learned
+ *  rules contradict each other on this subset, fall back to the plain
+ *  tiebreak order — a wrong guess is worse than no guess. */
+export function planResourceLockOrder(keys: string[], tiebreak?: (a: string, b: string) => number): string[] {
+  ensureOrderLoaded();
+  const set = new Set(keys);
+  const tb = tiebreak || ((a: string, b: string) => a.localeCompare(b));
+  // Induced learned subgraph on the requested keys.
+  const indegree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  for (const k of keys) { indegree.set(k, 0); adj.set(k, []); }
+  for (const k of keys) {
+    for (const [after, w] of learnedOrder.get(k) || []) {
+      if (!set.has(after) || w <= 0) continue;
+      adj.get(k)!.push(after);
+      indegree.set(after, (indegree.get(after) || 0) + 1);
+    }
+  }
+  const ready = keys.filter((k) => !indegree.get(k)).sort(tb);
+  const out: string[] = [];
+  while (ready.length) {
+    const k = ready.shift()!;
+    out.push(k);
+    for (const next of adj.get(k) || []) {
+      const d = (indegree.get(next) || 0) - 1;
+      indegree.set(next, d);
+      if (d === 0) {
+        // insert keeping `ready` sorted by tiebreak
+        let i = ready.length;
+        while (i > 0 && tb(ready[i - 1], next) > 0) i--;
+        ready.splice(i, 0, next);
+      }
+    }
+  }
+  return out.length === keys.length ? out : [...keys].sort(tb);
 }
 
 function sweep(): number {
@@ -494,30 +644,32 @@ export function predictLockDeadlock(
   priority = 1,
 ): DeadlockInfo | null {
   noteTaskPriority(taskId, priority);
-  const edges: string[] = [];
+  const edges: { taskId: string; key: string }[] = [];
   for (const { key, mode } of keys) {
     const blockers = mode === 'write'
       ? peekWriteBlockers(key, taskId, priority)
       : peekReadBlockers(key, taskId, priority);
-    for (const b of blockers) if (b.taskId !== taskId) edges.push(b.taskId);
+    for (const b of blockers) if (b.taskId !== taskId) edges.push({ taskId: b.taskId, key });
   }
   if (!edges.length) return null;
   // Temporarily materialize the would-be edges, then test each for a
   // cycle back to us. Surgical cleanup removes only our own edges.
-  for (const b of new Set(edges)) addWaitEdge(taskId, b);
+  const seenBlockers = new Map<string, string>();
+  for (const e of edges) if (!seenBlockers.has(e.taskId)) seenBlockers.set(e.taskId, e.key);
+  for (const [b, k] of seenBlockers) addWaitEdge(taskId, b, k);
   let dl: DeadlockInfo | null = null;
-  for (const b of new Set(edges)) {
+  for (const b of seenBlockers.keys()) {
     dl = detectDeadlock(taskId, b);
     if (dl) break;
   }
   // Surgical cleanup: remove ONLY the edges we added. removeWaitEdges-
   // style cleanup would also delete other waiters' edges pointing at
   // us — destroying real wait-for state and blinding the next check.
-  for (const b of new Set(edges)) removeWaitEdge(taskId, b);
+  for (const b of seenBlockers.keys()) removeWaitEdge(taskId, b);
   // Arbitration: if a lower-priority peer is the yield victim, the
   // cycle is being broken — report no deadlock so the caller proceeds
   // and its per-key acquires confirm the resolution reactively.
-  if (dl && arbitrateDeadlock(dl.cycle, taskId, priority) === 'peer') return null;
+  if (dl && arbitrateDeadlock(dl, taskId, priority) === 'peer') return null;
   return dl;
 }
 
@@ -554,12 +706,12 @@ export async function acquireResourceLock(
       const blockers = (r.blockers?.length ? r.blockers : r.holder ? [r.holder] : []).filter((b) => b.taskId !== taskId);
       let callerDl: DeadlockInfo | null = null;
       for (const b of blockers) {
-        addWaitEdge(taskId, b.taskId);
+        addWaitEdge(taskId, b.taskId, key);
         const dl = detectDeadlock(taskId, b.taskId);
         if (dl) {
           // Arbitration: lowest-priority cycle member yields. If that's
           // a peer, keep waiting — its abort releases what we need.
-          if (arbitrateDeadlock(dl.cycle, taskId, priority) === 'caller' && !callerDl) callerDl = dl;
+          if (arbitrateDeadlock(dl, taskId, priority) === 'caller' && !callerDl) callerDl = dl;
         }
       }
       if (callerDl) {
@@ -609,10 +761,10 @@ export async function acquireSharedResourceLock(
     const blockers = (r.blockers?.length ? r.blockers : r.holder ? [r.holder] : []).filter((b) => b.taskId !== taskId);
     let callerDl: DeadlockInfo | null = null;
     for (const b of blockers) {
-      addWaitEdge(taskId, b.taskId);
+      addWaitEdge(taskId, b.taskId, key);
       const dl = detectDeadlock(taskId, b.taskId);
       if (dl) {
-        if (arbitrateDeadlock(dl.cycle, taskId, priority) === 'caller' && !callerDl) callerDl = dl;
+        if (arbitrateDeadlock(dl, taskId, priority) === 'caller' && !callerDl) callerDl = dl;
       }
     }
     if (callerDl) {
@@ -648,7 +800,9 @@ export async function acquireSharedResourceLocks(
   noteTaskPriority(taskId, priority);
   const MAX_HEAL_ATTEMPTS = 2;
   const HEAL_ATTEMPT_BUDGET_MS = 4_000;
-  let order = unique;
+  // Learned immunity: keys with a recorded before/after rule acquire in
+  // that order — the same collision cannot form twice.
+  let order = planResourceLockOrder(unique);
   let lastDeadlock: DeadlockInfo | undefined;
   let lastYielded = false;
   for (let attempt = 0; ; attempt++) {
@@ -704,7 +858,7 @@ export async function acquireSharedResourceLocks(
     }
     if (result.ok || attempt >= MAX_HEAL_ATTEMPTS || !(result.deadlock || result.yielded)) return result;
     recordLockEvent({ ts: Date.now(), type: 'heal', resource: unique[0] || '*', taskId });
-    order = [...unique].sort((a, b) => {
+    order = planResourceLockOrder(unique, (a, b) => {
       const d = peekReadBlockers(a, taskId, priority).length - peekReadBlockers(b, taskId, priority).length;
       return d !== 0 ? d : a.localeCompare(b);
     });
@@ -734,7 +888,9 @@ export async function acquireResourceLocks(
   // heal attempts with a short per-attempt budget on top of waitMs.
   const MAX_HEAL_ATTEMPTS = 2;
   const HEAL_ATTEMPT_BUDGET_MS = 4_000;
-  let order = unique;
+  // Learned immunity: keys with a recorded before/after rule acquire in
+  // that order — the same collision cannot form twice.
+  let order = planResourceLockOrder(unique);
   let lastDeadlock: DeadlockInfo | undefined;
   let lastYielded = false;
   for (let attempt = 0; ; attempt++) {
@@ -800,7 +956,7 @@ export async function acquireResourceLocks(
     // Heal: contention-adaptive reorder — least-blocked keys first —
     // then a short backoff before the next attempt.
     recordLockEvent({ ts: Date.now(), type: 'heal', resource: unique[0] || '*', taskId });
-    order = [...unique].sort((a, b) => {
+    order = planResourceLockOrder(unique, (a, b) => {
       const d = peekWriteBlockers(a, taskId, priority).length - peekWriteBlockers(b, taskId, priority).length;
       return d !== 0 ? d : a.localeCompare(b);
     });
