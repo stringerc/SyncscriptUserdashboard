@@ -227,9 +227,16 @@ export function syncProposals(inputs: any[]): { upserted: number; keptDecisions:
     } else if (incomingAccepted && (existing.status === 'pending' || existing.status === 'snoozed')) {
       existing.status = 'approved';
       const via = raw.acceptedVia === 'manual' ? 'client:manual' : raw.acceptedVia === 'auto' ? 'client:auto' : 'client:unknown';
-      existing.approvedBy = existing.approvedBy || via;
+      // An explicit client decision (manual/auto) supersedes any earlier
+      // approver — e.g. agent:warden approving first must not mask a later
+      // human accept. Absent acceptedVia never clobbers existing provenance.
+      if (raw.acceptedVia === 'manual' || raw.acceptedVia === 'auto') {
+        existing.acceptedVia = raw.acceptedVia;
+        existing.approvedBy = via;
+      } else {
+        existing.approvedBy = existing.approvedBy || via;
+      }
       existing.approvedAtMs = existing.approvedAtMs || Date.now();
-      if (raw.acceptedVia === 'manual' || raw.acceptedVia === 'auto') existing.acceptedVia = raw.acceptedVia;
     } else if (existing.status === 'pending' || existing.status === 'snoozed') {
       existing.status = 'pending';
     }

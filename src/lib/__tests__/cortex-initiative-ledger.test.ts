@@ -119,6 +119,41 @@ describe('initiative ledger', () => {
     expect(ledger.getProposal('auto-1')?.acceptedVia).toBe('auto');
   });
 
+  it('explicit client accept supersedes earlier agent approver provenance', () => {
+    // Reviewer catch: existing.approvedBy || via kept 'agent:warden' even
+    // when the client later manually accepted — latest decision must win.
+    fs.writeFileSync(path.join(tmp, 'initiative-ledger.json'), JSON.stringify({
+      version: 1,
+      proposals: [{
+        id: 'legacy-1', title: 'T', summary: 'd', category: 'system_resonance',
+        urgency: 'medium', epistemicConfidence: 0.7, createdAt: 1, updatedAtMs: 1,
+        requiresApproval: true, suggestedTool: 'cortex_goals', suggestedArgs: {},
+        status: 'snoozed', approvedBy: 'agent:warden', approvedAtMs: 1,
+      }],
+    }));
+    ledger.syncProposals([prop({ id: 'legacy-1', status: 'accepted', acceptedVia: 'manual' })]);
+    const p = ledger.getProposal('legacy-1');
+    expect(p?.status).toBe('approved');
+    expect(p?.approvedBy).toBe('client:manual');
+    expect(p?.acceptedVia).toBe('manual');
+  });
+
+  it('accepted re-sync without acceptedVia preserves existing provenance', () => {
+    fs.writeFileSync(path.join(tmp, 'initiative-ledger.json'), JSON.stringify({
+      version: 1,
+      proposals: [{
+        id: 'legacy-2', title: 'T', summary: 'd', category: 'system_resonance',
+        urgency: 'medium', epistemicConfidence: 0.7, createdAt: 1, updatedAtMs: 1,
+        requiresApproval: true, suggestedTool: 'cortex_goals', suggestedArgs: {},
+        status: 'snoozed', approvedBy: 'client:auto', acceptedVia: 'auto', approvedAtMs: 1,
+      }],
+    }));
+    ledger.syncProposals([prop({ id: 'legacy-2', status: 'accepted' })]);
+    const p = ledger.getProposal('legacy-2');
+    expect(p?.approvedBy).toBe('client:auto');
+    expect(p?.acceptedVia).toBe('auto');
+  });
+
   it('isSafeAutoProposal rejects tier-2 and non-whitelisted tools', () => {
     expect(ledger.isSafeAutoProposal({ autonomyTier: 1, requiresApproval: false, suggestedTool: 'cortex_metacognition' })).toBe(true);
     // cortex_search/cortex_govtech were phantom tool names — pruned from
