@@ -19,7 +19,9 @@ import {
   learnedLockOrder,
   planResourceLockOrder,
   recordLearnedOrder,
+  intentOrderingRisks,
 } from '../cortex-agents/resource-locks';
+import { registerFleetIntent, clearFleetIntent } from '../cortex-agents/fleet-intents';
 import { taskLockPriority } from '../cortex-agents/workers-shared';
 
 // Learned lock-order persists across runs (.cortex-runtime/lock-order.json)
@@ -88,16 +90,19 @@ describe('resource-locks', () => {
 
   it('deadlock: wait-for cycle aborts the newest waiter and names the cycle', async () => {
     // t1 holds A, t2 holds B; then t1 waits on B and t2 waits on A.
-    tryAcquireResourceLock('file:/x/a.md', 't1', 'builder');
-    tryAcquireResourceLock('file:/x/b.md', 't2', 'reviewer');
-    const p1 = acquireResourceLock('file:/x/b.md', 't1', 'builder', 10_000);
-    const p2 = acquireResourceLock('file:/x/a.md', 't2', 'reviewer', 10_000);
+    // Run-unique keys: persisted learned order would legitimately
+    // refuse the out-of-order acquire before a cycle could form.
+    const A = `file:/x/a-${RUN}.md`, B = `file:/x/b-${RUN}.md`;
+    tryAcquireResourceLock(A, 't1', 'builder');
+    tryAcquireResourceLock(B, 't2', 'reviewer');
+    const p1 = acquireResourceLock(B, 't1', 'builder', 10_000);
+    const p2 = acquireResourceLock(A, 't2', 'reviewer', 10_000);
     // Release the held locks shortly after both wait-edges register — the
     // deadlock-aborted waiter returns immediately; the survivor then
     // acquires honestly instead of stalling to its timeout.
     setTimeout(() => {
-      releaseResourceLock('file:/x/a.md', 't1');
-      releaseResourceLock('file:/x/b.md', 't2');
+      releaseResourceLock(A, 't1');
+      releaseResourceLock(B, 't2');
     }, 800);
     const [r1, r2] = await Promise.all([p1, p2]);
     const deadlocked = [r1, r2].filter((r) => r.deadlock);
@@ -112,10 +117,10 @@ describe('resource-locks', () => {
     expect(aborted.length).toBeGreaterThanOrEqual(1);
     for (const r of [r1, r2]) expect(r.ok === true || r.deadlock !== undefined).toBe(true);
     // Clean up: a surviving acquire may still hold a lock.
-    releaseResourceLock('file:/x/a.md', 't1');
-    releaseResourceLock('file:/x/a.md', 't2');
-    releaseResourceLock('file:/x/b.md', 't1');
-    releaseResourceLock('file:/x/b.md', 't2');
+    releaseResourceLock(A, 't1');
+    releaseResourceLock(A, 't2');
+    releaseResourceLock(B, 't1');
+    releaseResourceLock(B, 't2');
   });
 
   it('wait-for graph reports who is blocking whom', async () => {
@@ -237,8 +242,8 @@ describe('resource-locks', () => {
   });
 
   it('telemetry: deadlock and reclaim events are counted', async () => {
-    const A = 'file:/telemetry/dl-a.md';
-    const B = 'file:/telemetry/dl-b.md';
+    const A = `file:/telemetry/dl-a-${RUN}.md`;
+    const B = `file:/telemetry/dl-b-${RUN}.md`;
     tryAcquireResourceLock(A, 't1', 'builder');
     tryAcquireResourceLock(B, 't2', 'reviewer');
     const p1 = acquireResourceLock(B, 't1', 'builder', 10_000);
@@ -531,5 +536,45 @@ describe('resource-locks', () => {
     const sres = await acquireSharedResourceLocks([a, b, c], 'gateT2', 'agent', 2_000, 1);
     expect(sres.ok).toBe(true);
     for (const k of sres.acquired) releaseSharedResourceLock(k, 'gateT2');
+  });
+
+  it('sequential order gate: well-validated learned rule refuses out-of-order acquire', { timeout: 20_000 }, async () => {
+    // Learned: k before h, observed twice = enforced. Holding h while
+    // asking for k is the hold-and-wait pattern — refuse honestly.
+    const k = `file:/seq-${RUN}/k.md`, h = `file:/seq-${RUN}/h.md`;
+    recordLearnedOrder(k, h);
+    recordLearnedOrder(k, h);
+    expect(tryAcquireResourceLock(h, 'seqT', 'agent').ok).toBe(true);
+    const r = await acquireResourceLock(k, 'seqT', 'agent', 1_000, 1);
+    expect(r.ok).toBe(false);
+    expect(r.orderConflict).toEqual([k, h]);
+    releaseResourceLock(h, 'seqT');
+    // Enforcement is about holds, not keys — once h is free, k acquires.
+    const r2 = await acquireResourceLock(k, 'seqT', 'agent', 1_000, 1);
+    expect(r2.ok).toBe(true);
+    releaseResourceLock(k, 'seqT');
+  });
+
+  it('sequential order gate: single-observation rules stay advisory', { timeout: 20_000 }, async () => {
+    const k = `file:/seq1-${RUN}/k.md`, h = `file:/seq1-${RUN}/h.md`;
+    recordLearnedOrder(k, h); // weight 1 — below the enforcement threshold
+    tryAcquireResourceLock(h, 'seqT2', 'agent');
+    const r = await acquireResourceLock(k, 'seqT2', 'agent', 1_000, 1);
+    expect(r.ok).toBe(true);
+    releaseResourceLock(h, 'seqT2');
+    releaseResourceLock(k, 'seqT2');
+  });
+
+  it('intent ordering risks: overlapping live intents surface as predicted conflicts', () => {
+    registerFleetIntent({ taskId: 'irA', agentId: 'a', kind: 'doc', summary: 'a', paths: ['/w/x.md', '/w/y.md'], priority: 1 });
+    registerFleetIntent({ taskId: 'irB', agentId: 'b', kind: 'doc', summary: 'b', paths: ['/w/x.md', '/w/y.md', '/w/z.md'], priority: 3 });
+    registerFleetIntent({ taskId: 'irC', agentId: 'c', kind: 'doc', summary: 'c', paths: ['/w/other.md'], priority: 1 });
+    const risks = intentOrderingRisks().filter((r) => r.taskA === 'irA' || r.taskB === 'irA' || r.taskA === 'irB' || r.taskB === 'irB');
+    expect(risks.length).toBe(1);
+    expect(risks[0].sharedPaths.sort()).toEqual(['/w/x.md', '/w/y.md']);
+    expect(risks[0].priorityB).toBe(3);
+    clearFleetIntent('irA');
+    clearFleetIntent('irB');
+    clearFleetIntent('irC');
   });
 });

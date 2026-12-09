@@ -16,7 +16,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { fleetIntentEffectivePriority } from './fleet-intents';
+import { fleetIntentEffectivePriority, activeFleetIntents } from './fleet-intents';
 
 export interface ResourceLock {
   taskId: string;
@@ -181,7 +181,7 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
     if (!b) { b = { acquires: 0, waits: 0, deadlocks: 0, waitMs: [] }; perResource.set(k, b); }
     return b;
   };
-  let acquired = 0, waitfails = 0, deadlocks = 0, releases = 0, renewals = 0, renewFailures = 0, reclaimed = 0, yields = 0, heals = 0;
+  let acquired = 0, waitfails = 0, deadlocks = 0, releases = 0, renewals = 0, renewFailures = 0, reclaimed = 0, yields = 0, heals = 0, orderGateRejections = 0, orderResolutions = 0;
   for (const e of ev) {
     const b = bucket(e.resource);
     if (e.type === 'acquire') { acquired++; b.acquires++; if ((e.durationMs ?? 0) > 0) b.waitMs.push(e.durationMs!); }
@@ -189,6 +189,8 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
     else if (e.type === 'deadlock') { deadlocks++; b.deadlocks++; }
     else if (e.type === 'yield') yields++;
     else if (e.type === 'heal') heals++;
+    else if (e.type === 'ordergate') orderGateRejections++;
+    else if (e.type === 'orderresolve') orderResolutions++;
     else if (e.type === 'release') releases++;
     else if (e.type === 'renew') renewals++;
     else if (e.type === 'renewfail') renewFailures++;
@@ -224,6 +226,10 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
     adaptiveTTLs: Object.fromEntries(adaptiveTTLs),
     resources: resources.slice(0, 20),
     topContention: resources.slice(0, 5),
+    orderGateRejections: orderGateRejections,
+    orderResolutions: orderResolutions,
+    intentConflictPairs: intentOrderingRisks().length,
+    learnedOrderEdges: (() => { ensureOrderLoaded(); let n = 0; for (const m of learnedOrder.values()) n += m.size; return n; })(),
   };
 }
 
@@ -614,6 +620,38 @@ export function planResourceLockOrder(keys: string[], tiebreak?: (a: string, b: 
   return planLockOrderInternal(keys, tiebreak).order;
 }
 
+// ── Sequential-acquire order enforcement (intent-graph wish) ──
+// Multi-key transactions are ordered at the gate, but a task can also
+// hold key H from an earlier step and later ask for key K in a
+// SEPARATE single-key acquire. If the learned graph says K must come
+// before H, taking K now is hold-and-wait exposure the canonical
+// order exists to prevent. Enforced only for well-validated rules
+// (weight >= 2 — repeated real collisions), so one-off observations
+// stay advisory and never block honest work.
+const ORDER_ENFORCE_WEIGHT = 2;
+
+/** Keys this task currently holds (write + shared leases). */
+function heldKeysFor(taskId: string): string[] {
+  sweep();
+  const out: string[] = [];
+  for (const [k, l] of locks) if (l.taskId === taskId) out.push(k);
+  for (const [k, m] of sharedLocks) if (m.has(taskId)) out.push(k);
+  return out;
+}
+
+/** Canonical-order violation for a prospective single-key acquire:
+ *  returns [wanted, held] when `wanted` must precede an already-held
+ *  key per a well-validated learned rule. Null = safe to proceed. */
+function orderViolation(taskId: string, wanted: string): [string, string] | null {
+  ensureOrderLoaded();
+  for (const h of heldKeysFor(taskId)) {
+    if (h === wanted) continue;
+    const w = learnedOrder.get(wanted)?.get(h);
+    if (w !== undefined && w >= ORDER_ENFORCE_WEIGHT) return [wanted, h];
+  }
+  return null;
+}
+
 function sweep(): number {
   const now = Date.now();
   let reclaimed = 0;
@@ -791,7 +829,7 @@ export async function acquireResourceLock(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean }> {
+): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean; orderConflict?: string[] }> {
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
   registerWriterWaiter(key, taskId, priority); // writer preference: queue new readers behind us
@@ -802,6 +840,15 @@ export async function acquireResourceLock(
         removeOutgoingWaitEdges(taskId);
         recordLockEvent({ ts: Date.now(), type: 'yield', resource: key, taskId });
         return { ok: false, waitedMs: Date.now() - t0, deadlock: { cycle: yieldReq.cycle }, yielded: true };
+      }
+      // Sequential order gate: holding H while asking for K where the
+      // learned graph says K-before-H is the hold-and-wait pattern
+      // immunity exists to prevent — refuse honestly, don't wait it out.
+      const violation = orderViolation(taskId, key);
+      if (violation) {
+        removeOutgoingWaitEdges(taskId);
+        recordLockEvent({ ts: Date.now(), type: 'ordergate', resource: key, taskId });
+        return { ok: false, waitedMs: Date.now() - t0, orderConflict: [...violation] };
       }
       const r = tryAcquireResourceLock(key, taskId, agentId, priority);
       if (r.ok) {
@@ -848,7 +895,7 @@ export async function acquireSharedResourceLock(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean }> {
+): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean; orderConflict?: string[] }> {
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
   for (;;) {
@@ -857,6 +904,13 @@ export async function acquireSharedResourceLock(
       removeOutgoingWaitEdges(taskId);
       recordLockEvent({ ts: Date.now(), type: 'yield', resource: key, taskId });
       return { ok: false, waitedMs: Date.now() - t0, deadlock: { cycle: yieldReq.cycle }, yielded: true };
+    }
+    // Same sequential order gate as the exclusive path.
+    const violation = orderViolation(taskId, key);
+    if (violation) {
+      removeOutgoingWaitEdges(taskId);
+      recordLockEvent({ ts: Date.now(), type: 'ordergate', resource: key, taskId });
+      return { ok: false, waitedMs: Date.now() - t0, orderConflict: [...violation] };
     }
     const r = tryAcquireSharedResourceLock(key, taskId, agentId, priority);
     if (r.ok) {
@@ -1145,6 +1199,31 @@ export function heldResourceLocks(): { key: string; taskId: string; agentId: str
     [...locks.entries()].map(([key, l]) => ({ key, taskId: l.taskId, agentId: l.agentId, ageMs: now - l.ts, mode: 'write' as const }));
   for (const [key, m] of sharedLocks) {
     for (const e of m.values()) out.push({ key, taskId: e.taskId, agentId: e.agentId, ageMs: now - e.ts, mode: 'read' });
+  }
+  return out;
+}
+
+/** Intent-graph conflict prediction: live intent pairs whose declared
+ *  path sets overlap on 2+ files are future contention candidates —
+ *  the layer ABOVE locks where ordering cycles can be foreseen before
+ *  any acquire happens. Diagnostics/telemetry surface; enforcement
+ *  stays in the learned-order gates. */
+export function intentOrderingRisks(): { taskA: string; taskB: string; sharedPaths: string[]; priorityA: number; priorityB: number }[] {
+  const intents = activeFleetIntents(undefined, 50);
+  const out: { taskA: string; taskB: string; sharedPaths: string[]; priorityA: number; priorityB: number }[] = [];
+  for (let i = 0; i < intents.length; i++) {
+    for (let j = i + 1; j < intents.length; j++) {
+      const a = intents[i], b = intents[j];
+      const shared = a.paths.filter((p) => b.paths.includes(p));
+      if (shared.length >= 2) {
+        out.push({
+          taskA: a.taskId, taskB: b.taskId,
+          sharedPaths: shared.slice(0, 10),
+          priorityA: fleetIntentEffectivePriority(a.taskId),
+          priorityB: fleetIntentEffectivePriority(b.taskId),
+        });
+      }
+    }
   }
   return out;
 }
