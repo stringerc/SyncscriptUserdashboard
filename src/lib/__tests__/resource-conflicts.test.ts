@@ -24,6 +24,35 @@ describe('extractTaskResources — deterministic footprint', () => {
     expect([...r.writes].some((w) => w.endsWith('deliverable.md'))).toBe(true);
   });
 
+  it('explicit resources: paths normalize, opaque ids namespace, read: marks source', () => {
+    const r = extractTaskResources({
+      kind: 'build',
+      input: {
+        resources: ['/repo/cal.ics', 'calendar-event-42', 'read:shared-notes.md'],
+        workspace: '/repo',
+      },
+    });
+    expect(r.writes.has('/repo/cal.ics')).toBe(true);
+    expect(r.writes.has('res:calendar-event-42')).toBe(true);
+    expect(r.reads.has('/repo/shared-notes.md')).toBe(true);
+  });
+
+  it('pre-planned steps mine args for path and id targets', () => {
+    const r = extractTaskResources({
+      kind: 'build',
+      input: {
+        workspace: '/repo',
+        steps: [
+          { tool: 'write_file', args: { path: 'out/report.md', content: 'x' } },
+          { tool: 'mcp_call', args: { eventId: 'evt-777', calendarId: 'cal-1' } },
+        ],
+      },
+    });
+    expect(r.writes.has('/repo/out/report.md')).toBe(true);
+    expect(r.writes.has('res:eventid:evt-777')).toBe(true);
+    expect(r.writes.has('res:calendarid:cal-1')).toBe(true);
+  });
+
   it('never throws on malformed input', () => {
     expect(() => extractTaskResources({ kind: 'x', input: null as any })).not.toThrow();
     expect(extractTaskResources({}).writes.size).toBe(0);

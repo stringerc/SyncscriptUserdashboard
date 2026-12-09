@@ -91,6 +91,50 @@ export function extractTaskResources(task: {
         if (k) res.reads.add(k);
       }
     }
+    // Explicit intent registry: callers can declare arbitrary resources
+    // (calendar events, tickets, external ids) — 'read:' prefix marks a
+    // source. This is the "declare before execute" contract she asked for.
+    if (Array.isArray(input.resources)) {
+      for (const r of input.resources.map(String).slice(0, 12)) {
+        let s = r.trim();
+        if (!s) continue;
+        const isRead = s.startsWith('read:');
+        if (isRead) s = s.slice(5).trim();
+        // Path-shaped resources normalize like file keys so they collide
+        // with outputPath/files declarations of the same target; opaque
+        // ids (event-123, cal-9) get a res: namespace.
+        const looksLikePath = /[\\/]/.test(s) || /\.[a-z0-9]{1,8}$/i.test(s);
+        const k = looksLikePath ? key(s) : '';
+        if (isRead) {
+          if (k) res.reads.add(k);
+          else res.reads.add(`res:${s}`);
+        } else {
+          if (k) res.writes.add(k);
+          else res.writes.add(`res:${s.replace(/^w:/, '')}`);
+        }
+      }
+    }
+    // Pre-planned steps (initiative proposals carry them): mine each
+    // step's args for path/id targets — per-action intent, not just
+    // per-task. Id-shaped args (eventId, calendarId, documentId…) become
+    // resource keys so two tasks mutating the same event collide.
+    if (Array.isArray(input.steps)) {
+      const ID_KEY_RE = /^(?:id|event_?id|calendar_?id|meeting_?id|document_?id|ticket_?id|order_?id|reservation_?id)$/i;
+      const PATH_KEYS = new Set(['path', 'file', 'file_path', 'filename', 'filepath', 'output', 'outputpath', 'target']);
+      for (const step of input.steps.slice(0, 12)) {
+        const args = (step as any)?.args;
+        if (!args || typeof args !== 'object') continue;
+        for (const [ak, av] of Object.entries(args)) {
+          if (typeof av !== 'string' || !av) continue;
+          if (PATH_KEYS.has(ak.toLowerCase()) && /\.[a-z0-9]{1,8}$/i.test(av)) {
+            const k = key(av);
+            if (k) res.writes.add(k);
+          } else if (ID_KEY_RE.test(ak)) {
+            res.writes.add(`res:${ak.toLowerCase()}:${av}`);
+          }
+        }
+      }
+    }
   } catch { /* extraction is advisory — empty footprint on any error */ }
   return res;
 }
