@@ -487,8 +487,12 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
           { role: 'user', content: srcBlocks.join('\n\n') },
         ],
       }) || '');
-      const m = out.match(/\[[\s\d,\s]*\]/);
-      const idx = m ? (JSON.parse(m[0]) as number[]).filter((n) => Number.isInteger(n) && n >= 1 && n <= batch.length) : null;
+      // Last array-of-numbers match wins — prose brackets like "[2024]"
+      // earlier in the reply must not be mistaken for the verdict.
+      const matches = out.match(/\[[\d\s,]+\]/g) || [];
+      const idx = matches.length
+        ? (() => { try { const p = JSON.parse(matches[matches.length - 1]); return Array.isArray(p) ? p.filter((n) => Number.isInteger(n) && n >= 1 && n <= batch.length) : null; } catch { return null; } })()
+        : null;
       if (idx) {
         entailBatches++;
         for (const t of batch) judgedKeys.add(t.text.trim().toLowerCase());
@@ -526,16 +530,27 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       const outAbs = path.resolve(outputPath);
       // Freshest artifacts first — readdir order is arbitrary, and the
       // most recently maintained docs are the ones a new artifact must
-      // agree with. Cap at 8 to bound the cross-doc scan.
-      const siblings = fs.readdirSync(workspace)
-        .filter((f) => /\.md$/i.test(f) && path.resolve(workspace, f) !== outAbs && !/^OPPORTUNITIES\.json$/i.test(f))
-        .map((f) => {
-          try { return { f, m: fs.statSync(path.join(workspace, f)).mtimeMs }; }
-          catch { return { f, m: 0 }; }
-        })
+      // agree with. Scan top-level *.md plus one level of subdirectories
+      // (custody keeps dated claims in memory/*.md) — cap at 8 total.
+      const candidates: { abs: string; m: number }[] = [];
+      const pushMd = (dir: string, depth: number) => {
+        let ents: fs.Dirent[] = [];
+        try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        for (const ent of ents) {
+          const abs = path.join(dir, ent.name);
+          if (ent.isFile() && /\.md$/i.test(ent.name)) {
+            if (path.resolve(abs) === outAbs || /^OPPORTUNITIES\.json$/i.test(ent.name)) continue;
+            try { candidates.push({ abs, m: fs.statSync(abs).mtimeMs }); } catch { /* skip */ }
+          } else if (depth === 0 && ent.isDirectory() && !ent.name.startsWith('.')) {
+            pushMd(abs, depth + 1);
+          }
+        }
+      };
+      pushMd(workspace, 0);
+      const siblings = candidates
         .sort((a, b) => b.m - a.m)
         .slice(0, 8)
-        .map(({ f }) => ({ name: f, text: fs.readFileSync(path.join(workspace, f), 'utf8').slice(0, 30_000) }))
+        .map(({ abs }) => ({ name: path.relative(workspace, abs), text: fs.readFileSync(abs, 'utf8').slice(0, 30_000) }))
         .filter((s) => s.text.length > 200);
       if (siblings.length) {
         const xflags = crossDocConsistencyFlags(content, path.basename(outputPath), siblings);
