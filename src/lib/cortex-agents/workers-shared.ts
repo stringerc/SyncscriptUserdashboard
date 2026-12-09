@@ -49,6 +49,67 @@ export function appendAgentMemory(agentId: string, entry: AgentMemoryEntry) {
   } catch { /* memory is best-effort; never break a task over it */ }
 }
 
+// ── Fleet memory — cross-agent, cross-task findings ────────────────
+// Cortex's wish: agents keep rediscovering what siblings already found.
+// Every worker appends a compact outcome record; every worker loads the
+// most relevant recent entries from OTHER agents (and its own) so task
+// N+1 builds on task N instead of starting cold. Best-effort, bounded.
+
+export interface FleetMemoryEntry extends AgentMemoryEntry {
+  agentId: string;
+  kind: string;
+}
+
+const FLEET_MEMORY_FILE = path.join(path.dirname(AGENT_MEMORY_DIR), 'fleet-memory.jsonl');
+const FLEET_MEMORY_MAX_LINES = 300;
+const FLEET_MEMORY_SCAN = 200;
+
+export function appendFleetMemory(entry: FleetMemoryEntry) {
+  try {
+    fs.mkdirSync(path.dirname(FLEET_MEMORY_FILE), { recursive: true });
+    fs.appendFileSync(FLEET_MEMORY_FILE, JSON.stringify(entry) + '\n');
+    const lines = fs.readFileSync(FLEET_MEMORY_FILE, 'utf8').trim().split('\n');
+    if (lines.length > FLEET_MEMORY_MAX_LINES)
+      fs.writeFileSync(FLEET_MEMORY_FILE, lines.slice(-FLEET_MEMORY_MAX_LINES).join('\n') + '\n');
+  } catch { /* fleet memory is best-effort */ }
+}
+
+function fleetKeywords(text: string): Set<string> {
+  return new Set((text.toLowerCase().match(/[a-z][a-z\-]{3,}/g) || []).slice(0, 40));
+}
+
+/** Relevant recent fleet outcomes for a query. Keyword-scored; falls back
+ *  to most-recent when the query carries no usable terms. */
+export function loadFleetMemory(query: string, limit = 6, excludeAgentId?: string): FleetMemoryEntry[] {
+  try {
+    if (!fs.existsSync(FLEET_MEMORY_FILE)) return [];
+    const lines = fs.readFileSync(FLEET_MEMORY_FILE, 'utf8').trim().split('\n').filter(Boolean).slice(-FLEET_MEMORY_SCAN);
+    const entries = lines.map((l) => { try { return JSON.parse(l) as FleetMemoryEntry; } catch { return null; } })
+      .filter((e): e is FleetMemoryEntry => !!e && typeof e.instruction === 'string');
+    const q = fleetKeywords(query);
+    const scored = entries
+      .filter((e) => !excludeAgentId || e.agentId !== excludeAgentId)
+      .map((e) => {
+        const words = fleetKeywords(`${e.instruction} ${e.note || ''} ${e.kind}`);
+        let score = 0;
+        for (const w of q) if (words.has(w)) score++;
+        return { e, score };
+      })
+      .filter((s) => s.score > 0 || q.size === 0)
+      .sort((a, b) => b.score - a.score || b.e.ts - a.e.ts)
+      .slice(0, limit)
+      .map((s) => s.e);
+    return scored;
+  } catch { return []; }
+}
+
+export function fleetMemoryBlock(entries: FleetMemoryEntry[]): string {
+  if (!entries.length) return '';
+  const lines = entries.map((e) =>
+    `- [${new Date(e.ts).toISOString().slice(5, 16).replace('T', ' ')}] ${e.agentId}/${e.kind}: ${e.satisfied ? 'OK' : 'FAILED'} — ${e.instruction.slice(0, 110)}${e.note ? ` (${e.note.slice(0, 100)})` : ''}`);
+  return `\n\nFLEET FINDINGS (what sibling agents already learned — build on these, do not rediscover):\n${lines.join('\n')}`;
+}
+
 export function memoryBlock(entries: AgentMemoryEntry[]): string {
   if (!entries.length) return '';
   const lines = entries.map((e) =>

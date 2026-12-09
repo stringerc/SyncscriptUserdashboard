@@ -48,7 +48,7 @@ import { recallCortexMemory } from '../cortex-memory';
 import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, type TaskSpec } from './workers-shared';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
-import { loadAgentMemory, appendAgentMemory, memoryBlock } from './workers-shared';
+import { loadAgentMemory, appendAgentMemory, memoryBlock, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
 import { trainerEvalWorker, idleReflectWorker } from './workers-trainer';
 import { sentinelWorker, scoutWorker, librarianWorker, verifyGateWorker } from './workers-research';
 import { docAssemblyWorker } from './workers-doc';
@@ -72,6 +72,10 @@ const builderWorker: WorkerHandler = async (ctx) => {
   ctx.progress(0.1);
   const distilledRules = relevantRules(instruction);
   const memoryCtx = await recallCortexMemory(instruction, { budget: 'low', timeoutMs: 2500 });
+  // Cross-task + cross-agent memory: her own journal plus what sibling
+  // agents already learned about this kind of work.
+  const priorMissions = loadAgentMemory('builder', 8);
+  const fleetFindings = loadFleetMemory(instruction, 6, 'builder');
   // Spec expansion: terse instruction → contract (objective/constraints/
   // non-goals/verification) before planning. Fail-soft to raw instruction.
   const spec = await expandTaskSpec(ctx.llm, instruction + retryNote(ctx.task.input), 'reason');
@@ -83,7 +87,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
       role: 'system',
       content: `You are BUILDER, Cortex's engineering operative. Given a coding task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, mcp_list, mcp_call, computer_exec, computer_screenshot, computer_status. Prefer read/search before write. If the task needs anything destructive or external (deploy, push, rm -rf, purchases, messages to people), output {"veto": true, "reason": "..."} instead — those become user proposals, never silent execution. Output ONLY the JSON array.${mcpPromptBlock()}${computerPromptBlock()}${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with governance):\n${distilledRules}` : ''}${memoryCtx ? `\n\n${memoryCtx}` : ''}${ENGINEERING_DISCIPLINE}`,
     },
-    { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) },
+    { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) + memoryBlock(priorMissions) + fleetMemoryBlock(fleetFindings) },
   ];
   let planText = await ctx.llm({ tier: 'reason', maxTokens: 700, messages: planMessages });
   ctx.progress(0.3);
@@ -235,8 +239,35 @@ const builderWorker: WorkerHandler = async (ctx) => {
     }
   }
   const artifactFailures = artifactChecks.filter((c) => c.verdict !== 'verified');
-  ctx.progress(1);
   const failed = results.filter((r) => r.vetoed || r.ok === false);
+  // Record the outcome — own journal + fleet findings — so the next task
+  // (any agent) inherits what this one learned instead of starting cold.
+  const avSummary = artifactChecks.length
+    ? `${artifactChecks.length - artifactFailures.length}/${artifactChecks.length} artifacts verified`
+    : 'no artifacts declared';
+  const outcomeNote = [
+    avSummary,
+    artifactFailures[0] ? `first failure: ${path.basename(artifactFailures[0].path)}=${artifactFailures[0].verdict}` : '',
+    failed.length ? `${failed.length} step failure(s)` : '',
+  ].filter(Boolean).join('; ').slice(0, 300);
+  const missionSatisfied = failed.length === 0 && artifactFailures.length === 0;
+  appendAgentMemory('builder', {
+    ts: Date.now(),
+    instruction: instruction.slice(0, 300),
+    satisfied: missionSatisfied,
+    failedSteps: failed.length + artifactFailures.length,
+    note: outcomeNote || undefined,
+  });
+  appendFleetMemory({
+    ts: Date.now(),
+    agentId: 'builder',
+    kind: ctx.task.kind || 'build',
+    instruction: instruction.slice(0, 300),
+    satisfied: missionSatisfied,
+    failedSteps: failed.length + artifactFailures.length,
+    note: outcomeNote || undefined,
+  });
+  ctx.progress(1);
   return {
     instruction,
     spec: spec ?? undefined,

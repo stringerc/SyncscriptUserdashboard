@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
-import { toolExecute, str } from './workers-shared';
+import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
 import {
   verifyClaims,
   mergeEntailmentVerdicts,
@@ -86,6 +86,11 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   if (!instruction) throw new Error('doc task requires input.instruction');
   if (!outputPath) throw new Error('doc task requires input.outputPath — the deliverable must name its destination');
 
+  // Fleet memory: what sibling agents already learned about this kind of
+  // work — inject once into the gather plan, record the outcome at the end.
+  const fleetFindings = loadFleetMemory(`${instruction} ${outputPath}`, 6, ctx.task.agentId);
+  const fleetCtx = fleetMemoryBlock(fleetFindings);
+
   // ── Phase 1: gather — read-only plan, executed deterministically ──
   ctx.progress(0.05);
   const gatherPlanText = await ctx.llm({
@@ -93,7 +98,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     maxTokens: 900,
     messages: [
       { role: 'system', content: GATHER_SYSTEM },
-      { role: 'user', content: instruction },
+      { role: 'user', content: instruction + fleetCtx },
     ],
   });
   const parseSteps = (text: string): any[] => {
@@ -591,6 +596,17 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   const verify = await toolExecute('read_file', { path: outputPath }, 30_000, ctx.telemetry);
   const verified = verify.ok !== false;
   ctx.progress(1);
+
+  // Fleet outcome — next doc task (any agent) inherits the stats.
+  appendFleetMemory({
+    ts: Date.now(),
+    agentId: ctx.task.agentId || 'builder',
+    kind: 'doc',
+    instruction: instruction.slice(0, 300),
+    satisfied: verified && sectionGaps.length === 0,
+    failedSteps: sectionGaps.length + (verified ? 0 : 1),
+    note: `doc ${path.basename(outputPath)}: ${content.length}B ${content.split('\n').length}L ${sections.length} sections, ${sectionGaps.length} gap(s)${verified ? '' : ', read-back FAILED'}`.slice(0, 300),
+  });
 
   return {
     kind: 'doc',
