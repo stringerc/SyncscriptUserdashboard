@@ -23,6 +23,7 @@
 import { activeFleetIntents, fleetIntentEffectivePriority } from './fleet-intents';
 import { fleetContentionProfile } from './resource-locks';
 import { isDeepWorkTask, taskLockPriority } from './workers-shared';
+import { adaptiveThresholds } from './fleet-outcomes';
 
 const INTENT_TTL_MS = 4 * 60_000;          // mirrors fleet-intents INTENT_TTL_MS
 const INTENT_MAX_DELAY_MS = 3 * 60_000;    // never park on one intent longer
@@ -34,12 +35,14 @@ const MIN_APPLY_MS = 1_000;                // sub-second plans proceed immediate
 // Focus shield: when the whole fleet is saturated, housekeeping kinds
 // (message flushes, peer verdicts, idle reflection, group speak) yield
 // so they don't fragment deep work — Cortex's "meeting creep" wish.
-const FOCUS_THRESHOLD = 0.7;
+// The saturation threshold and forecast lead window are NOT constants:
+// fleet-outcomes.ts learns them per fleet from closed protect cycles
+// (defaults 0.7 / 180min until ≥5 settled cycles exist).
 const FOCUS_SHIELD_MAX_MS = 90_000;
 // Predictive saturation: when the learned hour-of-day ledger says a
-// peak is landing within this lead window, interrupt shielding engages
-// EARLY (lower effective threshold) — decline/shift before the crest.
-const FOCUS_FORECAST_LEAD_MIN = 180;
+// peak is landing within the adaptive lead window, interrupt shielding
+// engages EARLY (lower effective threshold) — decline/shift before
+// the crest.
 const PEAK_SATURATION = 0.75;
 const INTERRUPT_KINDS = new Set(['message_flush', 'idle_reflect', 'group_speak', 'peer_verdict']);
 // Forecast-driven rescheduling gets a longer leash than reactive
@@ -149,15 +152,16 @@ export function fleetFocusSnapshot(p: FleetPressure): FleetFocus {
   const saturation = fleetSaturation(p);
   const prof = fleetContentionProfile();
   const forecast = forecastSaturation(p);
+  const th = adaptiveThresholds();
   const posture =
-    saturation >= FOCUS_THRESHOLD ||
-    (forecast.peakEtaMin != null && forecast.peakEtaMin <= FOCUS_FORECAST_LEAD_MIN)
+    saturation >= th.focusThreshold ||
+    (forecast.peakEtaMin != null && forecast.peakEtaMin <= th.forecastLeadMin)
       ? 'protect'
       : 'normal';
   return {
     saturation: Math.round(saturation * 1000) / 1000,
     forecast,
-    level: saturation >= 0.75 ? 'peak' : saturation >= FOCUS_THRESHOLD ? 'busy' : 'calm',
+    level: saturation >= 0.75 ? 'peak' : saturation >= th.focusThreshold ? 'busy' : 'calm',
     running: p.running,
     capacity: p.capacity,
     queued: p.queued,
@@ -214,6 +218,8 @@ export function planTaskDispatch(task: {
   // the deep-work priority floor from taskLockPriority.
   if (isDeepWorkTask(task)) return { delayMs: 0, reasons: [] };
 
+  const th = adaptiveThresholds();
+
   // 0. Focus shield — runs BEFORE the pathless bypass: housekeeping
   //    kinds carry no file paths by design, but during fleet-wide peak
   //    saturation they are exactly the "meeting creep" that fragments
@@ -224,11 +230,11 @@ export function planTaskDispatch(task: {
     // the shield threshold so interrupts are declined/shifted BEFORE
     // the crest — not after the fleet is already saturated.
     const fc = forecastSaturation(fleet);
-    const early = fc.peakEtaMin != null && fc.peakEtaMin <= FOCUS_FORECAST_LEAD_MIN;
-    const threshold = early ? FOCUS_THRESHOLD - 0.2 : FOCUS_THRESHOLD;
+    const early = fc.peakEtaMin != null && fc.peakEtaMin <= th.forecastLeadMin;
+    const threshold = early ? th.focusThreshold - 0.2 : th.focusThreshold;
     if (sat >= threshold) {
       delayMs = Math.round(((sat - threshold) / (1 - threshold)) * FOCUS_SHIELD_MAX_MS);
-      reasons.push(sat < FOCUS_THRESHOLD ? 'focus-forecast' : 'focus-shield');
+      reasons.push(sat < th.focusThreshold ? 'focus-forecast' : 'focus-shield');
     }
   }
 
@@ -262,7 +268,7 @@ export function planTaskDispatch(task: {
   let forecastShift = false;
   if (fleet && priority <= 1) {
     const fc = forecastSaturation(fleet);
-    if (fc.peakEtaMin != null && fc.peakEtaMin <= FOCUS_FORECAST_LEAD_MIN && fc.postPeakTroughInMin != null) {
+    if (fc.peakEtaMin != null && fc.peakEtaMin <= th.forecastLeadMin && fc.postPeakTroughInMin != null) {
       const shiftMs = fc.postPeakTroughInMin * 60_000;
       if (shiftMs > delayMs) delayMs = shiftMs;
       forecastShift = true;

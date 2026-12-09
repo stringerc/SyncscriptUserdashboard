@@ -24,8 +24,9 @@ import { extractVerifyRequests } from './verification';
 import { selectPolicy } from './learning';
 import { extractTaskResources, findTaskConflicts, conflictAdvisoryBlock, type TaskResources } from './resource-conflicts';
 import { recordLockEvent } from './resource-locks';
-import { planTaskDispatch } from './fleet-scheduler';
+import { fleetFocusSnapshot, planTaskDispatch } from './fleet-scheduler';
 import { isDeepWorkTask } from './workers-shared';
+import { noteScheduleDeferral, noteTaskCompleted, noteTaskStarted, observeProtectCycle } from './fleet-outcomes';
 import { isValidVenture, listVentures } from '../cortex-ventures';
 import { tickPlans } from './plan';
 import type {
@@ -1129,6 +1130,7 @@ export class AgentRuntime {
           peek.notBefore = Date.now() + plan.delayMs;
           peek.dispatchPlan = plan;
           peek.scheduleDeferrals = (peek.scheduleDeferrals || 0) + 1;
+          noteScheduleDeferral();
           this.emit({ type: 'task.schedule', taskId: peek.id, delayMs: plan.delayMs, reasons: plan.reasons, at: Date.now() });
           recordLockEvent({ ts: Date.now(), type: 'schedule', resource: peek.kind || '*', taskId: peek.id, durationMs: plan.delayMs });
           this.persist();
@@ -1148,6 +1150,7 @@ export class AgentRuntime {
       }
       peek.notBefore = undefined;
       const task = queue.shift()!;
+      noteTaskStarted(isDeepWorkTask(task));
       agent.currentTaskId = task.id;
       this.setStatus(agentId, 'working');
       this.transition(task, 'running');
@@ -1251,6 +1254,7 @@ export class AgentRuntime {
             // verification; the verdict returns via agent message.
             extractVerifyRequests(agentId, text);
           } catch { /* best-effort */ }
+          noteTaskCompleted(isDeepWorkTask(task));
           this.transition(task, 'completed', { result, progress: task.progress ?? 1 });
           this.setStatus(agentId, queue.length ? 'working' : 'idle');
         })
@@ -1392,6 +1396,13 @@ export class AgentRuntime {
 
   private sweep() {
     const now = Date.now();
+    // Closed-loop outcomes: observe the fleet posture each sweep so
+    // protect cycles open/close with measured counters — the rhythm
+    // data that retunes the scheduler's own thresholds.
+    try {
+      const f = fleetFocusSnapshot(this.fleetPressure());
+      observeProtectCycle(f.posture === 'protect', f.deepWorkQueued);
+    } catch { /* telemetry must never break the sweep */ }
     // Fire due routines — runs inside the existing 15s sweeper.
     for (const r of this.routines.values()) {
       if (!r.enabled || r.nextRunAt > now) continue;

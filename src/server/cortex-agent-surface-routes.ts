@@ -23,6 +23,7 @@ import { getAgentRuntime } from '../lib/cortex-agents/runtime';
 import { heldResourceLocks, resourceWaitGraph, lockTelemetry, reclaimStaleResourceLocks } from '../lib/cortex-agents/resource-locks';
 import { activeFleetIntents } from '../lib/cortex-agents/fleet-intents';
 import { fleetFocusSnapshot } from '../lib/cortex-agents/fleet-scheduler';
+import { fleetRhythm } from '../lib/cortex-agents/fleet-outcomes';
 
 interface Deps {
   agentCors: (req: any, res: any) => void;
@@ -426,6 +427,7 @@ export function registerCortexAgentSurfaceRoutes(server: any, deps: Deps): void 
             telemetry: lockTelemetry(),
             intents: activeFleetIntents(undefined, 50),
             fleetFocus: fleetFocusSnapshot(agentRuntime.fleetPressure()),
+            fleetRhythm: fleetRhythm(),
           });
         } catch (e: any) { return json(500, { ok: false, error: e?.message || 'locks read failed' }); }
       });
