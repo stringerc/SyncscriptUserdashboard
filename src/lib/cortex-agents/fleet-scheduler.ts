@@ -22,7 +22,7 @@
 
 import { activeFleetIntents, fleetIntentEffectivePriority } from './fleet-intents';
 import { fleetContentionProfile } from './resource-locks';
-import { taskLockPriority } from './workers-shared';
+import { isDeepWorkTask, taskLockPriority } from './workers-shared';
 
 const INTENT_TTL_MS = 4 * 60_000;          // mirrors fleet-intents INTENT_TTL_MS
 const INTENT_MAX_DELAY_MS = 3 * 60_000;    // never park on one intent longer
@@ -56,6 +56,9 @@ export interface FleetPressure {
   running: number;
   capacity: number;
   queued: number;
+  /** Queued tasks flagged deepWork — the protected class the fleet
+   *  aligns around. Optional: absent means unknown, not zero. */
+  deepWorkQueued?: number;
 }
 
 function saturationParts(p: FleetPressure) {
@@ -133,21 +136,35 @@ export interface FleetFocus {
   queued: number;
   liveIntents: number;
   contentionScore: number;
+  /** Fleet alignment posture: 'protect' when a peak is forecast inside
+   *  the lead window (or saturation is already peak) — the whole crew
+   *  shields interrupts early and exempts deep work from rescheduling. */
+  posture: 'protect' | 'normal';
+  /** How many queued tasks declared deepWork — what we're protecting. */
+  deepWorkQueued: number;
 }
 
 /** "See when the whole team is at peak energy" — one honest snapshot. */
 export function fleetFocusSnapshot(p: FleetPressure): FleetFocus {
   const saturation = fleetSaturation(p);
   const prof = fleetContentionProfile();
+  const forecast = forecastSaturation(p);
+  const posture =
+    saturation >= FOCUS_THRESHOLD ||
+    (forecast.peakEtaMin != null && forecast.peakEtaMin <= FOCUS_FORECAST_LEAD_MIN)
+      ? 'protect'
+      : 'normal';
   return {
     saturation: Math.round(saturation * 1000) / 1000,
-    forecast: forecastSaturation(p),
+    forecast,
     level: saturation >= 0.75 ? 'peak' : saturation >= FOCUS_THRESHOLD ? 'busy' : 'calm',
     running: p.running,
     capacity: p.capacity,
     queued: p.queued,
     liveIntents: activeFleetIntents(undefined, 50).length,
     contentionScore: prof.currentScore,
+    posture,
+    deepWorkQueued: p.deepWorkQueued ?? 0,
   };
 }
 
@@ -189,6 +206,13 @@ export function planTaskDispatch(task: {
   const priority = taskLockPriority({ input });
   const reasons: string[] = [];
   let delayMs = 0;
+
+  // Deep work is the protected class — the fleet aligns AROUND it,
+  // never moves it. Every deferral branch below (intent yield,
+  // forecast shift, trough shift, stagger) is skipped; the lock layer
+  // still arbitrates real resource conflicts at acquire time, now with
+  // the deep-work priority floor from taskLockPriority.
+  if (isDeepWorkTask(task)) return { delayMs: 0, reasons: [] };
 
   // 0. Focus shield — runs BEFORE the pathless bypass: housekeeping
   //    kinds carry no file paths by design, but during fleet-wide peak

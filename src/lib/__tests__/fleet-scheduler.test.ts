@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { planTaskDispatch, fleetFocusSnapshot, forecastSaturation } from '../cortex-agents/fleet-scheduler';
 import { registerFleetIntent, clearFleetIntent } from '../cortex-agents/fleet-intents';
 import { recordLockEvent } from '../cortex-agents/resource-locks';
+import { taskLockPriority } from '../cortex-agents/workers-shared';
 
 const RUN = Date.now().toString(36);
 const P = (n: string) => `/fsched-${RUN}/${n}.md`;
@@ -116,6 +117,58 @@ describe('fleet-scheduler — proactive energy rescheduling', () => {
     } finally {
       clearFleetIntent('fsA');
       clearFleetIntent('fsB');
+    }
+  });
+
+  it('deep work is the protected class — the fleet aligns around it, never moves it', () => {
+    seedEvenOddLedger();
+    // A priority-3 intent overlapping both declared paths would yield
+    // AND forecast-shift an ordinary low-priority task — deepWork
+    // exempts it from every scheduler branch.
+    registerFleetIntent({
+      taskId: 'dwHi', agentId: 'a', kind: 'doc', summary: 'h',
+      paths: [P('a'), P('b')], priority: 3,
+    });
+    // Second intent lifts projected saturation over the peak line so
+    // the forecast branch is actually exercised (matches the
+    // forecast-shift test's two-intent setup).
+    registerFleetIntent({
+      taskId: 'dwLo', agentId: 'a', kind: 'k', summary: 's',
+      paths: [P('lift')], priority: 1,
+    });
+    try {
+      const fleet = { running: 4, capacity: 4, queued: 0 };
+      const deep = planTaskDispatch(task([P('a'), P('b')], { priority: 'low', deepWork: true }), fleet);
+      expect(deep.delayMs).toBe(0);
+      expect(deep.reasons).toEqual([]);
+      // Control: the identical task without the flag IS rescheduled.
+      const plain = planTaskDispatch(task([P('c'), P('d')], { priority: 'low' }), fleet);
+      expect(plain.delayMs).toBeGreaterThan(0);
+      expect(plain.reasons.some((r) => r === 'forecast-shift' || r.startsWith('intent-yield:'))).toBe(true);
+    } finally {
+      clearFleetIntent('dwHi');
+      clearFleetIntent('dwLo');
+    }
+  });
+
+  it('deepWork floors lock priority at 2 so arbitration protects it', () => {
+    expect(taskLockPriority({ input: { priority: 'low', deepWork: true } })).toBe(2);
+    expect(taskLockPriority({ input: { priority: 'urgent', deepWork: true } })).toBe(3);
+    expect(taskLockPriority({ input: { deep_work: true, priority: 'background' } })).toBe(2);
+    expect(taskLockPriority({ input: { priority: 'low' } })).toBe(0);
+  });
+
+  it('fleetFocusSnapshot reports protect posture and the protected deep-work count', () => {
+    for (let i = 0; i < 6; i++) {
+      registerFleetIntent({ taskId: `fw${i}`, agentId: 'a', kind: 'k', summary: 's', paths: [`/fw-${RUN}-${i}.md`], priority: 1 });
+    }
+    try {
+      const f = fleetFocusSnapshot({ running: 4, capacity: 4, queued: 3, deepWorkQueued: 2 });
+      expect(f.saturation).toBeGreaterThanOrEqual(0.7);
+      expect(f.posture).toBe('protect');
+      expect(f.deepWorkQueued).toBe(2);
+    } finally {
+      for (let i = 0; i < 6; i++) clearFleetIntent(`fw${i}`);
     }
   });
 

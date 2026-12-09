@@ -25,6 +25,7 @@ import { selectPolicy } from './learning';
 import { extractTaskResources, findTaskConflicts, conflictAdvisoryBlock, type TaskResources } from './resource-conflicts';
 import { recordLockEvent } from './resource-locks';
 import { planTaskDispatch } from './fleet-scheduler';
+import { isDeepWorkTask } from './workers-shared';
 import { isValidVenture, listVentures } from '../cortex-ventures';
 import { tickPlans } from './plan';
 import type {
@@ -1317,11 +1318,14 @@ export class AgentRuntime {
 
   /** Live fleet pressure for the scheduler + focus snapshot: running vs
    *  summed per-agent concurrency, plus total queued depth. */
-  fleetPressure(): { running: number; capacity: number; queued: number } {
-    let capacity = 0, queued = 0;
+  fleetPressure(): { running: number; capacity: number; queued: number; deepWorkQueued: number } {
+    let capacity = 0, queued = 0, deepWorkQueued = 0;
     for (const a of this.agents.values()) capacity += a.concurrency || 1;
-    for (const q of this.queues.values()) queued += q.length;
-    return { running: this.running.size, capacity: capacity || GLOBAL_CONCURRENCY, queued };
+    for (const q of this.queues.values()) {
+      queued += q.length;
+      for (const t of q) if (isDeepWorkTask(t)) deepWorkQueued++;
+    }
+    return { running: this.running.size, capacity: capacity || GLOBAL_CONCURRENCY, queued, deepWorkQueued };
   }
 
   /**

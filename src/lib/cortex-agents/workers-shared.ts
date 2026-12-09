@@ -153,14 +153,25 @@ export function str(v: unknown, fallback = ''): string {
   return typeof v === 'string' && v.trim() ? v.trim() : fallback;
 }
 
+/** Deep-work tasks declare protected focus time (`input.deepWork` or
+ *  `deep_work: true`) — the fleet scheduler never reschedules them and
+ *  lock arbitration treats them as high-value so they aren't bumped. */
+export function isDeepWorkTask(task: { input?: Record<string, unknown> } | undefined): boolean {
+  return task?.input?.deepWork === true || task?.input?.deep_work === true;
+}
+
 /** Lock priority 0-3 derived from task input — 'urgent' dispatches jump
- *  queued writers/readers via priority inheritance in resource-locks. */
+ *  queued writers/readers via priority inheritance in resource-locks.
+ *  Deep-work tasks floor at 2: protected focus work outranks routine
+ *  and background work in every arbitration. */
 export function taskLockPriority(task: { input?: Record<string, unknown> } | undefined): number {
   const p = str(task?.input?.priority || '').toLowerCase();
-  if (p === 'urgent' || p === 'critical' || task?.input?.urgent === true) return 3;
-  if (p === 'high') return 2;
-  if (p === 'low' || p === 'background') return 0;
-  return 1;
+  let prio: number;
+  if (p === 'urgent' || p === 'critical' || task?.input?.urgent === true) prio = 3;
+  else if (p === 'high') prio = 2;
+  else if (p === 'low' || p === 'background') prio = 0;
+  else prio = 1;
+  return isDeepWorkTask(task) ? Math.max(prio, 2) : prio;
 }
 
 /** Effective priority = declared priority lifted by any boost inherited
