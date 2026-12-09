@@ -23,6 +23,55 @@ export interface ResourceLock {
 const locks = new Map<string, ResourceLock>();
 const LOCK_TTL_MS = 5 * 60_000;
 
+// Wait-for graph: waiter taskId → set of holder taskIds it's blocked on.
+// Edges exist only while acquireResourceLock is polling; removed on
+// success/timeout. Cycle in this graph = deadlock — the newest waiter
+// (the edge that closed the cycle) is aborted and the cycle is named.
+const waitEdges = new Map<string, Set<string>>();
+
+export interface DeadlockInfo {
+  /** Task ids in the cycle, waiter first. */
+  cycle: string[];
+}
+
+function addWaitEdge(waiter: string, holder: string) {
+  let s = waitEdges.get(waiter);
+  if (!s) { s = new Set(); waitEdges.set(waiter, s); }
+  s.add(holder);
+}
+
+function removeWaitEdges(waiter: string) {
+  waitEdges.delete(waiter);
+  for (const s of waitEdges.values()) s.delete(waiter);
+}
+
+/** DFS: is there a wait-for path from `from` back to `to`? Returns the
+ *  node chain if found (from → ... → to). */
+function waitPath(from: string, to: string): string[] | null {
+  const seen = new Set<string>();
+  const stack: { node: string; path: string[] }[] = [{ node: from, path: [from] }];
+  while (stack.length) {
+    const { node, path: p } = stack.pop()!;
+    if (node === to) return p;
+    if (seen.has(node)) continue;
+    seen.add(node);
+    for (const next of waitEdges.get(node) || []) {
+      if (!seen.has(next)) stack.push({ node: next, path: [...p, next] });
+    }
+  }
+  return null;
+}
+
+/** After adding edge waiter→holder, check whether holder already waits
+ *  (transitively) on waiter — that closes a cycle and makes `waiter` the
+ *  newest waiter, which we abort. */
+function detectDeadlock(waiter: string, holder: string): DeadlockInfo | null {
+  const back = waitPath(holder, waiter);
+  if (!back) return null;
+  // back runs holder → … → waiter; the new edge waiter → holder closes it.
+  return { cycle: [...back, back[0]] };
+}
+
 function live(lock: ResourceLock | undefined): lock is ResourceLock {
   return !!lock && Date.now() - lock.ts < LOCK_TTL_MS;
 }
@@ -47,18 +96,34 @@ export function tryAcquireResourceLock(
 
 /** Acquire with bounded waiting — polls every 250ms up to waitMs.
  *  Re-entrant for the same taskId (a task may write the same file in
- *  sequential steps). */
+ *  sequential steps). Deadlock-aware: while waiting, the task registers
+ *  wait-for edges; if its wait would close a cycle it is aborted
+ *  immediately as the newest waiter instead of stalling until TTL. */
 export async function acquireResourceLock(
   key: string,
   taskId: string,
   agentId: string,
   waitMs = 15_000,
-): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number }> {
+): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
   const t0 = Date.now();
   for (;;) {
     const r = tryAcquireResourceLock(key, taskId, agentId);
-    if (r.ok) return { ...r, waitedMs: Date.now() - t0 };
-    if (Date.now() - t0 >= waitMs) return { ok: false, holder: r.holder, waitedMs: Date.now() - t0 };
+    if (r.ok) {
+      removeWaitEdges(taskId);
+      return { ...r, waitedMs: Date.now() - t0 };
+    }
+    if (r.holder && r.holder.taskId !== taskId) {
+      addWaitEdge(taskId, r.holder.taskId);
+      const dl = detectDeadlock(taskId, r.holder.taskId);
+      if (dl) {
+        removeWaitEdges(taskId);
+        return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: dl };
+      }
+    }
+    if (Date.now() - t0 >= waitMs) {
+      removeWaitEdges(taskId);
+      return { ok: false, holder: r.holder, waitedMs: Date.now() - t0 };
+    }
     await new Promise((res) => setTimeout(res, 250));
   }
 }
@@ -73,4 +138,19 @@ export function heldResourceLocks(): { key: string; taskId: string; agentId: str
   sweep();
   const now = Date.now();
   return [...locks.entries()].map(([key, l]) => ({ key, taskId: l.taskId, agentId: l.agentId, ageMs: now - l.ts }));
+}
+
+/** Wait-for graph snapshot: waiter taskId → holder taskIds. Empty edges
+ *  are pruned. Used by diagnostics and deadlock forensics. */
+export function resourceWaitGraph(): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [w, hs] of waitEdges) {
+    const alive = [...hs].filter((h) => {
+      // prune edges to holders that no longer hold anything live
+      for (const l of locks.values()) if (l.taskId === h && live(l)) return true;
+      return false;
+    });
+    if (alive.length) out[w] = alive;
+  }
+  return out;
 }

@@ -4,6 +4,7 @@ import {
   acquireResourceLock,
   releaseResourceLock,
   heldResourceLocks,
+  resourceWaitGraph,
 } from '../cortex-agents/resource-locks';
 
 afterEach(() => {
@@ -63,6 +64,50 @@ describe('resource-locks', () => {
     expect(r.ok).toBe(false);
     expect(r.holder?.taskId).toBe('t1');
     releaseResourceLock('file:/x/a.md', 't1');
+  });
+
+  it('deadlock: wait-for cycle aborts the newest waiter and names the cycle', async () => {
+    // t1 holds A, t2 holds B; then t1 waits on B and t2 waits on A.
+    tryAcquireResourceLock('file:/x/a.md', 't1', 'builder');
+    tryAcquireResourceLock('file:/x/b.md', 't2', 'reviewer');
+    const p1 = acquireResourceLock('file:/x/b.md', 't1', 'builder', 10_000);
+    const p2 = acquireResourceLock('file:/x/a.md', 't2', 'reviewer', 10_000);
+    // Release the held locks shortly after both wait-edges register — the
+    // deadlock-aborted waiter returns immediately; the survivor then
+    // acquires honestly instead of stalling to its timeout.
+    setTimeout(() => {
+      releaseResourceLock('file:/x/a.md', 't1');
+      releaseResourceLock('file:/x/b.md', 't2');
+    }, 800);
+    const [r1, r2] = await Promise.all([p1, p2]);
+    const deadlocked = [r1, r2].filter((r) => r.deadlock);
+    expect(deadlocked.length).toBeGreaterThanOrEqual(1);
+    const cycle = deadlocked[0].deadlock!.cycle;
+    expect(cycle).toContain('t1');
+    expect(cycle).toContain('t2');
+    // At least one waiter is deadlock-aborted; any survivor resolves ok
+    // once the held locks release — never a silent stall. (Both can abort
+    // if they detect in the same poll window — still honest.)
+    const aborted = [r1, r2].filter((r) => !r.ok && r.deadlock);
+    expect(aborted.length).toBeGreaterThanOrEqual(1);
+    for (const r of [r1, r2]) expect(r.ok === true || r.deadlock !== undefined).toBe(true);
+    // Clean up: a surviving acquire may still hold a lock.
+    releaseResourceLock('file:/x/a.md', 't1');
+    releaseResourceLock('file:/x/a.md', 't2');
+    releaseResourceLock('file:/x/b.md', 't1');
+    releaseResourceLock('file:/x/b.md', 't2');
+  });
+
+  it('wait-for graph reports who is blocking whom', async () => {
+    tryAcquireResourceLock('file:/x/a.md', 't1', 'builder');
+    const p = acquireResourceLock('file:/x/a.md', 't2', 'reviewer', 2_000);
+    await new Promise((r) => setTimeout(r, 400));
+    const g = resourceWaitGraph();
+    expect(g['t2']).toContain('t1');
+    releaseResourceLock('file:/x/a.md', 't1');
+    await p;
+    expect(resourceWaitGraph()['t2']).toBeUndefined();
+    releaseResourceLock('file:/x/a.md', 't2'); // p succeeded — t2 now holds it
   });
 
   it('heldResourceLocks reports live holders for diagnostics', () => {

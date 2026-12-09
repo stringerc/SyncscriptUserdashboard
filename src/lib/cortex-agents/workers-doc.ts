@@ -591,7 +591,8 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   const writeLockKey = `file:${path.resolve(outputPath)}`;
   const writeLock = await acquireResourceLock(writeLockKey, ctx.task.id, ctx.task.agentId || 'builder', 30_000);
   if (!writeLock.ok) {
-    throw new Error(`scribe draft succeeded but output is locked by ${writeLock.holder?.agentId}/${writeLock.holder?.taskId} — retry the task`);
+    const dl = writeLock.deadlock ? ` — DEADLOCK cycle: ${writeLock.deadlock.cycle.join(' → ')}` : '';
+    throw new Error(`scribe draft succeeded but output is locked by ${writeLock.holder?.agentId}/${writeLock.holder?.taskId}${dl} — retry the task`);
   }
   let write: any;
   try {

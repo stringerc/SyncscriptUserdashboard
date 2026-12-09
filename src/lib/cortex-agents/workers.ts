@@ -153,7 +153,8 @@ const builderWorker: WorkerHandler = async (ctx) => {
     if (lockKey) {
       const acq = await acquireResourceLock(lockKey, ctx.task.id, ctx.task.agentId, 15_000);
       if (!acq.ok) {
-        results.push({ step: i, tool, lane, ok: false, locked: true, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId} — write deferred, retry the step` });
+        const dl = acq.deadlock ? ` — DEADLOCK cycle: ${acq.deadlock.cycle.join(' → ')}` : '';
+        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred, retry the step` });
         i++;
         ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
         continue;
@@ -703,7 +704,8 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
       if (lockKey) {
         const acq = await acquireResourceLock(lockKey, ctx.task.id, ctx.task.agentId, 15_000);
         if (!acq.ok) {
-          results.push({ step: i, tool, lane, ok: false, locked: true, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId} — write deferred, retry the step` });
+          const dl = acq.deadlock ? ` — DEADLOCK cycle: ${acq.deadlock.cycle.join(' → ')}` : '';
+          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred, retry the step` });
           lanes.reversible++;
           i++;
           ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
