@@ -145,7 +145,7 @@ function adaptLockTTLs() {
 // Rolling window of lock transitions for dashboards/alerting: contention
 // hotspots, wait-time percentiles, renewal success, deadlock frequency.
 // Bounded ring — telemetry must never become the bottleneck it measures.
-export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield' | 'heal' | 'ordergate' | 'orderresolve' | 'intentgate';
+export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield' | 'heal' | 'ordergate' | 'orderresolve' | 'intentgate' | 'schedule';
 export interface LockEvent {
   ts: number;
   type: LockEventType;
@@ -162,6 +162,12 @@ export function recordLockEvent(e: LockEvent) {
   if (lockEvents.length > TELEMETRY_CAP) lockEvents.splice(0, lockEvents.length - TELEMETRY_CAP);
   const cutoff = Date.now() - TELEMETRY_WINDOW_MS;
   while (lockEvents.length && lockEvents[0].ts < cutoff) lockEvents.shift();
+  const w = contentionWeight(e);
+  if (w > 0) {
+    const hourStart = Math.floor(e.ts / 3_600_000) * 3_600_000;
+    HOUR_BUCKETS.set(hourStart, (HOUR_BUCKETS.get(hourStart) || 0) + w);
+    if (Date.now() - lastContentionPersist > 60_000) persistContention();
+  }
   adaptLockTTLs();
 }
 
@@ -231,6 +237,95 @@ export function lockTelemetry(windowMs = 15 * 60_000) {
     intentConflictPairs: intentOrderingRisks().length,
     learnedOrderEdges: (() => { ensureOrderLoaded(); let n = 0; for (const m of learnedOrder.values()) n += m.size; return n; })(),
   };
+}
+
+// ── Contention ledger (Cortex's energy wish) ──────────────────────
+// Per-hour-of-day (UTC) lock pressure, accumulated from every telemetry
+// event and persisted to .cortex-runtime/lock-contention.json so the
+// fleet learns its peak/trough hours across restarts. Raw events age
+// out of lockEvents after 30min — the hourly buckets are the durable
+// memory that makes "shift hard work to calm windows" possible.
+const CONTENTION_FILE = path.resolve(process.cwd(), '.cortex-runtime', 'lock-contention.json');
+const CONTENTION_MAX_AGE_MS = 14 * 86_400_000;
+const HOUR_BUCKETS = new Map<number, number>(); // hourStartMs → pressure weight
+let lastContentionPersist = 0;
+
+function contentionWeight(e: LockEvent): number {
+  const wait = Math.min(e.durationMs ?? 0, 60_000) / 60_000;
+  switch (e.type) {
+    case 'waitfail': case 'deadlock': case 'yield': case 'heal':
+    case 'ordergate': case 'orderresolve': case 'intentgate': case 'schedule':
+      return 1 + wait;
+    case 'acquire': return wait > 0.25 ? wait : 0; // only waited acquires pressure the hour
+    default: return 0;
+  }
+}
+
+function loadContention() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(CONTENTION_FILE, 'utf8'));
+    const cutoff = Date.now() - CONTENTION_MAX_AGE_MS;
+    for (const [k, v] of Object.entries(raw?.hours || {})) {
+      const h = Number(k);
+      if (Number.isFinite(h) && h >= cutoff && typeof v === 'number') HOUR_BUCKETS.set(h, v);
+    }
+  } catch { /* first run or unreadable — start empty */ }
+}
+loadContention();
+
+function persistContention() {
+  lastContentionPersist = Date.now();
+  try {
+    const cutoff = Date.now() - CONTENTION_MAX_AGE_MS;
+    const hours: Record<string, number> = {};
+    for (const [h, s] of HOUR_BUCKETS) if (h >= cutoff) hours[String(h)] = Math.round(s * 100) / 100;
+    fs.mkdirSync(path.dirname(CONTENTION_FILE), { recursive: true });
+    fs.writeFileSync(CONTENTION_FILE, JSON.stringify({ hours }), 'utf8');
+  } catch { /* telemetry must never break locking */ }
+}
+
+export interface ContentionProfile {
+  /** Live pressure right now, 0..1 (last 15min of lock events). */
+  currentScore: number;
+  /** UTC hours historically contended (needs ≥2 days of data). */
+  peakHours: number[];
+  /** UTC hours historically calm. */
+  troughHours: number[];
+  /** 'low' until the ledger spans ≥2 distinct days. */
+  confidence: 'low' | 'medium' | 'high';
+}
+
+/** Hour-of-day contention profile for proactive scheduling. Falls back
+ *  to live-score-only behavior (empty peak/trough lists) until enough
+ *  history accumulates — honest degradation, never invented patterns. */
+export function fleetContentionProfile(): ContentionProfile {
+  const now = Date.now();
+  let live = 0;
+  for (const e of lockEvents) if (e.ts >= now - 15 * 60_000) live += contentionWeight(e);
+  const currentScore = Math.min(1, live / 30);
+
+  // Aggregate bucket scores by UTC hour-of-day, normalized per observed day.
+  const byHour = new Map<number, { score: number; days: Set<number> }>();
+  const allDays = new Set<number>();
+  for (const [hourStart, score] of HOUR_BUCKETS) {
+    const h = new Date(hourStart).getUTCHours();
+    const d = Math.floor(hourStart / 86_400_000);
+    allDays.add(d);
+    let b = byHour.get(h);
+    if (!b) { b = { score: 0, days: new Set() }; byHour.set(h, b); }
+    b.score += score;
+    b.days.add(d);
+  }
+  const confidence: ContentionProfile['confidence'] =
+    allDays.size >= 7 ? 'high' : allDays.size >= 2 ? 'medium' : 'low';
+  if (confidence === 'low' || byHour.size < 4) {
+    return { currentScore, peakHours: [], troughHours: [], confidence };
+  }
+  const avgs = [...byHour.entries()].map(([h, b]) => ({ h, avg: b.score / Math.max(1, b.days.size), days: b.days.size }));
+  const mean = avgs.reduce((s, a) => s + a.avg, 0) / avgs.length;
+  const peakHours = avgs.filter((a) => a.days >= 2 && a.avg > mean * 1.3).map((a) => a.h).sort((x, y) => x - y);
+  const troughHours = avgs.filter((a) => a.days >= 2 && a.avg < mean * 0.7).map((a) => a.h).sort((x, y) => x - y);
+  return { currentScore, peakHours, troughHours, confidence };
 }
 
 // Wait-for graph: waiter taskId → set of holder taskIds it's blocked on.

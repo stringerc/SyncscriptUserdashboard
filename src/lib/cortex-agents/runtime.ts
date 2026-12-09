@@ -23,6 +23,8 @@ import './verification'; // registers the verdict.request vote hook on the messa
 import { extractVerifyRequests } from './verification';
 import { selectPolicy } from './learning';
 import { extractTaskResources, findTaskConflicts, conflictAdvisoryBlock, type TaskResources } from './resource-conflicts';
+import { recordLockEvent } from './resource-locks';
+import { planTaskDispatch } from './fleet-scheduler';
 import { isValidVenture, listVentures } from '../cortex-ventures';
 import { tickPlans } from './plan';
 import type {
@@ -1110,6 +1112,30 @@ export class AgentRuntime {
         // task would silently reorder the agent's commitments.
       }
       if (conflicts.length) peek.conflicts = conflicts;
+      // Proactive energy scheduling (fleet-scheduler): before committing
+      // this task, defer the queue head when the fleet predicts a conflict
+      // — a higher-priority live intent on its paths, a learned contention
+      // peak with a calm trough inside the horizon, or heavy live lock
+      // pressure. Deferrals are capped; the lock-layer gates stay the
+      // backstop so a permanently-contended fleet can't starve the task.
+      if (peek.notBefore && peek.notBefore > Date.now()) {
+        setTimeout(() => this.pumpAll(), peek.notBefore - Date.now() + 50);
+        break;
+      }
+      if ((peek.scheduleDeferrals || 0) < 3) {
+        const plan = planTaskDispatch(peek);
+        if (plan.delayMs > 0) {
+          peek.notBefore = Date.now() + plan.delayMs;
+          peek.dispatchPlan = plan;
+          peek.scheduleDeferrals = (peek.scheduleDeferrals || 0) + 1;
+          this.emit({ type: 'task.schedule', taskId: peek.id, delayMs: plan.delayMs, reasons: plan.reasons, at: Date.now() });
+          recordLockEvent({ ts: Date.now(), type: 'schedule', resource: peek.kind || '*', taskId: peek.id, durationMs: plan.delayMs });
+          this.persist();
+          setTimeout(() => this.pumpAll(), plan.delayMs + 50);
+          break;
+        }
+      }
+      peek.notBefore = undefined;
       const task = queue.shift()!;
       agent.currentTaskId = task.id;
       this.setStatus(agentId, 'working');

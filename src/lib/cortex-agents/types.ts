@@ -74,6 +74,14 @@ export interface AgentTask {
   /** Live resource conflicts detected at pump time (resource-conflicts.ts).
    *  hard=true means a write∩write overlap — the task held in queue. */
   conflicts?: { taskId: string; agentId: string; kind: string; hard: boolean; shared: string[] }[];
+  /** Proactive-schedule deferral: dispatch held until this epoch ms
+   *  (fleet-scheduler.ts). Set while the task sits at queue head. */
+  notBefore?: number;
+  /** How many times the scheduler has deferred this task — capped so a
+   *  permanently-contended fleet can't starve it (lock gates backstop). */
+  scheduleDeferrals?: number;
+  /** Last computed dispatch plan, for audit/telemetry. */
+  dispatchPlan?: { delayMs: number; reasons: string[] };
   telemetry?: TaskTelemetry;
   createdAt: number;
   startedAt?: number;
@@ -174,6 +182,7 @@ export type AgentEvent =
   | { type: 'task.transition'; task: AgentTask; at: number }
   | { type: 'task.progress'; taskId: string; progress: number; at: number }
   | { type: 'task.conflict'; taskId: string; conflicts: { taskId: string; agentId: string; kind: string; hard: boolean; shared: string[] }[]; at: number }
+  | { type: 'task.schedule'; taskId: string; delayMs: number; reasons: string[]; at: number }
   | { type: 'model.health'; model: ModelHealth; at: number }
   | { type: 'model.discovered'; model: ModelHealth; at: number }
   | { type: 'matrix.changed'; tier: RouteTier; candidates: string[]; at: number }
