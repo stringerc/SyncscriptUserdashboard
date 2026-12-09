@@ -46,7 +46,7 @@ import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
 import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, type TaskSpec } from './workers-shared';
-import { acquireResourceLocks, releaseResourceLock } from './resource-locks';
+import { acquireResourceLocks, releaseResourceLock, startLockHeartbeat } from './resource-locks';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { loadAgentMemory, appendAgentMemory, memoryBlock, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
@@ -162,6 +162,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
       }
       heldLocks = acq.acquired;
     }
+    const stopHeartbeat = heldLocks.length ? startLockHeartbeat(heldLocks, ctx.task.id) : null;
     try {
       const out = await toolExecute(tool, args, 45_000, ctx.telemetry);
       results.push({ step: i, tool, lane, ok: out.ok !== false, output: JSON.stringify(out).slice(0, 800) });
@@ -170,6 +171,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
         if (p) executedWrites.push({ tool, path: p });
       }
     } finally {
+      stopHeartbeat?.();
       for (const k of heldLocks) releaseResourceLock(k, ctx.task.id);
     }
     i++;
@@ -716,10 +718,12 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
         }
         heldLocks = acq.acquired;
       }
+      const stopHeartbeat = heldLocks.length ? startLockHeartbeat(heldLocks, ctx.task.id) : null;
       try {
         const out = await toolExecute(tool, args, 45_000, ctx.telemetry);
         results.push({ step: i, tool, lane, ok: out.ok !== false, output: JSON.stringify(out).slice(0, 800) });
       } finally {
+        stopHeartbeat?.();
         for (const k of heldLocks) releaseResourceLock(k, ctx.task.id);
       }
       i++;

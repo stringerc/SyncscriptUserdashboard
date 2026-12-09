@@ -164,11 +164,36 @@ export function releaseResourceLock(key: string, taskId: string) {
   if (l && l.taskId === taskId) locks.delete(key);
 }
 
+/** Lease renewal: a live holder extends its TTL so a legitimately long
+ *  operation never loses its lock mid-write. No-op for non-owners. */
+export function renewResourceLock(key: string, taskId: string): boolean {
+  const l = locks.get(key);
+  if (!l || l.taskId !== taskId || Date.now() - l.ts >= LOCK_TTL_MS) return false;
+  l.ts = Date.now();
+  return true;
+}
+
+/** Explicit reclamation: drop every lock past its TTL. tryAcquire already
+ *  sweeps lazily; this is for watchdogs/diagnostics that want it now. */
+export function reclaimStaleResourceLocks(): number {
+  const before = locks.size;
+  sweep();
+  return before - locks.size;
+}
+
 /** Snapshot for diagnostics/HUD. */
 export function heldResourceLocks(): { key: string; taskId: string; agentId: string; ageMs: number }[] {
   sweep();
   const now = Date.now();
   return [...locks.entries()].map(([key, l]) => ({ key, taskId: l.taskId, agentId: l.agentId, ageMs: now - l.ts }));
+}
+
+/** Heartbeat: renew a held set on an interval so long operations keep
+ *  their lease. Returns a stop function — always call it in finally. */
+export function startLockHeartbeat(keys: string[], taskId: string, intervalMs = 30_000): () => void {
+  const t = setInterval(() => { for (const k of keys) renewResourceLock(k, taskId); }, intervalMs);
+  (t as any).unref?.();
+  return () => clearInterval(t);
 }
 
 /** Wait-for graph snapshot: waiter taskId → holder taskIds. Empty edges

@@ -4,6 +4,9 @@ import {
   acquireResourceLock,
   acquireResourceLocks,
   releaseResourceLock,
+  renewResourceLock,
+  reclaimStaleResourceLocks,
+  startLockHeartbeat,
   heldResourceLocks,
   resourceWaitGraph,
 } from '../cortex-agents/resource-locks';
@@ -142,6 +145,55 @@ describe('resource-locks', () => {
     const r2 = await p2;
     expect(r2.ok).toBe(true);
     for (const k of r2.acquired) releaseResourceLock(k, 't2');
+  });
+
+  it('lease: renewal extends TTL so long holds survive', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    tryAcquireResourceLock('file:/x/a.md', 't1', 'builder');
+    vi.setSystemTime(new Date('2026-01-01T00:04:00Z')); // 4min in
+    expect(renewResourceLock('file:/x/a.md', 't1')).toBe(true);
+    vi.setSystemTime(new Date('2026-01-01T00:07:00Z')); // 3min post-renew < 5min TTL
+    expect(tryAcquireResourceLock('file:/x/a.md', 't2', 'reviewer').ok).toBe(false);
+    vi.setSystemTime(new Date('2026-01-01T00:09:30Z')); // now >5min since renew
+    expect(tryAcquireResourceLock('file:/x/a.md', 't2', 'reviewer').ok).toBe(true);
+    releaseResourceLock('file:/x/a.md', 't2');
+  });
+
+  it('lease: renewal is owner-only and refuses expired locks', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    tryAcquireResourceLock('file:/x/a.md', 't1', 'builder');
+    expect(renewResourceLock('file:/x/a.md', 't2')).toBe(false); // not owner
+    vi.setSystemTime(new Date('2026-01-01T00:06:00Z')); // expired
+    expect(renewResourceLock('file:/x/a.md', 't1')).toBe(false); // too late
+    expect(tryAcquireResourceLock('file:/x/a.md', 't2', 'reviewer').ok).toBe(true);
+    releaseResourceLock('file:/x/a.md', 't2');
+  });
+
+  it('reclaim: explicit sweep drops stale locks and reports count', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    tryAcquireResourceLock('file:/x/a.md', 't1', 'builder');
+    tryAcquireResourceLock('file:/x/b.md', 't2', 'reviewer');
+    vi.setSystemTime(new Date('2026-01-01T00:06:00Z'));
+    expect(reclaimStaleResourceLocks()).toBe(2);
+    expect(heldResourceLocks()).toEqual([]);
+    tryAcquireResourceLock('file:/x/c.md', 't3', 'sentinel'); // fresh lock survives
+    expect(heldResourceLocks().map((l) => l.key)).toEqual(['file:/x/c.md']);
+    releaseResourceLock('file:/x/c.md', 't3');
+  });
+
+  it('heartbeat: interval renews held locks until stopped', async () => {
+    vi.useFakeTimers();
+    tryAcquireResourceLock('file:/x/a.md', 't1', 'builder');
+    const stop = startLockHeartbeat(['file:/x/a.md'], 't1', 1_000);
+    await vi.advanceTimersByTimeAsync(240_000); // 4min — heartbeat kept lease fresh
+    expect(tryAcquireResourceLock('file:/x/a.md', 't2', 'reviewer').ok).toBe(false);
+    stop();
+    await vi.advanceTimersByTimeAsync(400_000); // 6min16s post-stop — lease expires
+    expect(tryAcquireResourceLock('file:/x/a.md', 't2', 'reviewer').ok).toBe(true);
+    releaseResourceLock('file:/x/a.md', 't2');
   });
 
   it('heldResourceLocks reports live holders for diagnostics', () => {

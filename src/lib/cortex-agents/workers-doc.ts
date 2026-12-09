@@ -595,9 +595,11 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     throw new Error(`scribe draft succeeded but output is locked by ${writeLock.holder?.agentId}/${writeLock.holder?.taskId}${dl} — retry the task`);
   }
   let write: any;
+  const stopHeartbeat = startLockHeartbeat([writeLockKey], ctx.task.id);
   try {
     write = await toolExecute('write_file', { path: outputPath, content }, 60_000, ctx.telemetry);
   } finally {
+    stopHeartbeat();
     releaseResourceLock(writeLockKey, ctx.task.id);
   }
   if (write.ok === false) {
