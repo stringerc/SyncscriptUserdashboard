@@ -16,6 +16,16 @@
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
 import { toolExecute, str } from './workers-shared';
+import {
+  verifyClaims,
+  mergeEntailmentVerdicts,
+  resolveCitationSource,
+  normalizeCriteria,
+  checkAcceptanceCriteria,
+  revisionIntroducesUnsupportedClaims,
+  loadWorkspaceStandard,
+  parseCritiqueVerdict,
+} from './scribe-verify';
 
 const MAX_READ_STEPS = 10;
 const PER_SOURCE_CAP = 16_000; // chars kept per tool result
@@ -52,10 +62,22 @@ ISSUES:
 
 Flag only real problems: substantive claims with no citation marker, dates that contradict today's date or the document-so-far, content repeating what precedes it, sections that drift off the task, fabricated-sounding specifics presented as fact. Do NOT flag style, tone, or length. Under 6 issues. Output nothing else.`;
 
+// Entailment pass: lexical support scoring flags borderline claims; this
+// bounded fast-tier check judges whether the cited source actually
+// supports each flagged claim (paraphrase rescue + fabrication catch).
+const ENTAIL_SYSTEM = `You are a legal-grade fact checker. For each numbered CLAIM, decide whether the provided SOURCE TEXT actually supports it — not merely mentions the topic, but supports the specific assertion (dates, amounts, obligations, outcomes).
+
+Output ONLY a JSON array of the claim NUMBERS that are NOT supported by their sources. Output [] if every claim is supported. No other text.`;
+
 export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
   const outputPath = str(ctx.task.input.outputPath || ctx.task.input.path || ctx.task.input.file);
   const workspace = str(ctx.task.input.workspace);
+  // Spec-anchored contract: the workspace that declared this opportunity
+  // can attach acceptanceCriteria (checked deterministically post-draft)
+  // and a reviewStandard (injected into the critic — domain specialist).
+  const acceptanceCriteria = normalizeCriteria(ctx.task.input.acceptanceCriteria);
+  const declaredStandard = str(ctx.task.input.reviewStandard);
   if (!instruction) throw new Error('doc task requires input.instruction');
   if (!outputPath) throw new Error('doc task requires input.outputPath — the deliverable must name its destination');
 
@@ -98,6 +120,9 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
 
   const evidence: string[] = [];
   const evidenceSources: string[] = [];
+  // Per-source text map — claim-level verification resolves each citation
+  // back to the actual gathered bytes, not just the filename.
+  const evidenceBySource = new Map<string, string>();
   let evidenceChars = 0;
   let readsExecuted = 0;
   let readsFailed = 0;
@@ -107,6 +132,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     readsExecuted++;
     if (out.ok === false) { readsFailed++; continue; }
     const srcPath = String((step.args as any)?.path || (step.args as any)?.file || '');
+    const srcName = srcPath ? path.basename(srcPath) : `tool:${step.tool}`;
     if (srcPath) evidenceSources.push(path.basename(srcPath));
     const text = JSON.stringify(out);
     // Agent-internal protocol dumps (workspace_op fences etc.) are never
@@ -117,6 +143,7 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     const kept = text.length > PER_SOURCE_CAP ? text.slice(0, PER_SOURCE_CAP) + '…[truncated]' : text;
     if (evidenceChars + kept.length > TOTAL_EVIDENCE_CAP) break;
     evidence.push(`### ${step.why || String(step.tool)}\n${kept}`);
+    evidenceBySource.set(srcName, ((evidenceBySource.get(srcName) || '') + '\n' + kept).slice(0, 40_000));
     evidenceChars += kept.length;
     ctx.progress(0.05 + 0.45 * (readsExecuted / Math.max(readSteps.length, 1)));
   }
@@ -152,14 +179,33 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     return text;
   };
 
+  // ── Domain-specialist overlay + acceptance contract ──
+  // The workspace's own rules (AGENTS.md, .cursor/rules/*.mdc) become the
+  // critic's standard — custody docs get judged by custody rules, code
+  // docs by repo conventions. A manifest-declared reviewStandard takes
+  // precedence as the primary standard; workspace rules always append.
+  const workspaceStandard = [declaredStandard, loadWorkspaceStandard(workspace)]
+    .filter(Boolean)
+    .join('\n\n')
+    .slice(0, 3500);
+  const contractLines: string[] = [];
+  if (acceptanceCriteria?.requiredSections?.length) {
+    contractLines.push(`Required sections (must appear as ## headings): ${acceptanceCriteria.requiredSections.join(', ')}`);
+  }
+  for (const n of acceptanceCriteria?.notes || []) contractLines.push(`- ${n}`);
+  const contractBlock = contractLines.length
+    ? `ACCEPTANCE CONTRACT — the workspace declared these; the finished artifact is checked against them:\n${contractLines.join('\n')}\n\n`
+    : '';
+
   // Outline: small call, JSON array of section titles. Fall back to one
-  // whole-document section when the planner flakes.
+  // whole-document section when the planner flakes. Required sections
+  // from the contract are appended so the outline can't omit them.
   const outlineText = await ctx.llm({
     tier: 'fast',
     maxTokens: 600,
     messages: [
       { role: 'system', content: `Break this document task into 3-8 Markdown sections. Output ONLY a JSON array of section titles, e.g. ["Case Posture","Deadlines","Witnesses","Gaps / not verified"].` },
-      { role: 'user', content: instruction },
+      { role: 'user', content: instruction + (acceptanceCriteria?.requiredSections?.length ? `\n\nMust include sections covering: ${acceptanceCriteria.requiredSections.join(', ')}.` : '') },
     ],
   }).catch(() => '');
   let sections: string[] = [];
@@ -179,12 +225,13 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   let docSoFar = '';
   // Critique-revise stats — surfaced in the task result so a silent
   // quality regression is visible in agent telemetry, not just the file.
-  const critiqueStats = { reviewed: 0, passed: 0, revised: 0, revisionRejected: 0, errors: 0 };
+  const critiqueStats = { reviewed: 0, passed: 0, revised: 0, revisionRejected: 0, blockedUnsupported: 0, errors: 0 };
   for (let si = 0; si < sections.length; si++) {
     if (ctx.signal.aborted) throw new Error('cancelled');
     const sectionTitle = sections[si];
     const sectionPrompt =
       `TASK:\n${instruction}\n\nSECTION TO WRITE: "${sectionTitle}"\n` +
+      contractBlock +
       (si === sections.length - 1 || /gaps/i.test(sectionTitle)
         ? 'This is the closing section — include "## Gaps / not verified" if not already covered.\n'
         : '') +
@@ -210,16 +257,17 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
             tier: 'fast',
             maxTokens: 500,
             messages: [
-              { role: 'system', content: CRITIQUE_SYSTEM },
+              { role: 'system', content: CRITIQUE_SYSTEM + (workspaceStandard ? `\n\nWORKSPACE STANDARD — the workspace's own written rules; enforce them as the review bar:\n${workspaceStandard}` : '') },
               {
                 role: 'user',
                 content:
-                  `TODAY: ${TODAY}\nTASK:\n${instruction}\n\nDOCUMENT SO FAR:\n${docSoFar || '(first section)'}\n\nSECTION "${sectionTitle}":\n${kept.slice(0, 8000)}`,
+                  `TODAY: ${TODAY}\nTASK:\n${instruction}\n\n` +
+                  contractBlock +
+                  `DOCUMENT SO FAR:\n${docSoFar || '(first section)'}\n\nSECTION "${sectionTitle}":\n${kept.slice(0, 8000)}`,
               },
             ],
           }) || '');
-          const wantsRevise = /VERDICT:\s*REVISE/i.test(verdict);
-          const issues = verdict.split('\n').filter((l) => /^\s*-\s+/.test(l)).map((l) => l.replace(/^\s*-\s+/, '').trim()).filter(Boolean).slice(0, 6);
+          const { revise: wantsRevise, issues } = parseCritiqueVerdict(verdict);
           if (wantsRevise && issues.length) {
             const revised = await cleanDraft([
               { role: 'system', content: DRAFT_SYSTEM },
@@ -236,7 +284,13 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
             // Degenerate-revision guard: a revision less than half the
             // original length is almost always a truncated/flaked call —
             // keep the reviewed draft rather than ship the wreck.
-            if (candidate && candidate.length >= kept.length * 0.5 && !isProtocolNoise(candidate)) {
+            // Evidence-locked gate (Paper Pilot): a revision may clarify but
+            // must not smuggle in NEW uncited claims the draft didn't have.
+            const unsupportedNew = candidate ? revisionIntroducesUnsupportedClaims(kept, candidate) : [];
+            if (candidate && unsupportedNew.length) {
+              critiqueStats.blockedUnsupported++;
+            }
+            if (candidate && candidate.length >= kept.length * 0.5 && !isProtocolNoise(candidate) && !unsupportedNew.length) {
               kept = candidate;
               critiqueStats.revised++;
             } else {
@@ -345,6 +399,53 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   verification.consistencyFlags = consistencyFlags.length;
   if (consistencyFlags.length) gateNotes.push(`- Consistency: ${consistencyFlags.slice(0, 5).join('; ')}`);
 
+  // 4. Acceptance criteria — the spec-anchored contract. The workspace
+  // declared what "done" means; check the artifact against it directly.
+  if (acceptanceCriteria) {
+    const cr = checkAcceptanceCriteria(content, acceptanceCriteria);
+    verification.acceptanceCriteria = { passed: cr.passed.length, failed: cr.failed };
+    for (const f of cr.failed) gateNotes.push(`- Acceptance criteria FAILED: ${f}`);
+  }
+
+  // 5. Claim-level verification — a citation marker proves a source was
+  // gathered, not that it supports the claim. Lexical scoring finds
+  // borderline claims; a bounded entailment pass judges them against the
+  // actual source text. Unsupported claims are reported, never silently
+  // shipped or silently dropped.
+  const cv = verifyClaims(content, evidenceBySource);
+  let entailment = { ran: false, unsupported: [] as string[] };
+  if (cv.borderline.length) {
+    const batch = cv.borderlineClaims.slice(0, 12);
+    try {
+      const srcBlocks = batch.map((c, i) =>
+        `CLAIM ${i + 1}: ${c.text}\nSOURCES:\n${c.citations.map((cit) => `[${cit}]\n${resolveCitationSource(cit, evidenceBySource).slice(0, 1500) || '(source text unavailable)'}`).join('\n')}`,
+      );
+      const out = String(await ctx.llm({
+        tier: 'fast',
+        maxTokens: 400,
+        messages: [
+          { role: 'system', content: ENTAIL_SYSTEM },
+          { role: 'user', content: srcBlocks.join('\n\n') },
+        ],
+      }) || '');
+      const m = out.match(/\[[\s\d,\s]*\]/);
+      const idx = m ? (JSON.parse(m[0]) as number[]).filter((n) => Number.isInteger(n) && n >= 1 && n <= batch.length) : null;
+      if (idx) {
+        entailment = { ran: true, unsupported: idx.map((n) => batch[n - 1].text) };
+      }
+    } catch { /* entailment is best-effort — borderline stays conservative */ }
+  }
+  const mergedClaims = mergeEntailmentVerdicts(cv, entailment);
+  verification.claimsChecked = cv.checked;
+  verification.claimsSupported = mergedClaims.supported;
+  verification.claimsUnsupported = mergedClaims.unsupported.length;
+  verification.claimsUncited = cv.uncited;
+  verification.claimsUnverified = cv.unverified;
+  verification.entailmentRan = entailment.ran;
+  if (mergedClaims.unsupported.length) {
+    gateNotes.push(`- Claims not supported by their cited sources: ${mergedClaims.unsupported.slice(0, 5).map((s) => `"${s.slice(0, 80)}"`).join('; ')}`);
+  }
+
   if (gateNotes.length) {
     content += `\n\n## Verification report (automated)\n\n${gateNotes.join('\n')}`;
   }
@@ -380,6 +481,8 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     sectionFailures: sectionGaps.length,
     coherenceMemory: docSoFar ? 'active' : 'none',
     critique: critiqueStats,
+    reviewStandard: declaredStandard ? 'declared+workspace' : workspaceStandard ? 'workspace' : 'generic',
+    acceptanceContract: acceptanceCriteria ? 'enforced' : 'none',
     verification,
     verified,
     note: verified

@@ -18,8 +18,15 @@
  *     "reviewEveryDays": 21,
  *     "artifacts": [{ "glob": "HEARING_NOTEBOOK_*.md" }],
  *     "instruction": "Full spec handed to the builder agent on approval.",
- *     "agentId": "builder"            // optional, default 'builder'
- *   }]
+ *     "agentId": "builder",           // optional, default 'builder'
+ *     "output": "FILE.md",            // optional → routes to scribe 'doc' kind
+ *     "acceptanceCriteria": {...},    // optional → spec-anchored contract the
+ *                                    //   artifact is verified against
+ *     "reviewStandard": "..."         // optional → domain standard injected
+ *                                    //   into the critic (per-rule or
+ *                                    //   manifest-level)
+ *   }],
+ *   "reviewStandard": "..."           // optional manifest-level default
  * }
  *
  * Design rules:
@@ -50,10 +57,16 @@ export interface OpportunityRule {
    *  scribe ('doc') pipeline, which gathers → drafts → writes → verifies. */
   output?: string;
   agentId?: string;
+  /** Spec-anchored contract: requiredSections / requireGapsSection /
+   *  requireSourceMarkers / minWords / notes — verified deterministically. */
+  acceptanceCriteria?: unknown;
+  /** Domain standard injected into the doc critic (elite-counsel bar etc.). */
+  reviewStandard?: string;
 }
 
 interface OpportunitiesManifest {
   rules?: OpportunityRule[];
+  reviewStandard?: string;
 }
 
 /** Proposal-ready descriptor — mirrors ProactiveProposal minus engine-owned fields. */
@@ -175,6 +188,7 @@ export function collectOpportunityGaps(): { scanned: number; opportunities: Oppo
       const note = artifactStateNote(newest || null, reviewDays);
       const agentId = rule.agentId || 'builder';
       const outputPath = rule.output ? path.join(root, rule.output) : undefined;
+      const reviewStandard = rule.reviewStandard || manifest.reviewStandard;
       result.opportunities.push({
         category: 'artifact_opportunity',
         title: rule.title,
@@ -186,7 +200,13 @@ export function collectOpportunityGaps(): { scanned: number; opportunities: Oppo
           agentId,
           kind: outputPath ? 'doc' : 'task',
           title: rule.title,
-          input: { instruction: rule.instruction, workspace: root, ...(outputPath ? { outputPath } : {}) },
+          input: {
+            instruction: rule.instruction,
+            workspace: root,
+            ...(outputPath ? { outputPath } : {}),
+            ...(rule.acceptanceCriteria ? { acceptanceCriteria: rule.acceptanceCriteria } : {}),
+            ...(reviewStandard ? { reviewStandard } : {}),
+          },
         },
         requiresApproval: true,
         autonomyTier: 2,
