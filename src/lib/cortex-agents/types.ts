@@ -80,6 +80,9 @@ export interface AgentTask {
   /** How many times the scheduler has deferred this task — capped so a
    *  permanently-contended fleet can't starve it (lock gates backstop). */
   scheduleDeferrals?: number;
+  /** Source agent id when this task was moved by an approved handoff
+   *  (fleet-handoff.ts). Audit trail for cross-team load balancing. */
+  handoffFrom?: AgentId;
   /** Last computed dispatch plan, for audit/telemetry. */
   dispatchPlan?: { delayMs: number; reasons: string[] };
   telemetry?: TaskTelemetry;
@@ -183,6 +186,7 @@ export type AgentEvent =
   | { type: 'task.progress'; taskId: string; progress: number; at: number }
   | { type: 'task.conflict'; taskId: string; conflicts: { taskId: string; agentId: string; kind: string; hard: boolean; shared: string[] }[]; at: number }
   | { type: 'task.schedule'; taskId: string; delayMs: number; reasons: string[]; at: number }
+  | { type: 'task.handoff'; taskId: string; fromAgentId: AgentId; toAgentId: AgentId; at: number }
   | { type: 'model.health'; model: ModelHealth; at: number }
   | { type: 'model.discovered'; model: ModelHealth; at: number }
   | { type: 'matrix.changed'; tier: RouteTier; candidates: string[]; at: number }

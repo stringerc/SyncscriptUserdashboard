@@ -52,9 +52,23 @@ export interface ProtectCycle {
   deferrals: number;
 }
 
+export interface HandoffRecord {
+  taskId: string;
+  fromAgent: string;
+  toAgent: string;
+  kind: string;
+  ok: boolean;
+  durationMs: number;
+  at: number;
+}
+
 interface OutcomesState {
   cycles: ProtectCycle[];
   thresholds: { focus: number; leadMin: number };
+  /** Executed handoffs with their terminal outcomes — the
+   *  collaboration-yield ledger. Did moving work across teams
+   *  accelerate delivery or just relocate the wait? */
+  handoffs: HandoffRecord[];
 }
 
 let state: OutcomesState | null = null;
@@ -70,9 +84,10 @@ function load(): OutcomesState {
         focus: typeof raw.thresholds?.focus === 'number' ? raw.thresholds.focus : DEFAULT_FOCUS,
         leadMin: typeof raw.thresholds?.leadMin === 'number' ? raw.thresholds.leadMin : DEFAULT_LEAD_MIN,
       },
+      handoffs: Array.isArray(raw.handoffs) ? raw.handoffs.slice(-MAX_CYCLES) : [],
     };
   } catch {
-    state = { cycles: [], thresholds: { focus: DEFAULT_FOCUS, leadMin: DEFAULT_LEAD_MIN } };
+    state = { cycles: [], thresholds: { focus: DEFAULT_FOCUS, leadMin: DEFAULT_LEAD_MIN }, handoffs: [] };
   }
   // An open cycle from a previous process can't be honestly resumed —
   // close it at load time with whatever it observed.
@@ -161,6 +176,16 @@ export function noteScheduleDeferral() {
   if (active) active.deferrals++;
 }
 
+/** An approved handoff's task reached a terminal state. Appended to the
+ *  persisted ledger so fleetRhythm can report collaboration yield —
+ *  which pairings deliver and which just move the queue. */
+export function noteHandoffOutcome(rec: Omit<HandoffRecord, 'at'>) {
+  const s = load();
+  s.handoffs.push({ ...rec, at: Date.now() });
+  if (s.handoffs.length > MAX_CYCLES) s.handoffs = s.handoffs.slice(-MAX_CYCLES);
+  persist();
+}
+
 /** The thresholds the scheduler should actually use — learned from
  *  settled cycles once enough evidence exists, defaults until then. */
 export function adaptiveThresholds(): { focusThreshold: number; forecastLeadMin: number } {
@@ -183,6 +208,14 @@ export interface FleetRhythm {
   active: boolean;
   /** The most recently closed cycle, raw — sub-60s blips included. */
   lastCycle: ProtectCycle | null;
+  /** Collaboration yield from executed handoffs — did cross-team moves
+   *  produce completions, and how fast? Null rates until ≥1 record. */
+  handoffs: {
+    executed: number;
+    succeeded: number;
+    successRate: number | null;
+    avgDurationMs: number | null;
+  };
 }
 
 export function fleetRhythm(): FleetRhythm {
@@ -200,6 +233,17 @@ export function fleetRhythm(): FleetRhythm {
     avgDeferrals: avg((c) => c.deferrals),
     active: active != null,
     lastCycle: s.cycles.length ? s.cycles[s.cycles.length - 1] : null,
+    handoffs: (() => {
+      const h = s.handoffs;
+      if (!h.length) return { executed: 0, succeeded: 0, successRate: null, avgDurationMs: null };
+      const ok = h.filter((r) => r.ok);
+      return {
+        executed: h.length,
+        succeeded: ok.length,
+        successRate: Math.round((ok.length / h.length) * 100) / 100,
+        avgDurationMs: Math.round(h.reduce((a, r) => a + r.durationMs, 0) / h.length),
+      };
+    })(),
   };
 }
 

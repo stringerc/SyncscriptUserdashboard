@@ -26,7 +26,8 @@ import { extractTaskResources, findTaskConflicts, conflictAdvisoryBlock, type Ta
 import { recordLockEvent } from './resource-locks';
 import { fleetFocusSnapshot, planTaskDispatch } from './fleet-scheduler';
 import { isDeepWorkTask } from './workers-shared';
-import { noteScheduleDeferral, noteTaskCompleted, noteTaskStarted, observeProtectCycle } from './fleet-outcomes';
+import { noteHandoffOutcome, noteScheduleDeferral, noteTaskCompleted, noteTaskStarted, observeProtectCycle } from './fleet-outcomes';
+import { listHandoffProposals, markHandoffExecuted, recordHandoffOutcome, resolveHandoffProposal, scanHandoffOpportunities, type HandoffAgentView, type HandoffTaskView, type HandoffWorld } from './fleet-handoff';
 import { isValidVenture, listVentures } from '../cortex-ventures';
 import { tickPlans } from './plan';
 import type {
@@ -393,6 +394,9 @@ export class AgentRuntime {
   private agents = new Map<AgentId, AgentState>();
   private tasks = new Map<string, AgentTask>();
   private queues = new Map<AgentId, AgentTask[]>();
+  /** Handoff scan throttle — the proposal engine runs at most once a
+   *  minute inside the 15s sweeper (fleet-handoff.ts). */
+  private lastHandoffScan = 0;
   private running = new Map<string, AbortController>();
   /** Resource footprints of in-flight tasks — conflict detection reads
    *  this at pump time; entries die with their task. */
@@ -1256,6 +1260,7 @@ export class AgentRuntime {
           } catch { /* best-effort */ }
           noteTaskCompleted(isDeepWorkTask(task));
           this.transition(task, 'completed', { result, progress: task.progress ?? 1 });
+          this.noteHandoffTerminal(task, true);
           this.setStatus(agentId, queue.length ? 'working' : 'idle');
         })
         .catch((err: any) => {
@@ -1263,6 +1268,7 @@ export class AgentRuntime {
           const msg = String(err?.message || err).slice(0, 300);
           if (task.telemetry) task.telemetry.failureClass = classifyFailure(msg);
           this.transition(task, 'failed', { error: msg });
+          this.noteHandoffTerminal(task, false);
           this.setStatus(agentId, 'error');
           this.maybeRetry(task, msg);
           // Error is not terminal — next pump returns to idle if queue empty.
@@ -1318,6 +1324,113 @@ export class AgentRuntime {
 
   private pumpAll() {
     for (const agentId of this.queues.keys()) this.pump(agentId);
+  }
+
+  /** Fleet snapshot for the handoff scanner: per-agent views (running
+   *  vs capacity vs queue depth), flattened queued tasks, and per-kind
+   *  velocity learned from completed tasks' actual durations. */
+  private buildHandoffWorld(): HandoffWorld {
+    const runningByAgent = new Map<string, number>();
+    for (const tid of this.running.keys()) {
+      const t = this.tasks.get(tid);
+      if (t) runningByAgent.set(t.agentId, (runningByAgent.get(t.agentId) || 0) + 1);
+    }
+    const agents: HandoffAgentView[] = [...this.agents.values()].map((a) => ({
+      id: a.id, name: a.name, role: a.role, blurb: a.blurb,
+      concurrency: a.concurrency || 1, status: a.status,
+      running: runningByAgent.get(a.id) || 0,
+      queued: this.queues.get(a.id)?.length || 0,
+    }));
+    const queued: HandoffTaskView[] = [];
+    for (const q of this.queues.values())
+      for (const t of q) if (t.status === 'queued') queued.push(t);
+    const sums = new Map<string, { n: number; ms: number }>();
+    const byKind = new Map<string, number[]>();
+    for (const t of this.tasks.values()) {
+      if (t.status !== 'completed' || t.startedAt == null || t.finishedAt == null) continue;
+      const ms = t.finishedAt - t.startedAt;
+      if (ms <= 0) continue;
+      const k = `${t.agentId}|${t.kind}`;
+      const s = sums.get(k) || { n: 0, ms: 0 };
+      s.n++; s.ms += ms; sums.set(k, s);
+      const arr = byKind.get(t.kind) || [];
+      arr.push(ms); byKind.set(t.kind, arr);
+    }
+    const kindAvgMs: Record<string, number> = {};
+    for (const [k, s] of sums) kindAvgMs[k] = Math.round(s.ms / s.n);
+    const kindMedianMs: Record<string, number> = {};
+    for (const [kind, arr] of byKind) {
+      arr.sort((x, y) => x - y);
+      kindMedianMs[kind] = arr[Math.floor(arr.length / 2)];
+    }
+    return { agents, queued, kindAvgMs, kindMedianMs };
+  }
+
+  /** Execute an approved handoff: move a QUEUED task to another agent's
+   *  queue. Running work is never preempted — the handoff is a scheduling
+   *  decision made before dispatch, not an interruption. The task keeps
+   *  its id/history; handoffFrom records provenance for the outcome
+   *  ledger's collaboration-yield measurement. */
+  handoffTask(taskId: string, toAgentId: AgentId): { ok: boolean; error?: string } {
+    const task = this.tasks.get(taskId);
+    if (!task) return { ok: false, error: 'unknown task' };
+    if (task.status !== 'queued') return { ok: false, error: `task is ${task.status}, not queued` };
+    const toAgent = this.agents.get(toAgentId);
+    if (!toAgent) return { ok: false, error: `unknown agent: ${toAgentId}` };
+    if (toAgent.status === 'retired') return { ok: false, error: `${toAgent.name} is retired` };
+    const fromQ = this.queues.get(task.agentId);
+    const idx = fromQ ? fromQ.indexOf(task) : -1;
+    if (idx < 0) return { ok: false, error: 'task not in source queue' };
+    fromQ!.splice(idx, 1);
+    const fromId = task.agentId;
+    task.agentId = toAgentId;
+    task.handoffFrom = fromId;
+    // Fresh queue, fresh scheduling budget — the deferral cap exists to
+    // prevent starvation, and a handoff is a deliberate re-placement.
+    task.scheduleDeferrals = 0;
+    task.notBefore = undefined;
+    task.dispatchPlan = undefined;
+    let toQ = this.queues.get(toAgentId);
+    if (!toQ) { toQ = []; this.queues.set(toAgentId, toQ); }
+    toQ.push(task);
+    this.emit({ type: 'task.handoff', taskId, fromAgentId: fromId, toAgentId, at: Date.now() });
+    this.persist();
+    this.pumpAll();
+    return { ok: true };
+  }
+
+  /** Approve a pending handoff proposal and execute the move. */
+  approveHandoff(taskId: string): { ok: boolean; error?: string } {
+    const p = resolveHandoffProposal(taskId, 'approve');
+    if (!p) return { ok: false, error: 'no pending proposal for task' };
+    const r = this.handoffTask(p.taskId, p.toAgentId as AgentId);
+    if (!r.ok) return r;
+    markHandoffExecuted(p.taskId);
+    return { ok: true };
+  }
+
+  rejectHandoff(taskId: string): { ok: boolean } {
+    return { ok: resolveHandoffProposal(taskId, 'reject') != null };
+  }
+
+  /** Pending + recent handoff proposals for the surface endpoint. */
+  listHandoffs() {
+    return listHandoffProposals();
+  }
+
+  /** A handed-off task reached a terminal state — feed BOTH ledgers:
+   *  the proposal record (per-task outcome) and fleet-outcomes (the
+   *  collaboration-yield aggregate that future matching can learn from). */
+  private noteHandoffTerminal(task: AgentTask, ok: boolean) {
+    if (!task.handoffFrom) return;
+    const dur = Math.max(0, (task.finishedAt ?? Date.now()) - (task.startedAt ?? task.createdAt));
+    try {
+      recordHandoffOutcome(task.id, ok, dur);
+      noteHandoffOutcome({
+        taskId: task.id, fromAgent: task.handoffFrom, toAgent: task.agentId,
+        kind: task.kind, ok, durationMs: dur,
+      });
+    } catch { /* ledgers are advisory — never break task completion */ }
   }
 
   /** Live fleet pressure for the scheduler + focus snapshot: running vs
@@ -1403,6 +1516,14 @@ export class AgentRuntime {
       const f = fleetFocusSnapshot(this.fleetPressure());
       observeProtectCycle(f.posture === 'protect', f.deepWorkQueued);
     } catch { /* telemetry must never break the sweep */ }
+    // Cross-team load balancing (fleet-handoff.ts): once a minute, score
+    // every queued task against every agent's forecast/skill/velocity
+    // and refresh the pending-proposal store. Proposals never execute
+    // on their own — approval is a separate, explicit act.
+    if (now - this.lastHandoffScan > 60_000) {
+      this.lastHandoffScan = now;
+      try { scanHandoffOpportunities(this.buildHandoffWorld()); } catch { /* advisory — never break the sweep */ }
+    }
     // Fire due routines — runs inside the existing 15s sweeper.
     for (const r of this.routines.values()) {
       if (!r.enabled || r.nextRunAt > now) continue;

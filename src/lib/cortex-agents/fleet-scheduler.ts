@@ -94,18 +94,12 @@ export interface SaturationForecast {
   postPeakTroughInMin: number | null;
 }
 
-/** Predictive saturation — forecast where the fleet's energy is
- *  heading BEFORE it gets there. Utilization and intent load are held
- *  at current levels (arrivals are unknowable); the contention
- *  component is projected from the learned hour-of-day ledger. When
- *  the ledger is 'low' confidence the forecast degrades to "now" —
- *  honest, never invented. */
-export function forecastSaturation(fleet: FleetPressure): SaturationForecast {
-  const { utilise, intentLoad } = saturationParts(fleet);
-  const prof = fleetContentionProfile();
-  const hourly = prof.hourlyAvg;
+/** Shared forecast core — saturation components in, 12h hour-of-day
+ *  projection out. contentionAt falls back to the live score when the
+ *  ledger lacks history (honest 'now', never invented patterns). */
+function forecastCore(utilise: number, intentLoad: number, hourly: number[] | null, liveScore: number, troughHours: number[]): SaturationForecast {
   const contentionAt = (ts: number) =>
-    hourly ? hourly[new Date(ts).getUTCHours()] ?? 0 : prof.currentScore;
+    hourly ? hourly[new Date(ts).getUTCHours()] ?? 0 : liveScore;
   const satAt = (c: number) => Math.min(1, 0.55 * utilise + 0.3 * intentLoad + 0.15 * c);
   const now = Date.now();
   const in15m = satAt(contentionAt(now + 15 * 60_000));
@@ -123,7 +117,7 @@ export function forecastSaturation(fleet: FleetPressure): SaturationForecast {
       // hour whose normalized pressure sits in the bottom 40%.
       const isTrough = (t: number) => {
         const h = new Date(t).getUTCHours();
-        return prof.troughHours.includes(h) || (hourly[h] ?? 1) <= 0.4;
+        return troughHours.includes(h) || (hourly[h] ?? 1) <= 0.4;
       };
       const troughIdx = boundaries.findIndex((t, j) => j > peakIdx && isTrough(t));
       if (troughIdx > peakIdx) postPeakTroughInMin = Math.round((boundaries[troughIdx] - now) / 60_000);
@@ -131,6 +125,32 @@ export function forecastSaturation(fleet: FleetPressure): SaturationForecast {
   }
   const r3 = (n: number) => Math.round(n * 1000) / 1000;
   return { in15m: r3(in15m), in60m: r3(in60m), peakEtaMin, postPeakTroughInMin };
+}
+
+/** Predictive saturation — forecast where the fleet's energy is
+ *  heading BEFORE it gets there. Utilization and intent load are held
+ *  at current levels (arrivals are unknowable); the contention
+ *  component is projected from the learned hour-of-day ledger. When
+ *  the ledger is 'low' confidence the forecast degrades to "now" —
+ *  honest, never invented. */
+export function forecastSaturation(fleet: FleetPressure): SaturationForecast {
+  const { utilise, intentLoad } = saturationParts(fleet);
+  const prof = fleetContentionProfile();
+  return forecastCore(utilise, intentLoad, prof.hourlyAvg, prof.currentScore, prof.troughHours);
+}
+
+/** Per-agent forecast — the "team" view for handoff orchestration.
+ *  Same learned fleet hour-of-day ledger (contention is a shared
+ *  rhythm), but utilization and intent load are scoped to THIS agent:
+ *  its own running/capacity/queued plus only its live intents. Two
+ *  agents therefore get genuinely different forecasts — one cresting,
+ *  one in a trough — which is exactly what handoff matching needs. */
+export function forecastAgentSaturation(agentId: string, fleet: FleetPressure): SaturationForecast {
+  const prof = fleetContentionProfile();
+  const utilise = fleet.capacity > 0 ? Math.min(1, fleet.running / fleet.capacity) : 0;
+  const ownIntents = activeFleetIntents(undefined, 50).filter((i) => i.agentId === agentId).length;
+  const intentLoad = Math.min(1, ownIntents / 8);
+  return forecastCore(utilise, intentLoad, prof.hourlyAvg, prof.currentScore, prof.troughHours);
 }
 
 export interface FleetFocus {
@@ -182,7 +202,7 @@ export function fleetFocusSnapshot(p: FleetPressure): FleetFocus {
   };
 }
 
-function collectTaskPaths(input: Record<string, unknown> | undefined): string[] {
+export function collectTaskPaths(input: Record<string, unknown> | undefined): string[] {
   const out = new Set<string>();
   const add = (v: unknown) => {
     if (typeof v === 'string' && v.trim()) out.add(v.trim().replace(/^file:/, ''));

@@ -432,6 +432,41 @@ export function registerCortexAgentSurfaceRoutes(server: any, deps: Deps): void 
         } catch (e: any) { return json(500, { ok: false, error: e?.message || 'locks read failed' }); }
       });
 
+      // ── Handoff orchestration (/api/cortex/agents/handoffs) ──
+      // Cross-team predictive load balancing: the scanner proposes
+      // queue moves (crest→trough forecasts, skill fit, velocity,
+      // shared context); nothing executes without explicit approval.
+      // GET lists proposals; POST {taskId, action:'approve'|'reject'}
+      // resolves one. Outcomes feed fleetRhythm().handoffs.
+      server.middlewares.use('/api/cortex/agents/handoffs', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        const json = (code: number, body: any) => {
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(body));
+        };
+        if (req.method === 'GET') {
+          try {
+            return json(200, { ok: true, proposals: agentRuntime.listHandoffs(), rhythm: fleetRhythm().handoffs });
+          } catch (e: any) { return json(500, { ok: false, error: e?.message || 'handoffs read failed' }); }
+        }
+        if (req.method !== 'POST') return next();
+        let body = '';
+        req.on('data', (c: Buffer) => { body += c.toString(); });
+        req.on('end', () => {
+          try {
+            const p = JSON.parse(body || '{}');
+            const taskId = String(p.taskId || '');
+            const action = String(p.action || '');
+            if (!taskId) return json(400, { ok: false, error: 'taskId required' });
+            if (action === 'approve') return json(200, agentRuntime.approveHandoff(taskId));
+            if (action === 'reject') return json(200, agentRuntime.rejectHandoff(taskId));
+            return json(400, { ok: false, error: `unknown action: ${action}` });
+          } catch (e: any) { return json(400, { ok: false, error: e?.message || 'bad request' }); }
+        });
+      });
+
       // ── Skill Marketplace (/api/cortex/agents/skills) ──
       // Fleet spec §4: manifest registry in the shared workspace.
       server.middlewares.use('/api/cortex/agents/skills', (req: any, res: any, next: any) => {
