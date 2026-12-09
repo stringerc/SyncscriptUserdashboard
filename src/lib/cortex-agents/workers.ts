@@ -45,8 +45,8 @@ import { runCounselPosition } from './counsel-position';
 import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
-import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKey, type TaskSpec } from './workers-shared';
-import { acquireResourceLock, releaseResourceLock } from './resource-locks';
+import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, type TaskSpec } from './workers-shared';
+import { acquireResourceLocks, releaseResourceLock } from './resource-locks';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { loadAgentMemory, appendAgentMemory, memoryBlock, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
@@ -149,9 +149,10 @@ const builderWorker: WorkerHandler = async (ctx) => {
     // Atomic write lock: a write step must hold its target path before it
     // executes, so two running tasks can't collide mid-flight (Cortex's
     // conflict wish — the lock layer). Waits up to 15s, then fails honestly.
-    const lockKey = writeStepLockKey(tool, args as Record<string, unknown>, resolveOut);
-    if (lockKey) {
-      const acq = await acquireResourceLock(lockKey, ctx.task.id, ctx.task.agentId, 15_000);
+    const lockKeys = writeStepLockKeys(tool, args as Record<string, unknown>, resolveOut);
+    let heldLocks: string[] = [];
+    if (lockKeys.length) {
+      const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000);
       if (!acq.ok) {
         const dl = acq.deadlock ? ` — DEADLOCK cycle: ${acq.deadlock.cycle.join(' → ')}` : '';
         results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred, retry the step` });
@@ -159,6 +160,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
         ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
         continue;
       }
+      heldLocks = acq.acquired;
     }
     try {
       const out = await toolExecute(tool, args, 45_000, ctx.telemetry);
@@ -168,7 +170,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
         if (p) executedWrites.push({ tool, path: p });
       }
     } finally {
-      if (lockKey) releaseResourceLock(lockKey, ctx.task.id);
+      for (const k of heldLocks) releaseResourceLock(k, ctx.task.id);
     }
     i++;
     ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
@@ -697,12 +699,13 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
       }
       // Atomic write lock — same mutual exclusion as the builder loop:
       // hold the target path before the write executes (resource-locks.ts).
-      const lockKey = writeStepLockKey(tool, args as Record<string, unknown>, (p) => {
+      const lockKeys = writeStepLockKeys(tool, args as Record<string, unknown>, (p) => {
         const expanded = p.startsWith('~/') ? path.join(process.env.HOME || process.cwd(), p.slice(2)) : p;
         return path.isAbsolute(expanded) ? expanded : path.resolve(wtPath || process.cwd(), expanded);
       });
-      if (lockKey) {
-        const acq = await acquireResourceLock(lockKey, ctx.task.id, ctx.task.agentId, 15_000);
+      let heldLocks: string[] = [];
+      if (lockKeys.length) {
+        const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000);
         if (!acq.ok) {
           const dl = acq.deadlock ? ` — DEADLOCK cycle: ${acq.deadlock.cycle.join(' → ')}` : '';
           results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred, retry the step` });
@@ -711,12 +714,13 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
           ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
           continue;
         }
+        heldLocks = acq.acquired;
       }
       try {
         const out = await toolExecute(tool, args, 45_000, ctx.telemetry);
         results.push({ step: i, tool, lane, ok: out.ok !== false, output: JSON.stringify(out).slice(0, 800) });
       } finally {
-        if (lockKey) releaseResourceLock(lockKey, ctx.task.id);
+        for (const k of heldLocks) releaseResourceLock(k, ctx.task.id);
       }
       i++;
       ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));

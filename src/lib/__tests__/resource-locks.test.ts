@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   tryAcquireResourceLock,
   acquireResourceLock,
+  acquireResourceLocks,
   releaseResourceLock,
   heldResourceLocks,
   resourceWaitGraph,
@@ -108,6 +109,39 @@ describe('resource-locks', () => {
     await p;
     expect(resourceWaitGraph()['t2']).toBeUndefined();
     releaseResourceLock('file:/x/a.md', 't2'); // p succeeded — t2 now holds it
+  });
+
+  it('multi-acquire: sorted set all held, caller releases each', async () => {
+    const r = await acquireResourceLocks(['file:/x/b.md', 'file:/x/a.md', 'file:/x/a.md'], 't1', 'builder', 2_000);
+    expect(r.ok).toBe(true);
+    expect(r.acquired.sort()).toEqual(['file:/x/a.md', 'file:/x/b.md']);
+    expect(tryAcquireResourceLock('file:/x/a.md', 't2', 'reviewer').ok).toBe(false);
+    for (const k of r.acquired) releaseResourceLock(k, 't1');
+    expect(tryAcquireResourceLock('file:/x/a.md', 't2', 'reviewer').ok).toBe(true);
+    releaseResourceLock('file:/x/a.md', 't2');
+  });
+
+  it('multi-acquire: partial failure rolls back already-held keys', async () => {
+    tryAcquireResourceLock('file:/x/b.md', 't2', 'reviewer'); // blocker
+    const r = await acquireResourceLocks(['file:/x/a.md', 'file:/x/b.md'], 't1', 'builder', 600);
+    expect(r.ok).toBe(false);
+    expect(r.holder?.taskId).toBe('t2');
+    // 'a' was acquired before 'b' failed — must have been rolled back.
+    expect(tryAcquireResourceLock('file:/x/a.md', 't3', 'sentinel').ok).toBe(true);
+    releaseResourceLock('file:/x/a.md', 't3');
+    releaseResourceLock('file:/x/b.md', 't2');
+  });
+
+  it('multi-acquire: lock ordering serializes overlapping sets without deadlock', async () => {
+    // t1 takes {A,B}; t2 wants {A,C} — sorted order means t2 waits on A
+    // holding nothing, so no cycle can form.
+    const r1 = await acquireResourceLocks(['file:/x/b.md', 'file:/x/a.md'], 't1', 'builder', 2_000);
+    expect(r1.ok).toBe(true);
+    const p2 = acquireResourceLocks(['file:/x/c.md', 'file:/x/a.md'], 't2', 'reviewer', 8_000);
+    setTimeout(() => { for (const k of r1.acquired) releaseResourceLock(k, 't1'); }, 600);
+    const r2 = await p2;
+    expect(r2.ok).toBe(true);
+    for (const k of r2.acquired) releaseResourceLock(k, 't2');
   });
 
   it('heldResourceLocks reports live holders for diagnostics', () => {

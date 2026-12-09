@@ -156,17 +156,23 @@ export function str(v: unknown, fallback = ''): string {
  *  resource lock before running (resource-locks.ts). */
 export const WRITE_STEP_TOOLS = new Set(['write_file', 'edit_file', 'patch_file']);
 
-/** Lock key for a write step's target path, or null for non-write tools /
- *  pathless calls. `resolve` maps the raw arg to the path the OS will see. */
-export function writeStepLockKey(
+/** Lock keys for a write step's target paths — `path`/`file` scalars plus
+ *  any `files`/`paths` arrays, so a multi-file step acquires its whole
+ *  write-set as one ordered transaction. Empty for non-write tools. */
+export function writeStepLockKeys(
   tool: string,
   args: Record<string, unknown>,
   resolve: (p: string) => string,
-): string | null {
-  if (!WRITE_STEP_TOOLS.has(tool)) return null;
-  const raw = str((args as any).path || (args as any).file || '');
-  if (!raw) return null;
-  return `file:${resolve(raw)}`;
+): string[] {
+  if (!WRITE_STEP_TOOLS.has(tool)) return [];
+  const raws: string[] = [];
+  const one = str((args as any).path || (args as any).file || '');
+  if (one) raws.push(one);
+  for (const key of ['files', 'paths', 'targets'] as const) {
+    const arr = (args as any)[key];
+    if (Array.isArray(arr)) for (const v of arr.slice(0, 8)) { const s = str(v); if (s) raws.push(s); }
+  }
+  return [...new Set(raws)].map((p) => `file:${resolve(p)}`);
 }
 
 /**

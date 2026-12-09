@@ -128,6 +128,37 @@ export async function acquireResourceLock(
   }
 }
 
+/** Multi-resource transaction: acquire a SET of keys atomically-ish —
+ *  sorted lexicographic order means cooperative tasks can never form a
+ *  hold-and-wait cycle (classic lock ordering). If any key can't be
+ *  acquired within the remaining budget, all already-held keys are
+ *  released and the failure names the blocker. Caller must release every
+ *  key in `acquired` when done. */
+export async function acquireResourceLocks(
+  keys: string[],
+  taskId: string,
+  agentId: string,
+  waitMs = 15_000,
+): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
+  const unique = [...new Set(keys.filter(Boolean))].sort();
+  const t0 = Date.now();
+  const held: string[] = [];
+  for (const key of unique) {
+    const remaining = waitMs - (Date.now() - t0);
+    if (remaining <= 0) {
+      for (const k of held) releaseResourceLock(k, taskId);
+      return { ok: false, acquired: [], waitedMs: Date.now() - t0 };
+    }
+    const r = await acquireResourceLock(key, taskId, agentId, remaining);
+    if (!r.ok) {
+      for (const k of held) releaseResourceLock(k, taskId);
+      return { ok: false, acquired: [], holder: r.holder, waitedMs: Date.now() - t0, deadlock: r.deadlock };
+    }
+    held.push(key);
+  }
+  return { ok: true, acquired: held, waitedMs: Date.now() - t0 };
+}
+
 export function releaseResourceLock(key: string, taskId: string) {
   const l = locks.get(key);
   if (l && l.taskId === taskId) locks.delete(key);
