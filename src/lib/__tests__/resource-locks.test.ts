@@ -512,25 +512,24 @@ describe('resource-locks', () => {
     releaseResourceLock(k2, 'taskA4');
   });
 
-  it('order gate: contradictory learned rules reject before any acquire', { timeout: 20_000 }, async () => {
+  it('self-tuning gate: order conflict weakens the weakest learned edge and proceeds', { timeout: 20_000 }, async () => {
     // A→B, B→C, C→A is a cycle no ordering can satisfy. The gate must
-    // refuse the transaction outright — proceeding under the tiebreak
-    // fallback could rebuild the very deadlock the rules prevent.
-    const a = 'file:/gate1/a.md', b = 'file:/gate1/b.md', c = 'file:/gate1/c.md';
+    // NOT reject forever: it weakens the least-supported edge on the
+    // learned cycle, re-plans, and lets the transaction through — the
+    // fleet permanently adjusts its canonical memory.
+    const a = `file:/gate1-${RUN}/a.md`, b = `file:/gate1-${RUN}/b.md`, c = `file:/gate1-${RUN}/c.md`;
     recordLearnedOrder(a, b);
     recordLearnedOrder(b, c);
     recordLearnedOrder(c, a);
-    const res = await acquireResourceLocks([a, b, c], 'gateT', 'agent', 1_000, 1);
-    expect(res.ok).toBe(false);
-    expect(res.orderConflict).toEqual([a, b, c]);
-    expect(res.acquired).toEqual([]);
-    const sres = await acquireSharedResourceLocks([a, b, c], 'gateT2', 'agent', 1_000, 1);
-    expect(sres.ok).toBe(false);
-    expect(sres.orderConflict).toBeDefined();
-    // A subset that doesn't close the cycle still acquires normally.
-    const ok = await acquireResourceLocks([a, b], 'gateT3', 'agent', 1_000, 1);
-    expect(ok.ok).toBe(true);
-    releaseResourceLock(a, 'gateT3');
-    releaseResourceLock(b, 'gateT3');
+    const res = await acquireResourceLocks([a, b, c], 'gateT', 'agent', 2_000, 1);
+    expect(res.ok).toBe(true);
+    expect(res.acquired.sort()).toEqual([a, b, c].sort());
+    // The learned graph lost at least one edge — memory self-corrected.
+    const remaining = learnedLockOrder().filter((e) => [a, b, c].includes(e.before) && [a, b, c].includes(e.after));
+    expect(remaining.length).toBeLessThan(3);
+    for (const k of res.acquired) releaseResourceLock(k, 'gateT');
+    const sres = await acquireSharedResourceLocks([a, b, c], 'gateT2', 'agent', 2_000, 1);
+    expect(sres.ok).toBe(true);
+    for (const k of sres.acquired) releaseSharedResourceLock(k, 'gateT2');
   });
 });

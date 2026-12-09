@@ -145,7 +145,7 @@ function adaptLockTTLs() {
 // Rolling window of lock transitions for dashboards/alerting: contention
 // hotspots, wait-time percentiles, renewal success, deadlock frequency.
 // Bounded ring — telemetry must never become the bottleneck it measures.
-export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield' | 'heal' | 'ordergate';
+export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim' | 'yield' | 'heal' | 'ordergate' | 'orderresolve';
 export interface LockEvent {
   ts: number;
   type: LockEventType;
@@ -512,6 +512,100 @@ function planLockOrderInternal(keys: string[], tiebreak?: (a: string, b: string)
   return { order: out.length === keys.length ? out : [...keys].sort(tb), conflict: out.length !== keys.length };
 }
 
+/** Weaken a learned rule by one observation; the edge dies at zero.
+ *  Used by the self-tuning resolver when contradictory rules gate a
+ *  transaction — the least-supported rule yields. */
+function weakenLearnedOrder(before: string, after: string) {
+  ensureOrderLoaded();
+  const m = learnedOrder.get(before);
+  if (!m) return;
+  const w = (m.get(after) || 0) - 1;
+  if (w <= 0) m.delete(after); else m.set(after, w);
+  if (!m.size) learnedOrder.delete(before);
+  persistLearnedOrder();
+}
+
+/** Find the weakest learned edge that lies ON a cycle within the
+ *  requested key subset — the rule least validated by real collisions. */
+function weakestLearnedCycleEdge(keys: string[]): { a: string; b: string; w: number } | null {
+  ensureOrderLoaded();
+  const set = new Set(keys);
+  const indegree = new Map<string, number>();
+  for (const k of keys) indegree.set(k, 0);
+  for (const k of keys) {
+    for (const [after] of learnedOrder.get(k) || []) {
+      if (set.has(after)) indegree.set(after, (indegree.get(after) || 0) + 1);
+    }
+  }
+  // Kahn's: nodes still holding indegree are inside cyclic components.
+  const q = keys.filter((k) => !indegree.get(k));
+  const indeg = new Map(indegree);
+  const adj = new Map<string, string[]>();
+  for (const k of keys) {
+    adj.set(k, [...(learnedOrder.get(k) || new Map()).keys()].filter((n) => set.has(n)));
+  }
+  while (q.length) {
+    const u = q.shift()!;
+    for (const v of adj.get(u) || []) {
+      const d = (indeg.get(v) || 0) - 1;
+      indeg.set(v, d);
+      if (d === 0) q.push(v);
+    }
+  }
+  const stuck = new Set(keys.filter((k) => (indeg.get(k) || 0) > 0));
+  if (!stuck.size) return null;
+  // DFS within the stuck set for one concrete cycle.
+  const color = new Map<string, number>();
+  let cyclePairs: [string, string][] | null = null;
+  const dfs = (u: string, stack: string[]) => {
+    if (cyclePairs) return;
+    color.set(u, 1);
+    stack.push(u);
+    for (const v of adj.get(u) || []) {
+      if (!stuck.has(v)) continue;
+      const c = color.get(v) || 0;
+      if (c === 1) {
+        const i = stack.indexOf(v);
+        const cyc = stack.slice(i).concat(v);
+        cyclePairs = [];
+        for (let j = 0; j < cyc.length - 1; j++) cyclePairs.push([cyc[j], cyc[j + 1]]);
+        return;
+      }
+      if (c === 0) dfs(v, stack);
+      if (cyclePairs) return;
+    }
+    stack.pop();
+    color.set(u, 2);
+  };
+  for (const s of stuck) if (!color.get(s)) dfs(s, []);
+  const pairs = cyclePairs as [string, string][] | null; // closure writes defeat narrowing
+  if (!pairs?.length) return null;
+  let best: { a: string; b: string; w: number } | null = null;
+  for (const [a, b] of pairs) {
+    const w = learnedOrder.get(a)?.get(b) || 0;
+    if (!best || w < best.w) best = { a, b, w };
+  }
+  return best;
+}
+
+/** Self-tuning order gate (Cortex's twenty-first wish): when learned
+ *  rules contradict on a requested subset, weaken the least-supported
+ *  edge ON the learned cycle and re-plan — repeated until the subset
+ *  orders cleanly or nothing safe remains. The fleet permanently
+ *  adjusts its canonical memory instead of rejecting forever. */
+function gateLockOrder(keys: string[]): LockOrderPlan & { resolved: number } {
+  let plan = planLockOrderInternal(keys);
+  let resolved = 0;
+  while (plan.conflict && resolved < 30) {
+    const e = weakestLearnedCycleEdge(keys);
+    if (!e) break;
+    weakenLearnedOrder(e.a, e.b);
+    resolved++;
+    plan = planLockOrderInternal(keys);
+  }
+  return { ...plan, resolved };
+}
+
 /** Order a key set for acquisition under learned lock-order rules.
  *  On contradictory learned rules the tiebreak order is returned —
  *  inspect planLockOrderInternal's conflict flag at gates that must
@@ -817,12 +911,15 @@ export async function acquireSharedResourceLocks(
   // vetted BEFORE anything is acquired. A contradictory rule set on
   // this key subset can't be ordered safely — reject honestly instead
   // of guessing an order that could rebuild the deadlock.
-  const plan = planLockOrderInternal(unique);
-  if (plan.conflict) {
+  const gated = gateLockOrder(unique);
+  if (gated.resolved) {
+    recordLockEvent({ ts: Date.now(), type: 'orderresolve', resource: unique[0] || '*', taskId, durationMs: gated.resolved });
+  }
+  if (gated.conflict) {
     recordLockEvent({ ts: Date.now(), type: 'ordergate', resource: unique[0] || '*', taskId });
     return { ok: false, acquired: [], waitedMs: Date.now() - t0, orderConflict: unique };
   }
-  let order = plan.order;
+  let order = gated.order;
   let lastDeadlock: DeadlockInfo | undefined;
   let lastYielded = false;
   for (let attempt = 0; ; attempt++) {
@@ -913,12 +1010,15 @@ export async function acquireResourceLocks(
   // vetted BEFORE anything is acquired. A contradictory rule set on
   // this key subset can't be ordered safely — reject honestly instead
   // of guessing an order that could rebuild the deadlock.
-  const plan = planLockOrderInternal(unique);
-  if (plan.conflict) {
+  const gated = gateLockOrder(unique);
+  if (gated.resolved) {
+    recordLockEvent({ ts: Date.now(), type: 'orderresolve', resource: unique[0] || '*', taskId, durationMs: gated.resolved });
+  }
+  if (gated.conflict) {
     recordLockEvent({ ts: Date.now(), type: 'ordergate', resource: unique[0] || '*', taskId });
     return { ok: false, acquired: [], waitedMs: Date.now() - t0, orderConflict: unique };
   }
-  let order = plan.order;
+  let order = gated.order;
   let lastDeadlock: DeadlockInfo | undefined;
   let lastYielded = false;
   for (let attempt = 0; ; attempt++) {
