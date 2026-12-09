@@ -25,6 +25,22 @@ export interface ResourceLock {
 const locks = new Map<string, ResourceLock>();
 const LOCK_TTL_MS = 5 * 60_000;
 
+// ── Read/write locks (ninth turn) ──
+// Readers take SHARED leases — any number coexist, so read-heavy fleet
+// work never serializes behind itself. Writers take EXCLUSIVE leases and
+// wait for readers to drain; writer preference (waitingWriters) stops new
+// readers barging in front of a queued writer. No lock upgrades: a task
+// holding a read lease cannot take the write lease on the same key —
+// it must release and re-acquire, which makes upgrade deadlock impossible.
+export interface SharedLockEntry {
+  taskId: string;
+  agentId: string;
+  ts: number;
+  ttlMs: number;
+}
+const sharedLocks = new Map<string, Map<string, SharedLockEntry>>(); // key → taskId → entry
+const waitingWriters = new Map<string, Set<string>>(); // key → taskIds queued for exclusive
+
 // ── Adaptive leases ──
 // Eighth turn of the wish: telemetry feeds back into TTLs. Hot resources
 // (contention waits, deadlocks, long p99 waits) get SHORT leases so a
@@ -42,6 +58,30 @@ function ttlFor(key: string): number {
 
 function isLiveLock(l: ResourceLock | undefined): l is ResourceLock {
   return !!l && Date.now() - l.ts < (l.ttlMs || LOCK_TTL_MS);
+}
+
+function isLiveShared(e: SharedLockEntry | undefined): e is SharedLockEntry {
+  return !!e && Date.now() - e.ts < (e.ttlMs || LOCK_TTL_MS);
+}
+
+/** Live shared readers on a key, optionally excluding one task. */
+function liveSharedReaders(key: string, exceptTaskId?: string): SharedLockEntry[] {
+  const m = sharedLocks.get(key);
+  if (!m) return [];
+  const out: SharedLockEntry[] = [];
+  for (const e of m.values()) if (isLiveShared(e) && e.taskId !== exceptTaskId) out.push(e);
+  return out;
+}
+
+function registerWriterWaiter(key: string, taskId: string) {
+  let s = waitingWriters.get(key);
+  if (!s) { s = new Set(); waitingWriters.set(key, s); }
+  s.add(taskId);
+}
+
+function unregisterWriterWaiter(key: string, taskId: string) {
+  const s = waitingWriters.get(key);
+  if (s) { s.delete(taskId); if (!s.size) waitingWriters.delete(key); }
 }
 
 /** Recompute per-resource TTLs from recent events — throttled to 60s so
@@ -214,21 +254,70 @@ function detectDeadlock(waiter: string, holder: string): DeadlockInfo | null {
   return { cycle: [...back, back[0]] };
 }
 
-function sweep() {
+function sweep(): number {
   const now = Date.now();
-  for (const [k, l] of locks) if (now - l.ts > (l.ttlMs || LOCK_TTL_MS)) locks.delete(k);
+  let reclaimed = 0;
+  for (const [k, l] of locks) if (now - l.ts > (l.ttlMs || LOCK_TTL_MS)) { locks.delete(k); reclaimed++; }
+  for (const [k, m] of sharedLocks) {
+    for (const [tid, e] of m) if (now - e.ts > (e.ttlMs || LOCK_TTL_MS)) { m.delete(tid); reclaimed++; }
+    if (!m.size) sharedLocks.delete(k);
+  }
+  return reclaimed;
 }
 
-/** Try to take a lock. Returns the current holder on failure. */
+/** Try to take an EXCLUSIVE lock. Fails while another task holds the
+ *  write lease OR any live shared readers remain (writers wait for
+ *  readers to drain). `blockers` names every task in the way — writer
+ *  first, then readers — for wait-for edges and honest failure reasons. */
 export function tryAcquireResourceLock(
   key: string,
   taskId: string,
   agentId: string,
-): { ok: boolean; holder?: ResourceLock } {
+): { ok: boolean; holder?: ResourceLock; blockers?: { taskId: string; agentId: string }[] } {
   sweep();
   const existing = locks.get(key);
-  if (isLiveLock(existing) && existing.taskId !== taskId) return { ok: false, holder: existing };
+  const writer = isLiveLock(existing) ? existing : undefined;
+  const ownRead = sharedLocks.get(key)?.get(taskId);
+  const readers = liveSharedReaders(key); // includes own — upgrade attempt
+  const foreignWriter = writer && writer.taskId !== taskId ? writer : undefined;
+  const blockers: { taskId: string; agentId: string }[] = [];
+  if (foreignWriter) blockers.push(foreignWriter);
+  for (const r of readers) if (r.taskId !== taskId) blockers.push(r);
+  if (foreignWriter || readers.length) {
+    // readers.length includes own read lease → write-after-read upgrade is
+    // refused (no upgrades → no upgrade deadlock). holder = first blocker.
+    return { ok: false, holder: (blockers[0] || ownRead) as ResourceLock | undefined, blockers };
+  }
   locks.set(key, { taskId, agentId, ts: Date.now(), ttlMs: ttlFor(key) });
+  return { ok: true };
+}
+
+/** Try to take a SHARED (read) lease. Coexists with other readers; fails
+ *  while a writer holds the key, and — writer preference — while any
+ *  writer is queued, so readers can't starve a waiting writer. */
+export function tryAcquireSharedResourceLock(
+  key: string,
+  taskId: string,
+  agentId: string,
+): { ok: boolean; holder?: ResourceLock; blockers?: { taskId: string; agentId: string }[] } {
+  sweep();
+  const m = sharedLocks.get(key);
+  const own = m?.get(taskId);
+  if (isLiveShared(own)) {
+    own.ts = Date.now();
+    own.ttlMs = ttlFor(key);
+    return { ok: true }; // re-entrant reader refresh — bypasses writer preference
+  }
+  const w = locks.get(key);
+  if (isLiveLock(w) && w.taskId !== taskId) return { ok: false, holder: w, blockers: [w] };
+  const ww = waitingWriters.get(key);
+  if (ww && ww.size) {
+    const blockers = [...ww].filter((t) => t !== taskId).map((t) => ({ taskId: t, agentId: '' }));
+    return { ok: false, blockers };
+  }
+  let mm = sharedLocks.get(key);
+  if (!mm) { mm = new Map(); sharedLocks.set(key, mm); }
+  mm.set(taskId, { taskId, agentId, ts: Date.now(), ttlMs: ttlFor(key) });
   return { ok: true };
 }
 
@@ -244,17 +333,61 @@ export async function acquireResourceLock(
   waitMs = 15_000,
 ): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
   const t0 = Date.now();
+  registerWriterWaiter(key, taskId); // writer preference: queue new readers behind us
+  try {
+    for (;;) {
+      const r = tryAcquireResourceLock(key, taskId, agentId);
+      if (r.ok) {
+        removeWaitEdges(taskId);
+        const waitedMs = Date.now() - t0;
+        recordLockEvent({ ts: Date.now(), type: 'acquire', resource: key, taskId, durationMs: waitedMs });
+        return { ...r, waitedMs };
+      }
+      const blockers = (r.blockers?.length ? r.blockers : r.holder ? [r.holder] : []).filter((b) => b.taskId !== taskId);
+      for (const b of blockers) {
+        addWaitEdge(taskId, b.taskId);
+        const dl = detectDeadlock(taskId, b.taskId);
+        if (dl) {
+          removeWaitEdges(taskId);
+          recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
+          return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: dl };
+        }
+      }
+      if (Date.now() - t0 >= waitMs) {
+        removeWaitEdges(taskId);
+        const waitedMs = Date.now() - t0;
+        recordLockEvent({ ts: Date.now(), type: 'waitfail', resource: key, taskId, durationMs: waitedMs });
+        return { ok: false, holder: r.holder, waitedMs };
+      }
+      await new Promise((res) => setTimeout(res, 250));
+    }
+  } finally {
+    unregisterWriterWaiter(key, taskId);
+  }
+}
+
+/** Shared (read) lease acquire — same bounded wait, deadlock edges, and
+ *  telemetry as the exclusive path. Readers coexist; they wait only on
+ *  writers (held or queued). */
+export async function acquireSharedResourceLock(
+  key: string,
+  taskId: string,
+  agentId: string,
+  waitMs = 15_000,
+): Promise<{ ok: boolean; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo }> {
+  const t0 = Date.now();
   for (;;) {
-    const r = tryAcquireResourceLock(key, taskId, agentId);
+    const r = tryAcquireSharedResourceLock(key, taskId, agentId);
     if (r.ok) {
       removeWaitEdges(taskId);
       const waitedMs = Date.now() - t0;
       recordLockEvent({ ts: Date.now(), type: 'acquire', resource: key, taskId, durationMs: waitedMs });
       return { ...r, waitedMs };
     }
-    if (r.holder && r.holder.taskId !== taskId) {
-      addWaitEdge(taskId, r.holder.taskId);
-      const dl = detectDeadlock(taskId, r.holder.taskId);
+    const blockers = (r.blockers?.length ? r.blockers : r.holder ? [r.holder] : []).filter((b) => b.taskId !== taskId);
+    for (const b of blockers) {
+      addWaitEdge(taskId, b.taskId);
+      const dl = detectDeadlock(taskId, b.taskId);
       if (dl) {
         removeWaitEdges(taskId);
         recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
@@ -310,6 +443,17 @@ export function releaseResourceLock(key: string, taskId: string) {
   }
 }
 
+/** Release a shared (read) lease. */
+export function releaseSharedResourceLock(key: string, taskId: string) {
+  const m = sharedLocks.get(key);
+  const e = m?.get(taskId);
+  if (e) {
+    m!.delete(taskId);
+    if (!m!.size) sharedLocks.delete(key);
+    recordLockEvent({ ts: Date.now(), type: 'release', resource: key, taskId });
+  }
+}
+
 /** Lease renewal: a live holder extends its TTL so a legitimately long
  *  operation never loses its lock mid-write. No-op for non-owners. */
 export function renewResourceLock(key: string, taskId: string): boolean {
@@ -327,20 +471,24 @@ export function renewResourceLock(key: string, taskId: string): boolean {
 /** Explicit reclamation: drop every lock past its TTL. tryAcquire already
  *  sweeps lazily; this is for watchdogs/diagnostics that want it now. */
 export function reclaimStaleResourceLocks(): number {
-  const before = locks.size;
-  sweep();
-  const reclaimed = before - locks.size;
+  const before = locks.size + [...sharedLocks.values()].reduce((n, m) => n + m.size, 0);
+  const reclaimed = sweep();
   if (reclaimed > 0) {
     recordLockEvent({ ts: Date.now(), type: 'reclaim', resource: '*', taskId: 'sweeper', durationMs: reclaimed });
   }
   return reclaimed;
 }
 
-/** Snapshot for diagnostics/HUD. */
-export function heldResourceLocks(): { key: string; taskId: string; agentId: string; ageMs: number }[] {
+/** Snapshot for diagnostics/HUD — writers and shared readers, mode-tagged. */
+export function heldResourceLocks(): { key: string; taskId: string; agentId: string; ageMs: number; mode: 'write' | 'read' }[] {
   sweep();
   const now = Date.now();
-  return [...locks.entries()].map(([key, l]) => ({ key, taskId: l.taskId, agentId: l.agentId, ageMs: now - l.ts }));
+  const out: { key: string; taskId: string; agentId: string; ageMs: number; mode: 'write' | 'read' }[] =
+    [...locks.entries()].map(([key, l]) => ({ key, taskId: l.taskId, agentId: l.agentId, ageMs: now - l.ts, mode: 'write' as const }));
+  for (const [key, m] of sharedLocks) {
+    for (const e of m.values()) out.push({ key, taskId: e.taskId, agentId: e.agentId, ageMs: now - e.ts, mode: 'read' });
+  }
+  return out;
 }
 
 /** Heartbeat: renew a held set on an interval so long operations keep
@@ -359,6 +507,7 @@ export function resourceWaitGraph(): Record<string, string[]> {
     const alive = [...hs].filter((h) => {
       // prune edges to holders that no longer hold anything live
       for (const l of locks.values()) if (l.taskId === h && isLiveLock(l)) return true;
+      for (const m of sharedLocks.values()) for (const e of m.values()) if (e.taskId === h && isLiveShared(e)) return true;
       return false;
     });
     if (alive.length) out[w] = alive;

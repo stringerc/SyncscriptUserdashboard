@@ -45,8 +45,8 @@ import { runCounselPosition } from './counsel-position';
 import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
-import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, type TaskSpec } from './workers-shared';
-import { acquireResourceLocks, releaseResourceLock, startLockHeartbeat } from './resource-locks';
+import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, readStepLockKeys, type TaskSpec } from './workers-shared';
+import { acquireResourceLocks, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { loadAgentMemory, appendAgentMemory, memoryBlock, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
@@ -150,7 +150,9 @@ const builderWorker: WorkerHandler = async (ctx) => {
     // executes, so two running tasks can't collide mid-flight (Cortex's
     // conflict wish — the lock layer). Waits up to 15s, then fails honestly.
     const lockKeys = writeStepLockKeys(tool, args as Record<string, unknown>, resolveOut);
+    const sharedKeys = lockKeys.length ? [] : readStepLockKeys(tool, args as Record<string, unknown>, resolveOut);
     let heldLocks: string[] = [];
+    let heldShared: string[] = [];
     if (lockKeys.length) {
       const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000);
       if (!acq.ok) {
@@ -161,6 +163,23 @@ const builderWorker: WorkerHandler = async (ctx) => {
         continue;
       }
       heldLocks = acq.acquired;
+    } else if (sharedKeys.length) {
+      // Read/write locks: readers take shared leases — they coexist with
+      // each other but queue behind writers (and vice versa).
+      let blocked: any = null;
+      for (const k of sharedKeys) {
+        const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId, 15_000);
+        if (!r.ok) { blocked = r; break; }
+        heldShared.push(k);
+      }
+      if (blocked) {
+        const dl = blocked.deadlock ? ` — DEADLOCK cycle: ${blocked.deadlock.cycle.join(' → ')}` : '';
+        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, reason: `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry the step` });
+        for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
+        i++;
+        ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
+        continue;
+      }
     }
     const stopHeartbeat = heldLocks.length ? startLockHeartbeat(heldLocks, ctx.task.id) : null;
     try {
@@ -173,6 +192,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
     } finally {
       stopHeartbeat?.();
       for (const k of heldLocks) releaseResourceLock(k, ctx.task.id);
+      for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
     }
     i++;
     ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
@@ -705,7 +725,12 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
         const expanded = p.startsWith('~/') ? path.join(process.env.HOME || process.cwd(), p.slice(2)) : p;
         return path.isAbsolute(expanded) ? expanded : path.resolve(wtPath || process.cwd(), expanded);
       });
+      const sharedKeys = lockKeys.length ? [] : readStepLockKeys(tool, args as Record<string, unknown>, (p) => {
+        const expanded = p.startsWith('~/') ? path.join(process.env.HOME || process.cwd(), p.slice(2)) : p;
+        return path.isAbsolute(expanded) ? expanded : path.resolve(wtPath || process.cwd(), expanded);
+      });
       let heldLocks: string[] = [];
+      let heldShared: string[] = [];
       if (lockKeys.length) {
         const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000);
         if (!acq.ok) {
@@ -717,6 +742,22 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
           continue;
         }
         heldLocks = acq.acquired;
+      } else if (sharedKeys.length) {
+        let blocked: any = null;
+        for (const k of sharedKeys) {
+          const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId, 15_000);
+          if (!r.ok) { blocked = r; break; }
+          heldShared.push(k);
+        }
+        if (blocked) {
+          const dl = blocked.deadlock ? ` — DEADLOCK cycle: ${blocked.deadlock.cycle.join(' → ')}` : '';
+          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, reason: `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry the step` });
+          for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
+          lanes.reversible++;
+          i++;
+          ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
+          continue;
+        }
       }
       const stopHeartbeat = heldLocks.length ? startLockHeartbeat(heldLocks, ctx.task.id) : null;
       try {
@@ -725,6 +766,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
       } finally {
         stopHeartbeat?.();
         for (const k of heldLocks) releaseResourceLock(k, ctx.task.id);
+        for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
       }
       i++;
       ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));

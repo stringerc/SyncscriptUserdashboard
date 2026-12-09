@@ -16,8 +16,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { WorkerHandler } from './runtime';
-import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
-import { acquireResourceLock, releaseResourceLock } from './resource-locks';
+import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys } from './workers-shared';
+import { acquireResourceLock, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import {
   verifyClaims,
   mergeEntailmentVerdicts,
@@ -141,7 +141,25 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
   let readsFailed = 0;
   const execReadStep = async (step: any): Promise<void> => {
     if (ctx.signal.aborted) throw new Error('cancelled');
-    const out = await toolExecute(String(step.tool), step.args && typeof step.args === 'object' ? step.args : {}, 45_000, ctx.telemetry);
+    const stepArgs = step.args && typeof step.args === 'object' ? step.args : {};
+    // Shared read lease — gather reads coexist with each other but queue
+    // behind any writer holding the same file (read/write locks).
+    const readKeys = readStepLockKeys(String(step.tool), stepArgs as Record<string, unknown>, (p) => {
+      const expanded = p.startsWith('~/') ? path.join(process.env.HOME || process.cwd(), p.slice(2)) : p;
+      return path.isAbsolute(expanded) ? expanded : path.resolve(workspace || process.cwd(), expanded);
+    });
+    const heldShared: string[] = [];
+    for (const k of readKeys) {
+      const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId || 'builder', 15_000);
+      if (!r.ok) { readsFailed++; return; }
+      heldShared.push(k);
+    }
+    let out: any;
+    try {
+      out = await toolExecute(String(step.tool), stepArgs, 45_000, ctx.telemetry);
+    } finally {
+      for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
+    }
     readsExecuted++;
     if (out.ok === false) { readsFailed++; return; }
     const srcPath = String((step.args as any)?.path || (step.args as any)?.file || '');

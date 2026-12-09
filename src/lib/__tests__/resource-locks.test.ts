@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   tryAcquireResourceLock,
+  tryAcquireSharedResourceLock,
+  acquireSharedResourceLock,
+  releaseSharedResourceLock,
   acquireResourceLock,
   acquireResourceLocks,
   releaseResourceLock,
@@ -257,6 +260,61 @@ describe('resource-locks', () => {
     expect(tryAcquireResourceLock(QUIET, 't4', 'sentinel').ok).toBe(false);
     releaseResourceLock(HOT, 't3');
     releaseResourceLock(QUIET, 't2');
+  });
+
+  it('rw: shared readers coexist', () => {
+    expect(tryAcquireSharedResourceLock('file:/rw/a.md', 'r1', 'builder').ok).toBe(true);
+    expect(tryAcquireSharedResourceLock('file:/rw/a.md', 'r2', 'reviewer').ok).toBe(true);
+    releaseSharedResourceLock('file:/rw/a.md', 'r1');
+    releaseSharedResourceLock('file:/rw/a.md', 'r2');
+  });
+
+  it('rw: writer waits for readers to drain, then proceeds', async () => {
+    tryAcquireSharedResourceLock('file:/rw/b.md', 'r1', 'builder');
+    tryAcquireSharedResourceLock('file:/rw/b.md', 'r2', 'reviewer');
+    expect(tryAcquireResourceLock('file:/rw/b.md', 'w1', 'sentinel').ok).toBe(false);
+    const p = acquireResourceLock('file:/rw/b.md', 'w1', 'sentinel', 5_000);
+    setTimeout(() => {
+      releaseSharedResourceLock('file:/rw/b.md', 'r1');
+      releaseSharedResourceLock('file:/rw/b.md', 'r2');
+    }, 500);
+    const r = await p;
+    expect(r.ok).toBe(true);
+    releaseResourceLock('file:/rw/b.md', 'w1');
+  });
+
+  it('rw: writer preference — queued writer blocks new readers', async () => {
+    tryAcquireSharedResourceLock('file:/rw/c.md', 'r1', 'builder'); // reader holds
+    const wp = acquireResourceLock('file:/rw/c.md', 'w1', 'sentinel', 5_000); // writer queues
+    await new Promise((r) => setTimeout(r, 400)); // let writer register as waiter
+    // New reader must NOT barge in front of the queued writer.
+    expect(tryAcquireSharedResourceLock('file:/rw/c.md', 'r2', 'reviewer').ok).toBe(false);
+    releaseSharedResourceLock('file:/rw/c.md', 'r1');
+    const wr = await wp;
+    expect(wr.ok).toBe(true);
+    releaseResourceLock('file:/rw/c.md', 'w1');
+    // After writer drains, readers flow again.
+    expect(tryAcquireSharedResourceLock('file:/rw/c.md', 'r2', 'reviewer').ok).toBe(true);
+    releaseSharedResourceLock('file:/rw/c.md', 'r2');
+  });
+
+  it('rw: no upgrades — read holder cannot take the write lease', () => {
+    tryAcquireSharedResourceLock('file:/rw/d.md', 't1', 'builder');
+    const w = tryAcquireResourceLock('file:/rw/d.md', 't1', 'builder');
+    expect(w.ok).toBe(false); // own read lease blocks the upgrade
+    releaseSharedResourceLock('file:/rw/d.md', 't1');
+    expect(tryAcquireResourceLock('file:/rw/d.md', 't1', 'builder').ok).toBe(true);
+    releaseResourceLock('file:/rw/d.md', 't1');
+  });
+
+  it('rw: heldResourceLocks tags read vs write mode', () => {
+    tryAcquireSharedResourceLock('file:/rw/e.md', 'r1', 'builder');
+    tryAcquireResourceLock('file:/rw/f.md', 'w1', 'sentinel');
+    const held = heldResourceLocks();
+    expect(held.find((l) => l.key === 'file:/rw/e.md')?.mode).toBe('read');
+    expect(held.find((l) => l.key === 'file:/rw/f.md')?.mode).toBe('write');
+    releaseSharedResourceLock('file:/rw/e.md', 'r1');
+    releaseResourceLock('file:/rw/f.md', 'w1');
   });
 
   it('heldResourceLocks reports live holders for diagnostics', () => {

@@ -175,6 +175,25 @@ export function writeStepLockKeys(
   return [...new Set(raws)].map((p) => `file:${resolve(p)}`);
 }
 
+/** Read tools whose execution should hold a SHARED lease — readers
+ *  coexist with each other but block writers (and are blocked by them). */
+export const READ_STEP_TOOLS = new Set(['read_file', 'read_document', 'view_file', 'list_dir', 'ls']);
+
+/** Shared-lease keys for a read step — same path extraction as writes. */
+export function readStepLockKeys(
+  tool: string,
+  args: Record<string, unknown>,
+  resolve: (p: string) => string,
+): string[] {
+  if (!READ_STEP_TOOLS.has(tool)) return [];
+  const raws: string[] = [];
+  for (const key of ['path', 'file', 'dir'] as const) {
+    const s = str((args as any)[key] || '');
+    if (s) raws.push(s);
+  }
+  return [...new Set(raws)].map((p) => `file:${resolve(p)}`);
+}
+
 /**
  * Deterministic artifact check — "completed" must mean the file exists and
  * is valid, not that a model said so. Verdicts:
