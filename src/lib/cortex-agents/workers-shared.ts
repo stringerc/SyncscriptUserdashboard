@@ -5,6 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 
 // ── Per-agent memory (spawned agents only) ────────────────────────
 // JSONL journal at .cortex-runtime/agent-memory/<agentId>.jsonl — the
@@ -121,6 +122,79 @@ export function verifyArtifactOnDisk(
   } catch {
     return { verdict: 'missing', bytes: 0 };
   }
+}
+
+/**
+ * Content-level artifact check — existence isn't correctness. Catches the
+ * degenerate outputs that pass structural verification: placeholder prose,
+ * repeated-line stubs, syntax-broken code. Hard failures return a non-
+ * 'verified' verdict; soft signals (e.g. possibly-unrelated content) ride
+ * along as `note` on a 'verified' verdict so they surface without failing
+ * legitimate minimal artifacts.
+ */
+const ARTIFACT_PLACEHOLDER_RE =
+  /lorem ipsum|content goes here|\[insert [^\]\n]{1,40}\]|\byour (?:text|content|description|name) here\b|fill in the blank/i;
+const ARTIFACT_STOPWORDS = new Set(
+  ('the,and,for,with,that,this,from,into,your,task,file,create,write,update,check,verify,content,please,should,would,could,about,after,before,using,used,make,sure,that,then,than,they,them,have,has,are,was,were,will,can,not,you,all,any,each,per,via,our,its,his,her,their').split(','),
+);
+
+function instructionKeywords(instruction: string): string[] {
+  const words = instruction.toLowerCase().match(/[a-z][a-z\-]{4,}/g) || [];
+  return [...new Set(words.filter((w) => !ARTIFACT_STOPWORDS.has(w)))].slice(0, 20);
+}
+
+export function verifyArtifactContent(
+  absPath: string,
+  instruction: string,
+): { verdict: string; note?: string } {
+  const ext = path.extname(absPath).toLowerCase();
+  const textExt = /\.(md|markdown|txt)$/i.test(ext);
+
+  // Syntax checks for code artifacts — real parsers, not heuristics.
+  try {
+    const st = fs.statSync(absPath);
+    if (st.size > 0 && st.size < 1_048_576) {
+      if (/\.(js|mjs|cjs)$/.test(ext)) {
+        const r = spawnSync('node', ['--check', absPath], { timeout: 10_000, encoding: 'utf8' });
+        if (r.status !== 0) return { verdict: 'syntax-error', note: String(r.stderr || '').split('\n').find(Boolean)?.slice(0, 160) };
+      } else if (/\.py$/.test(ext)) {
+        const r = spawnSync('python3', ['-c', 'import sys;compile(open(sys.argv[1],encoding="utf-8",errors="replace").read(),sys.argv[1],"exec")', absPath], { timeout: 10_000, encoding: 'utf8' });
+        if (r.status !== 0) return { verdict: 'syntax-error', note: String(r.stderr || '').split('\n').filter(Boolean).slice(-1)[0]?.slice(0, 160) };
+      } else if (/\.(sh|bash)$/.test(ext)) {
+        const r = spawnSync('bash', ['-n', absPath], { timeout: 10_000, encoding: 'utf8' });
+        if (r.status !== 0) return { verdict: 'syntax-error', note: String(r.stderr || '').split('\n').find(Boolean)?.slice(0, 160) };
+      }
+    }
+  } catch { /* syntax check is best-effort; structural verdict already stands */ }
+
+  if (!textExt) return { verdict: 'verified' };
+
+  let content = '';
+  try {
+    content = fs.readFileSync(absPath, 'utf8').slice(0, 200_000);
+  } catch {
+    return { verdict: 'verified' };
+  }
+  if (ARTIFACT_PLACEHOLDER_RE.test(content)) {
+    return { verdict: 'placeholder-content', note: 'artifact contains placeholder/template text' };
+  }
+  const lines = content.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.length >= 15) {
+    const uniq = new Set(lines).size;
+    if (uniq / lines.length < 0.25) {
+      return { verdict: 'repetitive-content', note: `${lines.length} lines but only ${uniq} unique — repeated-line stub` };
+    }
+  }
+  // Off-topic signal: an artifact sharing zero vocabulary with a
+  // substantive instruction is suspicious — report, don't fail.
+  const kw = instructionKeywords(instruction);
+  if (kw.length >= 6) {
+    const hay = content.toLowerCase();
+    if (!kw.some((k) => hay.includes(k))) {
+      return { verdict: 'verified', note: 'possibly-unrelated: no instruction keywords found in artifact' };
+    }
+  }
+  return { verdict: 'verified' };
 }
 
 /** Retry lineage note — appended to the plan prompt when the runtime

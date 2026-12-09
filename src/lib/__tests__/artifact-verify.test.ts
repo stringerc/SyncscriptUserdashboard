@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { verifyArtifactOnDisk } from '../cortex-agents/workers-shared';
+import { verifyArtifactOnDisk, verifyArtifactContent } from '../cortex-agents/workers-shared';
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'artifact-verify-'));
 const NOW = Date.now();
@@ -66,5 +66,49 @@ describe('verifyArtifactOnDisk — builder self-verification', () => {
     const old = new Date(NOW - 60_000);
     fs.utimesSync(p, old, old);
     expect(verifyArtifactOnDisk(p, 'step:write_file', NOW).verdict).toBe('verified');
+  });
+});
+
+describe('verifyArtifactContent — content correctness, not just existence', () => {
+  const INSTR = 'Create a pretrial checklist covering discovery deadlines and witness lists for the custody hearing';
+
+  it('placeholder prose → placeholder-content', () => {
+    const p = write('ph.md', '# Checklist\n\nContent goes here.\n\n[lorem ipsum dolor sit amet]\n');
+    expect(verifyArtifactContent(p, INSTR).verdict).toBe('placeholder-content');
+  });
+
+  it('repeated-line stub → repetitive-content', () => {
+    const p = write('rep.md', Array.from({ length: 30 }, (_, i) => `Deadline item number ${i % 3} pending review`).join('\n'));
+    expect(verifyArtifactContent(p, INSTR).verdict).toBe('repetitive-content');
+  });
+
+  it('real prose with instruction vocabulary → verified', () => {
+    const p = write('real.md', '# Pretrial Checklist\n\nDiscovery deadline: responses due before the custody hearing.\nWitness list: three custodians, one clerk.\n' + 'Additional procedural detail follows. '.repeat(8));
+    const r = verifyArtifactContent(p, INSTR);
+    expect(r.verdict).toBe('verified');
+  });
+
+  it('syntactically broken JS → syntax-error; valid JS → verified', () => {
+    const bad = write('bad.js', 'function x( { return ;');
+    const good = write('good.js', 'function x() { return 1; }\nmodule.exports = x;\n');
+    expect(verifyArtifactContent(bad, 'write a helper module').verdict).toBe('syntax-error');
+    expect(verifyArtifactContent(good, 'write a helper module').verdict).toBe('verified');
+  });
+
+  it('broken Python → syntax-error', () => {
+    const p = write('bad.py', 'def foo(:\n    pass\n');
+    expect(verifyArtifactContent(p, 'write a script').verdict).toBe('syntax-error');
+  });
+
+  it('unrelated content → verified verdict with off-topic note (soft signal)', () => {
+    const p = write('alien.md', '# Banana Bread\n\nPreheat oven to 350. Mix flour, sugar, eggs.\n' + 'Fold in walnuts gently. '.repeat(10));
+    const r = verifyArtifactContent(p, INSTR);
+    expect(r.verdict).toBe('verified');
+    expect(r.note).toMatch(/unrelated/);
+  });
+
+  it('non-text artifacts skip prose heuristics', () => {
+    const p = write('cfg.yaml', 'key: value\nother: 123\n');
+    expect(verifyArtifactContent(p, INSTR).verdict).toBe('verified');
   });
 });

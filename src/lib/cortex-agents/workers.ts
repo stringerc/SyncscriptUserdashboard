@@ -45,7 +45,7 @@ import { runCounselPosition } from './counsel-position';
 import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
-import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, type TaskSpec } from './workers-shared';
+import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, type TaskSpec } from './workers-shared';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { loadAgentMemory, appendAgentMemory, memoryBlock } from './workers-shared';
@@ -180,10 +180,23 @@ const builderWorker: WorkerHandler = async (ctx) => {
     if (expectedOutputs.length >= 12) break;
   }
 
-  const artifactChecks: { path: string; via: string; verdict: string; bytes: number }[] = [];
+  const artifactChecks: { path: string; via: string; verdict: string; bytes: number; note?: string }[] = [];
   for (const exp of expectedOutputs.slice(0, 12)) {
     const { verdict, bytes } = verifyArtifactOnDisk(exp.path, exp.via, taskStartMs);
     artifactChecks.push({ path: exp.path, via: exp.via, verdict, bytes });
+  }
+  // Content pass — a file that exists can still be a placeholder, a
+  // repeated-line stub, or syntax-broken code. Only structurally verified
+  // artifacts get this deep; failures here are real failures.
+  for (const c of artifactChecks) {
+    if (c.verdict !== 'verified') continue;
+    const cc = verifyArtifactContent(c.path, instruction);
+    if (cc.verdict !== 'verified') {
+      c.verdict = cc.verdict;
+      c.note = cc.note;
+    } else if (cc.note) {
+      c.note = cc.note;
+    }
   }
   const artifactFailures = artifactChecks.filter((c) => c.verdict !== 'verified');
   ctx.progress(1);
