@@ -198,6 +198,39 @@ const builderWorker: WorkerHandler = async (ctx) => {
       c.note = cc.note;
     }
   }
+  // Semantic pass — deterministic checks can't judge whether the artifact
+  // actually satisfies the instruction. One bounded fast-tier judgment per
+  // text artifact (cap 4); fail-open: LLM/parse errors degrade to a note,
+  // never a failure. This is the "plausible-but-wrong" layer.
+  const SEMANTIC_EXT = /\.(md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|html)$/i;
+  let semanticJudged = 0;
+  for (const c of artifactChecks) {
+    if (c.verdict !== 'verified' || !SEMANTIC_EXT.test(c.path) || semanticJudged >= 4) continue;
+    semanticJudged++;
+    try {
+      const head = fs.readFileSync(c.path, 'utf8').slice(0, 12_000);
+      const judgeOut = await ctx.llm({
+        tier: 'fast',
+        maxTokens: 200,
+        temperature: 0,
+        timeoutMs: 20_000,
+        messages: [
+          { role: 'system', content: 'You are a strict artifact verifier. Given a task instruction and the artifact it produced, decide whether the artifact actually satisfies the instruction. Output ONLY JSON: {"satisfies":true|false,"reason":"one line"}. Answer false only when the artifact clearly fails the instruction — partial-but-honest work still satisfies.' },
+          { role: 'user', content: `INSTRUCTION:\n${instruction.slice(0, 2000)}\n\nARTIFACT (${c.path}):\n${head}` },
+        ],
+      });
+      const jm = String(judgeOut || '').match(/\{[\s\S]*?\}/);
+      const jp = jm ? JSON.parse(jm[0]) : null;
+      if (jp && jp.satisfies === false) {
+        c.verdict = 'semantic-mismatch';
+        c.note = `judge: ${String(jp.reason || 'artifact does not satisfy instruction').slice(0, 160)}`;
+      } else if (!jp) {
+        c.note = c.note ? `${c.note}; semantic-check-inconclusive` : 'semantic-check-inconclusive';
+      }
+    } catch {
+      c.note = c.note ? `${c.note}; semantic-check-unavailable` : 'semantic-check-unavailable';
+    }
+  }
   const artifactFailures = artifactChecks.filter((c) => c.verdict !== 'verified');
   ctx.progress(1);
   const failed = results.filter((r) => r.vetoed || r.ok === false);
@@ -217,6 +250,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
       verified: artifactChecks.length - artifactFailures.length,
       failures: artifactFailures,
       allVerified: artifactChecks.length > 0 && artifactFailures.length === 0,
+      semanticJudged,
     },
   };
 };
