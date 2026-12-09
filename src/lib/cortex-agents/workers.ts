@@ -135,7 +135,9 @@ const builderWorker: WorkerHandler = async (ctx) => {
     return path.isAbsolute(expanded) ? expanded : path.resolve(wsRoot, expanded);
   };
   let i = 0;
-  for (const step of steps.slice(0, 8)) {
+  const lockRetried = new Set<number>();
+  for (let si = 0; si < Math.min(steps.length, 8); si++) {
+    const step = steps[si];
     if (ctx.signal.aborted) throw new Error('cancelled');
     const tool = String(step?.tool || '');
     const args = (step?.args && typeof step.args === 'object') ? step.args : {};
@@ -156,8 +158,18 @@ const builderWorker: WorkerHandler = async (ctx) => {
     if (lockKeys.length) {
       const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000);
       if (!acq.ok) {
+        // Self-healing coordination: a lock-blocked step (incl. deadlock
+        // victim aborts) retries once after a pause — the cycle is broken
+        // and the holder drains, so the second attempt usually lands.
+        if (!lockRetried.has(si)) {
+          lockRetried.add(si);
+          lanes[lane]--;
+          await new Promise((r) => setTimeout(r, 2_000));
+          si--;
+          continue;
+        }
         const dl = acq.deadlock ? ` — DEADLOCK cycle: ${acq.deadlock.cycle.join(' → ')}` : '';
-        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred, retry the step` });
+        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred after auto-retry` });
         i++;
         ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
         continue;
@@ -173,8 +185,16 @@ const builderWorker: WorkerHandler = async (ctx) => {
         heldShared.push(k);
       }
       if (blocked) {
+        if (!lockRetried.has(si)) {
+          lockRetried.add(si);
+          lanes[lane]--;
+          for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
+          await new Promise((r) => setTimeout(r, 2_000));
+          si--;
+          continue;
+        }
         const dl = blocked.deadlock ? ` — DEADLOCK cycle: ${blocked.deadlock.cycle.join(' → ')}` : '';
-        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, reason: `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry the step` });
+        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, reason: `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry failed after auto-retry` });
         for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
         i++;
         ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
@@ -663,7 +683,9 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
     const results: any[] = [];
     const lanes: Record<BlastLane, number> = { contained: 0, reversible: 0, hard: 0 };
     let i = 0;
-    for (const step of steps.slice(0, 8)) {
+    const lockRetried = new Set<number>();
+    for (let si = 0; si < Math.min(steps.length, 8); si++) {
+      const step = steps[si];
       if (ctx.signal.aborted) throw new Error('cancelled');
       const tool = String(step?.tool || '');
       const args = (step?.args && typeof step.args === 'object') ? step.args : {};
@@ -734,8 +756,17 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
       if (lockKeys.length) {
         const acq = await acquireResourceLocks(lockKeys, ctx.task.id, ctx.task.agentId, 15_000);
         if (!acq.ok) {
+          // Self-healing: lock-blocked steps (incl. deadlock victim
+          // aborts) retry once after a pause — same policy as builder.
+          if (!lockRetried.has(si)) {
+            lockRetried.add(si);
+            lanes[lane]--;
+            await new Promise((r) => setTimeout(r, 2_000));
+            si--;
+            continue;
+          }
           const dl = acq.deadlock ? ` — DEADLOCK cycle: ${acq.deadlock.cycle.join(' → ')}` : '';
-          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred, retry the step` });
+          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred after auto-retry` });
           lanes.reversible++;
           i++;
           ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
@@ -750,8 +781,16 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
           heldShared.push(k);
         }
         if (blocked) {
+          if (!lockRetried.has(si)) {
+            lockRetried.add(si);
+            lanes[lane]--;
+            for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
+            await new Promise((r) => setTimeout(r, 2_000));
+            si--;
+            continue;
+          }
           const dl = blocked.deadlock ? ` — DEADLOCK cycle: ${blocked.deadlock.cycle.join(' → ')}` : '';
-          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, reason: `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry the step` });
+          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, reason: `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry failed after auto-retry` });
           for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
           lanes.reversible++;
           i++;
