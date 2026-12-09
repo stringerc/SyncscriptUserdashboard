@@ -644,27 +644,55 @@ export async function acquireResourceLocks(
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
+  const held: string[] = [];
+  const releaseHeld = () => { for (const k of held) releaseResourceLock(k, taskId); held.length = 0; };
+  const fail = (extra: { holder?: ResourceLock; deadlock?: DeadlockInfo; yielded?: boolean } = {}) => {
+    releaseHeld();
+    recordLockEvent({ ts: Date.now(), type: extra.deadlock ? 'deadlock' : 'waitfail', resource: unique[0] || '*', taskId });
+    return { ok: false as const, acquired: [] as string[], waitedMs: Date.now() - t0, ...extra };
+  };
   // Predictive deadlock check: if waiting on every key's current
   // blockers would close a wait-for cycle, abort BEFORE taking any
   // lock — no partial acquisition, no mid-transaction deadlock victim.
   const predicted = predictLockDeadlock(unique.map((key) => ({ key, mode: 'write' as const })), taskId, agentId, priority);
-  if (predicted) {
-    recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: unique[0] || '*', taskId });
-    return { ok: false, acquired: [], waitedMs: Date.now() - t0, deadlock: predicted };
-  }
-  const held: string[] = [];
-  for (const key of unique) {
+  if (predicted) return fail({ deadlock: predicted });
+
+  // Reorder-prevention acquire (Cortex's seventeenth wish): walk keys in
+  // sorted order, but before WAITING on a blocked key check whether its
+  // blockers can already reach us through the wait-for graph. If the
+  // wait would close a cycle, defer the key and try the next one —
+  // reorder before a cycle forms instead of yielding out of one
+  // mid-flight. When every pending key is unsafe, arbitrate up front.
+  const pending = [...unique];
+  let rotations = 0;
+  while (pending.length) {
     const remaining = waitMs - (Date.now() - t0);
-    if (remaining <= 0) {
-      for (const k of held) releaseResourceLock(k, taskId);
-      return { ok: false, acquired: [], waitedMs: Date.now() - t0 };
+    if (remaining <= 0) return fail();
+    const k = pending[0];
+    if (tryAcquireResourceLock(k, taskId, agentId, priority).ok) {
+      held.push(k);
+      pending.shift();
+      rotations = 0;
+      continue;
     }
-    const r = await acquireResourceLock(key, taskId, agentId, remaining, priority);
-    if (!r.ok) {
-      for (const k of held) releaseResourceLock(k, taskId);
-      return { ok: false, acquired: [], holder: r.holder, waitedMs: Date.now() - t0, deadlock: r.deadlock, yielded: r.yielded };
+    const unsafe = peekWriteBlockers(k, taskId, priority)
+      .some((b) => b.taskId !== taskId && waitPath(b.taskId, taskId) !== null);
+    if (unsafe && pending.length > 1 && rotations < pending.length * 2) {
+      pending.push(pending.shift()!); // defer — try the next key first
+      rotations++;
+      continue;
     }
-    held.push(key);
+    if (unsafe) {
+      // Waiting here would close a cycle — arbitrate before any
+      // mid-flight yield is needed.
+      const dl = predictLockDeadlock(pending.map((key) => ({ key, mode: 'write' as const })), taskId, agentId, priority);
+      if (dl) return fail({ deadlock: dl });
+    }
+    const r = await acquireResourceLock(k, taskId, agentId, waitMs - (Date.now() - t0), priority);
+    if (!r.ok) return fail({ holder: r.holder, deadlock: r.deadlock, yielded: r.yielded });
+    held.push(k);
+    pending.shift();
+    rotations = 0;
   }
   return { ok: true, acquired: held, waitedMs: Date.now() - t0 };
 }
