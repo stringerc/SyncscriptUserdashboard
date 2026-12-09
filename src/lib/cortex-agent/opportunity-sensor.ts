@@ -156,7 +156,10 @@ export function collectOpportunityGaps(): { scanned: number; opportunities: Oppo
     let manifest: OpportunitiesManifest;
     try {
       manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-    } catch {
+    } catch (err) {
+      // A malformed manifest silently disables every declared rule —
+      // exactly the "failed silently" class this sensor exists to prevent.
+      console.warn(`[opportunity-sensor] OPPORTUNITIES.json parse failed in ${root}:`, err);
       continue;
     }
     const rules = Array.isArray(manifest.rules) ? manifest.rules.slice(0, MAX_RULES_PER_MANIFEST) : [];
