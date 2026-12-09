@@ -9,6 +9,7 @@ import {
   startLockHeartbeat,
   heldResourceLocks,
   resourceWaitGraph,
+  lockTelemetry,
 } from '../cortex-agents/resource-locks';
 
 afterEach(() => {
@@ -194,6 +195,48 @@ describe('resource-locks', () => {
     await vi.advanceTimersByTimeAsync(400_000); // 6min16s post-stop — lease expires
     expect(tryAcquireResourceLock('file:/x/a.md', 't2', 'reviewer').ok).toBe(true);
     releaseResourceLock('file:/x/a.md', 't2');
+  });
+
+  it('telemetry: aggregates transitions into per-resource contention stats', async () => {
+    const K = 'file:/telemetry/hot.md';
+    tryAcquireResourceLock(K, 'holder', 'builder'); // sync — no telemetry by design
+    const fail = await acquireResourceLock(K, 'waiter', 'reviewer', 500);
+    expect(fail.ok).toBe(false);
+    releaseResourceLock(K, 'holder');
+    const ok = await acquireResourceLock(K, 'waiter', 'reviewer', 2_000);
+    expect(ok.ok).toBe(true);
+    renewResourceLock(K, 'waiter');
+    releaseResourceLock(K, 'waiter');
+
+    const t = lockTelemetry();
+    expect(t.acquired).toBeGreaterThanOrEqual(1);
+    expect(t.waitfails).toBeGreaterThanOrEqual(1);
+    expect(t.releases).toBeGreaterThanOrEqual(2);
+    expect(t.renewals).toBeGreaterThanOrEqual(1);
+    const res = t.resources.find((r) => r.resource === K);
+    expect(res).toBeDefined();
+    expect(res!.acquires).toBeGreaterThanOrEqual(1);
+    expect(res!.contentionWaits).toBeGreaterThanOrEqual(1);
+    expect(res!.p99WaitMs).toBeGreaterThanOrEqual(res!.p50WaitMs);
+    expect(t.topContention.length).toBeGreaterThan(0);
+  });
+
+  it('telemetry: deadlock and reclaim events are counted', async () => {
+    const A = 'file:/telemetry/dl-a.md';
+    const B = 'file:/telemetry/dl-b.md';
+    tryAcquireResourceLock(A, 't1', 'builder');
+    tryAcquireResourceLock(B, 't2', 'reviewer');
+    const p1 = acquireResourceLock(B, 't1', 'builder', 10_000);
+    const p2 = acquireResourceLock(A, 't2', 'reviewer', 10_000);
+    setTimeout(() => {
+      releaseResourceLock(A, 't1');
+      releaseResourceLock(A, 't2');
+      releaseResourceLock(B, 't1');
+      releaseResourceLock(B, 't2');
+    }, 800);
+    await Promise.all([p1, p2]);
+    const t = lockTelemetry();
+    expect(t.deadlocks).toBeGreaterThanOrEqual(1);
   });
 
   it('heldResourceLocks reports live holders for diagnostics', () => {

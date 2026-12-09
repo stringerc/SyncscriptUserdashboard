@@ -23,6 +23,86 @@ export interface ResourceLock {
 const locks = new Map<string, ResourceLock>();
 const LOCK_TTL_MS = 5 * 60_000;
 
+// ── Telemetry ──
+// Rolling window of lock transitions for dashboards/alerting: contention
+// hotspots, wait-time percentiles, renewal success, deadlock frequency.
+// Bounded ring — telemetry must never become the bottleneck it measures.
+export type LockEventType = 'acquire' | 'waitfail' | 'deadlock' | 'release' | 'renew' | 'renewfail' | 'reclaim';
+export interface LockEvent {
+  ts: number;
+  type: LockEventType;
+  resource: string;
+  taskId: string;
+  durationMs?: number;
+}
+const TELEMETRY_WINDOW_MS = 30 * 60_000;
+const TELEMETRY_CAP = 5_000;
+const lockEvents: LockEvent[] = [];
+
+export function recordLockEvent(e: LockEvent) {
+  lockEvents.push(e);
+  if (lockEvents.length > TELEMETRY_CAP) lockEvents.splice(0, lockEvents.length - TELEMETRY_CAP);
+  const cutoff = Date.now() - TELEMETRY_WINDOW_MS;
+  while (lockEvents.length && lockEvents[0].ts < cutoff) lockEvents.shift();
+}
+
+function percentile(sorted: number[], p: number): number {
+  if (!sorted.length) return 0;
+  const idx = Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1);
+  return sorted[Math.max(0, idx)];
+}
+
+/** Aggregated lock telemetry over the rolling window (default 15min). */
+export function lockTelemetry(windowMs = 15 * 60_000) {
+  const cutoff = Date.now() - windowMs;
+  const ev = lockEvents.filter((e) => e.ts >= cutoff);
+  const perResource = new Map<string, { acquires: number; waits: number; deadlocks: number; waitMs: number[] }>();
+  const bucket = (k: string) => {
+    let b = perResource.get(k);
+    if (!b) { b = { acquires: 0, waits: 0, deadlocks: 0, waitMs: [] }; perResource.set(k, b); }
+    return b;
+  };
+  let acquired = 0, waitfails = 0, deadlocks = 0, releases = 0, renewals = 0, renewFailures = 0, reclaimed = 0;
+  for (const e of ev) {
+    const b = bucket(e.resource);
+    if (e.type === 'acquire') { acquired++; b.acquires++; if ((e.durationMs ?? 0) > 0) b.waitMs.push(e.durationMs!); }
+    else if (e.type === 'waitfail') { waitfails++; b.waits++; if (e.durationMs != null) b.waitMs.push(e.durationMs); }
+    else if (e.type === 'deadlock') { deadlocks++; b.deadlocks++; }
+    else if (e.type === 'release') releases++;
+    else if (e.type === 'renew') renewals++;
+    else if (e.type === 'renewfail') renewFailures++;
+    else if (e.type === 'reclaim') reclaimed += e.durationMs ?? 0;
+  }
+  const resources = [...perResource.entries()]
+    .map(([key, b]) => {
+      const sorted = [...b.waitMs].sort((x, y) => x - y);
+      return {
+        resource: key,
+        acquires: b.acquires,
+        contentionWaits: b.waits,
+        deadlocks: b.deadlocks,
+        p50WaitMs: percentile(sorted, 50),
+        p99WaitMs: percentile(sorted, 99),
+        avgWaitMs: sorted.length ? Math.round(sorted.reduce((a, c) => a + c, 0) / sorted.length) : 0,
+      };
+    })
+    .sort((a, b) => (b.p99WaitMs + b.contentionWaits * 1000) - (a.p99WaitMs + a.contentionWaits * 1000));
+  return {
+    windowMs,
+    events: ev.length,
+    acquired,
+    waitfails,
+    deadlocks,
+    releases,
+    renewals,
+    renewalFailures: renewFailures,
+    renewalSuccessRate: renewals + renewFailures > 0 ? renewals / (renewals + renewFailures) : null,
+    reclaimedLocks: reclaimed,
+    resources: resources.slice(0, 20),
+    topContention: resources.slice(0, 5),
+  };
+}
+
 // Wait-for graph: waiter taskId → set of holder taskIds it's blocked on.
 // Edges exist only while acquireResourceLock is polling; removed on
 // success/timeout. Cycle in this graph = deadlock — the newest waiter
@@ -110,19 +190,24 @@ export async function acquireResourceLock(
     const r = tryAcquireResourceLock(key, taskId, agentId);
     if (r.ok) {
       removeWaitEdges(taskId);
-      return { ...r, waitedMs: Date.now() - t0 };
+      const waitedMs = Date.now() - t0;
+      recordLockEvent({ ts: Date.now(), type: 'acquire', resource: key, taskId, durationMs: waitedMs });
+      return { ...r, waitedMs };
     }
     if (r.holder && r.holder.taskId !== taskId) {
       addWaitEdge(taskId, r.holder.taskId);
       const dl = detectDeadlock(taskId, r.holder.taskId);
       if (dl) {
         removeWaitEdges(taskId);
+        recordLockEvent({ ts: Date.now(), type: 'deadlock', resource: key, taskId });
         return { ok: false, holder: r.holder, waitedMs: Date.now() - t0, deadlock: dl };
       }
     }
     if (Date.now() - t0 >= waitMs) {
       removeWaitEdges(taskId);
-      return { ok: false, holder: r.holder, waitedMs: Date.now() - t0 };
+      const waitedMs = Date.now() - t0;
+      recordLockEvent({ ts: Date.now(), type: 'waitfail', resource: key, taskId, durationMs: waitedMs });
+      return { ok: false, holder: r.holder, waitedMs };
     }
     await new Promise((res) => setTimeout(res, 250));
   }
@@ -161,16 +246,24 @@ export async function acquireResourceLocks(
 
 export function releaseResourceLock(key: string, taskId: string) {
   const l = locks.get(key);
-  if (l && l.taskId === taskId) locks.delete(key);
+  if (l && l.taskId === taskId) {
+    locks.delete(key);
+    recordLockEvent({ ts: Date.now(), type: 'release', resource: key, taskId });
+  }
 }
 
 /** Lease renewal: a live holder extends its TTL so a legitimately long
  *  operation never loses its lock mid-write. No-op for non-owners. */
 export function renewResourceLock(key: string, taskId: string): boolean {
   const l = locks.get(key);
-  if (!l || l.taskId !== taskId || Date.now() - l.ts >= LOCK_TTL_MS) return false;
-  l.ts = Date.now();
-  return true;
+  const ok = !!l && l.taskId === taskId && Date.now() - l.ts < LOCK_TTL_MS;
+  if (ok) {
+    l!.ts = Date.now();
+    recordLockEvent({ ts: Date.now(), type: 'renew', resource: key, taskId });
+  } else {
+    recordLockEvent({ ts: Date.now(), type: 'renewfail', resource: key, taskId });
+  }
+  return ok;
 }
 
 /** Explicit reclamation: drop every lock past its TTL. tryAcquire already
@@ -178,7 +271,11 @@ export function renewResourceLock(key: string, taskId: string): boolean {
 export function reclaimStaleResourceLocks(): number {
   const before = locks.size;
   sweep();
-  return before - locks.size;
+  const reclaimed = before - locks.size;
+  if (reclaimed > 0) {
+    recordLockEvent({ ts: Date.now(), type: 'reclaim', resource: '*', taskId: 'sweeper', durationMs: reclaimed });
+  }
+  return reclaimed;
 }
 
 /** Snapshot for diagnostics/HUD. */

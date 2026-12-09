@@ -20,6 +20,7 @@ import { meshStats as meshBusStats } from '../lib/cortex-agents/mesh';
 import { workspaceStats as wsStoreStats } from '../lib/cortex-agents/agent-workspace';
 import { listMessages, sendMessage, meshStats, deadLetters, MESH_CHANNELS } from '../lib/cortex-agents/messages';
 import { getAgentRuntime } from '../lib/cortex-agents/runtime';
+import { heldResourceLocks, resourceWaitGraph, lockTelemetry, reclaimStaleResourceLocks } from '../lib/cortex-agents/resource-locks';
 
 interface Deps {
   agentCors: (req: any, res: any) => void;
@@ -398,6 +399,31 @@ export function registerCortexAgentSurfaceRoutes(server: any, deps: Deps): void 
         agentCors(req, res);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, state: patrolState(), specs: listPatrolSpecs() }));
+      });
+
+      // ── Resource locks (/api/cortex/agents/locks) ──
+      // Coordination-layer observability: held leases, wait-for graph,
+      // rolling telemetry. ?reclaim=1 forces a stale-lock sweep first.
+      server.middlewares.use('/api/cortex/agents/locks', (req: any, res: any, next: any) => {
+        const origin = req.headers.origin;
+        if (!isAllowedOrigin(origin, req.headers.host)) return next();
+        agentCors(req, res);
+        const json = (code: number, body: any) => {
+          res.writeHead(code, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(body));
+        };
+        if (req.method !== 'GET') return next();
+        try {
+          const url = new URL(req.url || '/', 'http://localhost');
+          const reclaimed = url.searchParams.get('reclaim') === '1' ? reclaimStaleResourceLocks() : undefined;
+          return json(200, {
+            ok: true,
+            reclaimed,
+            held: heldResourceLocks(),
+            waitGraph: resourceWaitGraph(),
+            telemetry: lockTelemetry(),
+          });
+        } catch (e: any) { return json(500, { ok: false, error: e?.message || 'locks read failed' }); }
       });
 
       // ── Skill Marketplace (/api/cortex/agents/skills) ──
