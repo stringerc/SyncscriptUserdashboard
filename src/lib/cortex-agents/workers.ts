@@ -199,20 +199,33 @@ const reviewerWorker: WorkerHandler = async (ctx) => {
   if (!material.trim() || material.trim() === 'DIFF:\n')
     throw new Error('reviewer found no material to review (clean tree? pass input.files)');
 
-  const reviewOut = await ctx.llm({
-    tier: 'reason',
-    maxTokens: 1600,
-    messages: [
-      {
-        role: 'system',
-        content: 'You are REVIEWER, Cortex\'s read-only code critic and evaluator. Score the material on FIVE axes — accuracy, completeness, clarity, actionability, conciseness — each 1-5. RULES: every score requires an evidence citation (file:line, diff hunk, or quoted text); a score of 5 requires concrete proof, not persuasive prose; if evidence is absent for an axis, cap that axis at 3. Then list findings as CRITICAL (bugs, security, data loss), WARNINGS (design, maintainability, error handling), SUGGESTIONS (style, nits) — cite file:line, describe fixes in one line, never rewrite code. Output ONLY a JSON object: {"scorecard":{"accuracy":n,"completeness":n,"clarity":n,"actionability":n,"conciseness":n,"evidence":["cite1","cite2"]},"verdict":"pass|warn|fail","findings":[{"severity":"critical|warning|suggestion","where":"file:line","issue":"...","fix":"one line"}]}. If material is clean, scorecard axes may be 5 only with citations proving cleanliness.' + rulesBlock(instruction || files.join(' ') || 'code review', 'constraints learned from accepted agent outcomes — follow unless they conflict with the review task'),
-      },
-      {
-        role: 'user',
-        content: `REVIEW REQUEST: ${instruction || 'Review the changes.'}\n\nMATERIAL:\n${material.slice(0, 28000)}`,
-      },
-    ],
-  });
+  const reviewMessages = [
+    {
+      role: 'system',
+      content: 'You are REVIEWER, Cortex\'s read-only code critic and evaluator. Score the material on FIVE axes — accuracy, completeness, clarity, actionability, conciseness — each 1-5. RULES: every score requires an evidence citation (file:line, diff hunk, or quoted text); a score of 5 requires concrete proof, not persuasive prose; if evidence is absent for an axis, cap that axis at 3. Then list findings as CRITICAL (bugs, security, data loss), WARNINGS (design, maintainability, error handling), SUGGESTIONS (style, nits) — cite file:line, describe fixes in one line, never rewrite code. Output ONLY a JSON object: {"scorecard":{"accuracy":n,"completeness":n,"clarity":n,"actionability":n,"conciseness":n,"evidence":["cite1","cite2"]},"verdict":"pass|warn|fail","findings":[{"severity":"critical|warning|suggestion","where":"file:line","issue":"...","fix":"one line"}]}. If material is clean, scorecard axes may be 5 only with citations proving cleanliness.' + rulesBlock(instruction || files.join(' ') || 'code review', 'constraints learned from accepted agent outcomes — follow unless they conflict with the review task'),
+    },
+    {
+      role: 'user',
+      content: `REVIEW REQUEST: ${instruction || 'Review the changes.'}\n\nMATERIAL:\n${material.slice(0, 28000)}`,
+    },
+  ];
+  let reviewOut = await ctx.llm({ tier: 'reason', maxTokens: 1600, messages: reviewMessages });
+  // Protocol-parroting guard: the reason tier sometimes emits workspace_op
+  // fences instead of the JSON contract (same failure SCRIBE's gather had).
+  // One bounded retry with an explicit output-only directive before
+  // accepting raw text as the finding.
+  const isProtocolDump = (t: string): boolean => {
+    const fences = String(t || '').match(/```[\s\S]*?```/g) || [];
+    const fenceChars = fences.reduce((n, f) => n + f.length, 0);
+    return fences.length > 0 && fenceChars > String(t || '').length * 0.5;
+  };
+  if (isProtocolDump(String(reviewOut)) || !String(reviewOut || '').includes('scorecard')) {
+    reviewOut = await ctx.llm({
+      tier: 'reason',
+      maxTokens: 1600,
+      messages: [...reviewMessages, { role: 'user', content: 'CRITICAL: output ONLY the JSON scorecard object — no workspace_op commands, no markdown fences, no commentary.' }],
+    });
+  }
   ctx.progress(1);
   // Parse the JSON scorecard; fall back to raw text if the model drifted.
   let scorecard: any = null;

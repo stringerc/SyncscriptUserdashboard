@@ -319,10 +319,18 @@ describe('relevantExcerpt — entailment source windowing', () => {
     expect(ex).toContain('January 15, 2027');
   });
 
-  it('falls back to the head when the claim leaves no anchor', () => {
+  it('returns an honest no-match marker when the claim leaves no anchor', () => {
+    // Reviewer catch: head-slicing unrelated text as "relevant context"
+    // invites false support verdicts. No anchor → say so.
     const src = 'alpha beta gamma '.repeat(500);
     const ex = relevantExcerpt(src, 'completely unrelated zzz qqq claim', 2500);
-    expect(ex.startsWith('alpha beta gamma')).toBe(true);
+    expect(ex).toContain('no claim-relevant passages');
+  });
+
+  it('returns an honest marker when anchors exist but match nothing', () => {
+    const src = 'alpha beta gamma '.repeat(500);
+    const ex = relevantExcerpt(src, 'payment of $9,999 due March 3, 2027', 2500);
+    expect(ex).toContain('no claim-relevant passages');
   });
 
   it('returns small sources whole', () => {

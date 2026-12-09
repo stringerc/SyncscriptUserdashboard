@@ -234,7 +234,9 @@ export function syncProposals(inputs: any[]): { upserted: number; keptDecisions:
       existing.status = 'pending';
     }
     // Refresh content fields but keep server decision metadata.
-    const { status: _s, approvedBy: _a, approvedAtMs: _t, decisionNote: _n, executionResult: _e, ...content } = inc;
+    // acceptedVia is decision metadata too — a later pending re-sync must
+    // not erase the provenance recorded at accept time.
+    const { status: _s, approvedBy: _a, approvedAtMs: _t, decisionNote: _n, executionResult: _e, acceptedVia: _v, ...content } = inc;
     Object.assign(existing, content, { updatedAtMs: Date.now() });
     upserted++;
   }

@@ -179,7 +179,12 @@ export function relevantExcerpt(sourceText: string, claimText: string, cap = 250
   for (const d of dateMatches) anchors.push(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const cw = [...contentWords(claimText)].filter((w) => w.length >= 5).slice(0, 6);
   anchors.push(...cw.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  if (!anchors.length) return src.slice(0, cap);
+  // No usable anchors → the claim shares no numbers, dates, or key terms
+  // with anything extractable. Returning the head slice would present
+  // unrelated text as "relevant context" and invite a false support
+  // verdict; an honest marker is the signal.
+  const NO_MATCH = '(no claim-relevant passages found in this source — nothing shares the claim\'s numbers, dates, or key terms)';
+  if (!anchors.length) return NO_MATCH;
   const re = new RegExp(anchors.join('|'), 'gi');
   const windows: { start: number; end: number; text: string }[] = [];
   let m: RegExpExecArray | null;
@@ -195,13 +200,13 @@ export function relevantExcerpt(sourceText: string, claimText: string, cap = 250
     }
     if (windows.length >= 6) break;
   }
-  if (!windows.length) return src.slice(0, cap);
+  if (!windows.length) return NO_MATCH;
   let out = '';
   for (const w of windows) {
     if (out.length + w.text.length > cap) break;
     out += (out ? '\n[…]\n' : '') + w.text;
   }
-  return out || src.slice(0, cap);
+  return out || NO_MATCH;
 }
 
 export interface ClaimVerificationResult {
