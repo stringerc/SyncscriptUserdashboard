@@ -46,7 +46,7 @@ import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
 import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, readStepLockKeys, effectiveTaskLockPriority, taskLockPriority, type TaskSpec } from './workers-shared';
-import { acquireResourceLocks, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat, predictLockDeadlock } from './resource-locks';
+import { acquireResourceLocks, acquireSharedResourceLocks, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
 import { loadAgentMemory, appendAgentMemory, memoryBlock, loadFleetMemory, appendFleetMemory, fleetMemoryBlock } from './workers-shared';
@@ -204,20 +204,13 @@ const builderWorker: WorkerHandler = async (ctx) => {
       noteFleetIntentPaths(ctx.task.id, acq.acquired);
     } else if (sharedKeys.length) {
       // Read/write locks: readers take shared leases — they coexist with
-      // each other but queue behind writers (and vice versa). Predictive
-      // deadlock check first: if waiting on all read blockers would close
-      // a wait-for cycle, treat as blocked before taking any lease.
-      const predictedDl = predictLockDeadlock(
-        sharedKeys.map((k) => ({ key: k, mode: 'read' as const })),
-        ctx.task.id, ctx.task.agentId, effectiveTaskLockPriority(ctx.task),
-      );
-      let blocked: any = predictedDl ? { ok: false, deadlock: predictedDl } : null;
-      if (!blocked) for (const k of sharedKeys) {
-        const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId, 15_000, effectiveTaskLockPriority(ctx.task));
-        if (!r.ok) { blocked = r; break; }
-        heldShared.push(k);
-      }
+      // each other but queue behind writers (and vice versa). The batch
+      // acquire reorders around unsafe waits, arbitrates cycles by
+      // priority, and heal-retries silently before reporting blocked.
+      const acq = await acquireSharedResourceLocks(sharedKeys, ctx.task.id, ctx.task.agentId, 15_000, effectiveTaskLockPriority(ctx.task));
+      heldShared = acq.acquired;
       noteFleetIntentPaths(ctx.task.id, heldShared);
+      const blocked: any = acq.ok ? null : acq;
       if (blocked) {
         if (!lockRetried.has(si)) {
           lockRetried.add(si);
@@ -824,17 +817,11 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
         heldLocks = acq.acquired;
         noteFleetIntentPaths(ctx.task.id, acq.acquired);
       } else if (sharedKeys.length) {
-        // Predictive deadlock check — same policy as the builder loop.
-        const predictedDl = predictLockDeadlock(
-          sharedKeys.map((k) => ({ key: k, mode: 'read' as const })),
-          ctx.task.id, ctx.task.agentId, effectiveTaskLockPriority(ctx.task),
-        );
-        let blocked: any = predictedDl ? { ok: false, deadlock: predictedDl } : null;
-        if (!blocked) for (const k of sharedKeys) {
-          const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId, 15_000, effectiveTaskLockPriority(ctx.task));
-          if (!r.ok) { blocked = r; break; }
-          heldShared.push(k);
-        }
+        // Batch shared acquire — same reorder/arbitrate/heal policy as
+        // the builder loop.
+        const acq = await acquireSharedResourceLocks(sharedKeys, ctx.task.id, ctx.task.agentId, 15_000, effectiveTaskLockPriority(ctx.task));
+        heldShared = acq.acquired;
+        const blocked: any = acq.ok ? null : acq;
         if (blocked) {
           if (!lockRetried.has(si)) {
             lockRetried.add(si);

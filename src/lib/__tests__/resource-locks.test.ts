@@ -3,6 +3,7 @@ import {
   tryAcquireResourceLock,
   tryAcquireSharedResourceLock,
   acquireSharedResourceLock,
+  acquireSharedResourceLocks,
   releaseSharedResourceLock,
   acquireResourceLock,
   acquireResourceLocks,
@@ -404,7 +405,7 @@ describe('resource-locks', () => {
     expect(taskLockPriority(undefined)).toBe(1);
   });
 
-  it('deadlock arbitration: lowest-priority cycle member yields, others proceed', async () => {
+  it('deadlock arbitration: lowest-priority cycle member yields, others proceed', { timeout: 20_000 }, async () => {
     // taskB holds k2 at priority 3; taskA's transaction holds k1 and
     // waits k2 at priority 1; taskB then waits k1 — cycle taskA↔taskB.
     // Arbitration must pick taskA (priority 1) as yield victim: its
@@ -412,7 +413,7 @@ describe('resource-locks', () => {
     const k1 = 'file:/arb1/k1.md', k2 = 'file:/arb1/k2.md';
     const bHold = await acquireResourceLock(k2, 'taskB', 'agentB', 2_000, 3);
     expect(bHold.ok).toBe(true);
-    const aTx = acquireResourceLocks([k1, k2], 'taskA', 'agentA', 8_000, 1);
+    const aTx = acquireResourceLocks([k1, k2], 'taskA', 'agentA', 3_000, 1);
     await new Promise((r) => setTimeout(r, 400)); // let taskA take k1 first
     const bWait = acquireResourceLock(k1, 'taskB', 'agentB', 8_000, 3);
     const [aRes, bRes] = await Promise.all([aTx, bWait]);
@@ -424,7 +425,40 @@ describe('resource-locks', () => {
     releaseResourceLock(k2, 'taskA');
   });
 
-  it('deadlock arbitration: caller yields when it is the lowest priority', async () => {
+  it('automatic healing: yielded transaction retries reordered and succeeds silently', { timeout: 20_000 }, async () => {
+    // Same ABBA cycle, but taskB frees its holds once it wins k1 —
+    // taskA's heal-retry must complete the transaction with ok:true and
+    // NO deadlock surfaced to the caller.
+    const k1 = 'file:/heal1/k1.md', k2 = 'file:/heal1/k2.md';
+    const bHold = await acquireResourceLock(k2, 'taskB3', 'agentB', 2_000, 3);
+    expect(bHold.ok).toBe(true);
+    const aTx = acquireResourceLocks([k1, k2], 'taskA3', 'agentA', 6_000, 1);
+    await new Promise((r) => setTimeout(r, 400));
+    const bRes = await acquireResourceLock(k1, 'taskB3', 'agentB', 8_000, 3);
+    expect(bRes.ok).toBe(true);
+    // taskB3 now holds k1+k2 — release both so taskA3's heal attempt lands.
+    releaseResourceLock(k1, 'taskB3');
+    releaseResourceLock(k2, 'taskB3');
+    const aRes = await aTx;
+    expect(aRes.ok).toBe(true);
+    expect(aRes.deadlock).toBeUndefined();
+    releaseResourceLock(k1, 'taskA3');
+    releaseResourceLock(k2, 'taskA3');
+  });
+
+  it('shared batch acquire: readers coexist across multi-key transactions', async () => {
+    const k1 = 'file:/shr1/a.md', k2 = 'file:/shr1/b.md';
+    const [r1, r2] = await Promise.all([
+      acquireSharedResourceLocks([k1, k2], 'rd1', 'agent', 2_000, 1),
+      acquireSharedResourceLocks([k1, k2], 'rd2', 'agent', 2_000, 1),
+    ]);
+    expect(r1.ok).toBe(true);
+    expect(r2.ok).toBe(true);
+    expect(r1.acquired.sort()).toEqual([k1, k2].sort());
+    for (const k of [k1, k2]) { releaseSharedResourceLock(k, 'rd1'); releaseSharedResourceLock(k, 'rd2'); }
+  });
+
+  it('deadlock arbitration: caller yields when it is the lowest priority', { timeout: 20_000 }, async () => {
     // Same ABBA shape, priorities flipped: taskB (priority 1) waits on
     // taskA's transaction (priority 3). taskB must yield — as caller or
     // via flag — then taskA completes once taskB's held k2 is freed.

@@ -18,7 +18,7 @@ import path from 'node:path';
 import type { WorkerHandler } from './runtime';
 import { toolExecute, str, loadFleetMemory, appendFleetMemory, fleetMemoryBlock, readStepLockKeys, taskLockPriority, effectiveTaskLockPriority } from './workers-shared';
 import { registerFleetIntent, noteFleetIntentPaths, clearFleetIntent, startFleetIntentHeartbeat, intentKeywords, fleetIntentPulseBlock } from './fleet-intents';
-import { acquireResourceLock, acquireSharedResourceLock, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat, predictLockDeadlock } from './resource-locks';
+import { acquireResourceLock, acquireSharedResourceLocks, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import {
   verifyClaims,
   mergeEntailmentVerdicts,
@@ -165,18 +165,13 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
       return path.isAbsolute(expanded) ? expanded : path.resolve(workspace || process.cwd(), expanded);
     });
     const heldShared: string[] = [];
-    // Predictive deadlock check — scribe gather reads take shared leases
-    // per step; foresee a wait-for cycle before holding any of them.
-    const predictedDl = predictLockDeadlock(
-      readKeys.map((k) => ({ key: k, mode: 'read' as const })),
-      ctx.task.id, ctx.task.agentId || 'builder', effectiveTaskLockPriority(ctx.task),
+    // Batch shared acquire — reorder/arbitrate/heal inside the lock
+    // layer; a fully healed batch is indistinguishable from a clean one.
+    const readAcq = await acquireSharedResourceLocks(
+      readKeys, ctx.task.id, ctx.task.agentId || 'builder', 15_000, effectiveTaskLockPriority(ctx.task),
     );
-    if (predictedDl) { readsFailed++; return; }
-    for (const k of readKeys) {
-      const r = await acquireSharedResourceLock(k, ctx.task.id, ctx.task.agentId || 'builder', 15_000, effectiveTaskLockPriority(ctx.task));
-      if (!r.ok) { readsFailed++; return; }
-      heldShared.push(k);
-    }
+    if (!readAcq.ok) { readsFailed++; return; }
+    for (const k of readAcq.acquired) heldShared.push(k);
     noteFleetIntentPaths(ctx.task.id, heldShared);
     let out: any;
     try {
