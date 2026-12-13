@@ -19,17 +19,22 @@ export interface CalculusDecision {
 /**
  * Max-Plus convolution operator (⊗)
  * α ⊗ β(t) = max{α(s) + β(t-s) : s ∈ [0,t]}
+ * TROP_ZERO = -Infinity for undefined/missing values
  */
 export function maxPlusConvolve(alpha: number[], beta: number[]): number[] {
   const result: number[] = [];
+  const TROP_ZERO = -Infinity;
+  const n = alpha.length + beta.length - 1;
   
-  for (let t = 0; t < Math.max(alpha.length, beta.length); t++) {
-    let max = -Infinity;
+  for (let t = 0; t < n; t++) {
+    let max = TROP_ZERO;
     
     for (let s = 0; s <= t; s++) {
-      const alphaVal = alpha[s] || 0;
-      const betaVal = beta[t - s] || 0;
-      max = Math.max(max, alphaVal + betaVal);
+      const a = alpha[s];
+      const b = beta[t - s];
+      if (a === undefined || b === undefined) continue;
+      const cand = a + b;
+      if (cand > max) max = cand;
     }
     
     result.push(max);
@@ -39,23 +44,23 @@ export function maxPlusConvolve(alpha: number[], beta: number[]): number[] {
 }
 
 /**
- * Min-Plus deconvolution operator (⊖)
- * (α ⊖ β)(t) = min{α(s) - β(s-t) : s ≥ t}
+ * Min-Plus deconvolution operator (⊘)
+ * (α ⊘ β)(t) = sup_{u >= 0} { α(t + u) - β(u) }
  */
 export function minPlusDeconvolve(alpha: number[], beta: number[]): number[] {
   const result: number[] = [];
-  const maxLen = Math.max(alpha.length, beta.length);
   
-  for (let t = 0; t < maxLen; t++) {
-    let min = Infinity;
+  for (let t = 0; t < alpha.length; t++) {
+    let max = -Infinity;
+    const maxU = Math.min(beta.length - 1, alpha.length - 1 - t);
     
-    for (let s = t; s < maxLen; s++) {
-      const alphaVal = alpha[s] || 0;
-      const betaVal = beta[s - t] || 0;
-      min = Math.min(min, alphaVal - betaVal);
+    for (let u = 0; u <= maxU; u++) {
+      const alphaVal = alpha[t + u] ?? 0;
+      const betaVal = beta[u] ?? 0;
+      max = Math.max(max, alphaVal - betaVal);
     }
     
-    result.push(min);
+    result.push(max === -Infinity ? 0 : max);
   }
   
   return result;
@@ -69,10 +74,11 @@ export function backlogBound(
   serviceWindow: number[]
 ): number {
   let max = -Infinity;
+  const n = Math.max(arrivalWindow.length, serviceWindow.length);
   
-  for (let t = 0; t < arrivalWindow.length; t++) {
-    const arrival = arrivalWindow[t] || 0;
-    const service = serviceWindow[t] || 0;
+  for (let t = 0; t < n; t++) {
+    const arrival = arrivalWindow[t] ?? 0;
+    const service = serviceWindow[t] ?? 0;
     const diff = arrival - service;
     max = Math.max(max, diff);
   }
@@ -81,23 +87,65 @@ export function backlogBound(
 }
 
 /**
- * Estimate delay bound from curves
+ * Estimate delay bound from curves using horizontal deviation
  */
 export function delayBound(
   arrivalWindow: number[],
   serviceWindow: number[],
   timeWindowMs: number
 ): number {
-  const backlog = backlogBound(arrivalWindow, serviceWindow);
+  const n = Math.max(arrivalWindow.length, serviceWindow.length);
+  if (n === 0) return 0;
+  const binMs = timeWindowMs / n;
   
-  if (serviceWindow.length === 0 || serviceWindow.reduce((a, b) => a + b, 0) === 0) {
-    return 0;
+  // Compute cumulative curves
+  const A: number[] = [];
+  const B: number[] = [];
+  let sumA = 0;
+  let sumB = 0;
+  
+  for (let t = 0; t < n; t++) {
+    sumA += arrivalWindow[t] ?? 0;
+    sumB += serviceWindow[t] ?? 0;
+    A.push(sumA);
+    B.push(sumB);
   }
   
-  const avgServiceRate = serviceWindow.reduce((a, b) => a + b, 0) / (serviceWindow.length || 1);
-  const estimatedDelay = (backlog / avgServiceRate) * timeWindowMs;
+  const totalArrivals = A[n - 1];
+  const totalService = B[n - 1];
   
-  return Math.max(0, estimatedDelay);
+  if (totalArrivals <= 0) {
+    return 0;
+  }
+  if (totalArrivals > 0 && totalService <= 0) {
+    return Infinity;
+  }
+  
+  let maxDelayMs = 0;
+  const avgServicePerBin = totalService / n;
+  
+  for (let t = 0; t < n; t++) {
+    const aT = A[t];
+    
+    // Find smallest tau >= 0 where B[t + tau] >= A[t]
+    let tau = 0;
+    while (t + tau < n && B[t + tau] < aT) {
+      tau++;
+    }
+    
+    if (t + tau < n) {
+      // Found within bounds
+      maxDelayMs = Math.max(maxDelayMs, tau * binMs);
+    } else {
+      // A[t] > B[n - 1], approximate remaining shift
+      const remaining = aT - B[n - 1];
+      const extraBins = avgServicePerBin > 0 ? remaining / avgServicePerBin : Infinity;
+      const totalBins = (n - 1 - t) + extraBins;
+      maxDelayMs = Math.max(maxDelayMs, totalBins * binMs);
+    }
+  }
+  
+  return Math.max(0, maxDelayMs);
 }
 
 /**

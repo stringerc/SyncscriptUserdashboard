@@ -8,99 +8,178 @@
  */
 
 /**
- * Log-domain multiplication: a + b
- */
-export function logMul(a: number, b: number): number {
-  return a + b;
-}
-
-/**
- * Log-sum-exp (numerically stable)
- * log(exp(a) + exp(b)) = max(a, b) + log(1 + exp(-|a - b|))
- */
-export function logAddExp(a: number, b: number): number {
-  const mx = Math.max(a, b);
-  return mx + Math.log(1 + Math.exp(-Math.abs(a - b)));
-}
-
-/**
- * Viterbi-style max (hard max in log domain)
- */
-export function logMax(a: number, b: number): number {
-  return Math.max(a, b);
-}
-
-/**
- * Log-domain zero (additive identity): -Infinity
+ * Log-domain zero: log(0) = -Infinity
  */
 export const LOG_ZERO = -Infinity;
 
 /**
- * Log-domain one (multiplicative identity): 0
+ * Log-domain one: log(1) = 0
  */
 export const LOG_ONE = 0;
 
 /**
- * Sum of log-domain values (numerically stable)
+ * Log-sum-exp: log(exp(a) + exp(b)) computed stably.
+ * Handles -Infinity correctly: logAddExp(-Infinity, x) = x
  */
-export function logSum(values: number[]): number {
-  if (values.length === 0) return LOG_ZERO;
-  if (values.length === 1) return values[0];
+export function logAddExp(a: number, b: number): number {
+  if (a === LOG_ZERO) return b;
+  if (b === LOG_ZERO) return a;
+  const max = Math.max(a, b);
+  return max + Math.log(Math.exp(a - max) + Math.exp(b - max));
+}
+
+/**
+ * Log-domain subtraction: log(exp(a) - exp(b)) for a > b.
+ * Returns LOG_ZERO if a <= b (result would be <= 0).
+ */
+export function logSubExp(a: number, b: number): number {
+  if (a <= b) return LOG_ZERO;
+  if (b === LOG_ZERO) return a;
+  return a + Math.log(1 - Math.exp(b - a));
+}
+
+/**
+ * Log-domain multiplication: log(exp(a) * exp(b)) = a + b
+ * Zero-absorption: if either operand is LOG_ZERO (-Infinity), result is LOG_ZERO
+ */
+export function logMul(a: number, b: number): number {
+  if (a === LOG_ZERO || b === LOG_ZERO) return LOG_ZERO;
+  return a + b;
+}
+
+/**
+ * Log-domain division: log(exp(a) / exp(b)) = a - b
+ */
+export function logDiv(a: number, b: number): number {
+  return a - b;
+}
+
+/**
+ * Log-domain exponentiation: log(exp(a)^b) = a * b
+ */
+export function logPow(a: number, b: number): number {
+  return a * b;
+}
+
+/**
+ * Convert probability to log-domain
+ */
+export function toLog(p: number): number {
+  if (p <= 0) return LOG_ZERO;
+  return Math.log(p);
+}
+
+/**
+ * Convert log-domain to probability
+ */
+export function fromLog(lp: number): number {
+  if (lp === LOG_ZERO) return 0;
+  return Math.exp(lp);
+}
+
+/**
+ * Normalize log-probabilities so they sum to 1 (in linear space).
+ * Returns log-domain normalized values.
+ */
+export function logNormalize(logProbs: number[]): number[] {
+  if (logProbs.length === 0) return [];
   
-  let result = values[0];
-  for (let i = 1; i < values.length; i++) {
-    result = logAddExp(result, values[i]);
+  // Find max for numerical stability
+  let max = LOG_ZERO;
+  for (const lp of logProbs) {
+    if (lp > max) max = lp;
+  }
+  
+  if (max === LOG_ZERO) {
+    // All -Infinity, return uniform
+    const uniform = Math.log(1 / logProbs.length);
+    return logProbs.map(() => uniform);
+  }
+  
+  // Compute log-sum-exp
+  let sumExp = 0;
+  for (const lp of logProbs) {
+    sumExp += Math.exp(lp - max);
+  }
+  const logSum = max + Math.log(sumExp);
+  
+  // Normalize
+  return logProbs.map(lp => lp - logSum);
+}
+
+/**
+ * Log-domain blend: log(w1 * exp(a) + w2 * exp(b)) where w1 + w2 = 1
+ * Handles edge cases: w1=0, w2=0, w1=1, w2=1
+ */
+export function logBlend(a: number, b: number, w1: number, w2: number = 1 - w1): number {
+  // Guard edge cases for weights
+  if (w1 <= 0) return b;
+  if (w2 <= 0) return a;
+  if (w1 >= 1) return a;
+  if (w2 >= 1) return b;
+  
+  const logW1 = Math.log(w1);
+  const logW2 = Math.log(w2);
+  
+  return logAddExp(a + logW1, b + logW2);
+}
+
+/**
+ * Log-domain softmax: log(softmax(x))_i = x_i - logSumExp(x)
+ */
+export function logSoftmax(logits: number[]): number[] {
+  if (logits.length === 0) return [];
+  
+  let max = LOG_ZERO;
+  for (const x of logits) {
+    if (x > max) max = x;
+  }
+  
+  if (max === LOG_ZERO) {
+    const uniform = Math.log(1 / logits.length);
+    return logits.map(() => uniform);
+  }
+  
+  let sumExp = 0;
+  for (const x of logits) {
+    sumExp += Math.exp(x - max);
+  }
+  const logSum = max + Math.log(sumExp);
+  
+  return logits.map(x => x - logSum);
+}
+
+/**
+ * Log-domain cumulative sum (log of cumulative sum of exp)
+ * Useful for prefix sums in log space
+ */
+export function logCumSum(logVals: number[]): number[] {
+  const result: number[] = [];
+  let running = LOG_ZERO;
+  
+  for (const v of logVals) {
+    running = logAddExp(running, v);
+    result.push(running);
   }
   
   return result;
 }
 
 /**
- * Convert probability to log-domain
+ * LogSemiring implementation for generic algorithms
+ * - ⊕ = logAddExp
+ * - ⊗ = +
+ * - 0 = -Infinity
+ * - 1 = 0
  */
-export function toLogDomain(p: number): number {
-  if (p <= 0) return LOG_ZERO;
-  return Math.log(p);
-}
+// Canonical implementation lives in semiring.ts
+export { LogSemiring } from './semiring';
 
-/**
- * Convert log-domain value to probability
- */
-export function fromLogDomain(logP: number): number {
-  if (logP === LOG_ZERO) return 0;
-  return Math.exp(logP);
-}
+// Re-export for convenience
+export { logAddExp as add, logMul as mul, LOG_ZERO as zero, LOG_ONE as one };
 
-/**
- * Softmax in log domain (numerically stable)
- */
-export function logSoftmax(logits: number[]): number[] {
-  if (logits.length === 0) return [];
-  
-  // Subtract max for numerical stability
-  const maxLogit = Math.max(...logits);
-  const shifted = logits.map((x) => x - maxLogit);
-  
-  // Compute softmax
-  return shifted.map((x) => x - Math.log(shifted.reduce((sum, y) => sum + Math.exp(y), 0)));
-}
-
-/**
- * Blend probabilities in log domain
- */
-export function logBlend(
-  logP1: number,
-  logP2: number,
-  alpha: number
-): number {
-  const logAlpha = toLogDomain(alpha);
-  const logOneMinusAlpha = toLogDomain(1 - alpha);
-  
-  // exp(logAlpha + logP1) + exp(logOneMinusAlpha + logP2)
-  const term1 = logAlpha + logP1;
-  const term2 = logOneMinusAlpha + logP2;
-  
-  return logAddExp(term1, term2);
-}
-
-
+// Legacy aliases for backward compatibility
+export const logMax = (a: number, b: number) => Math.max(a, b);
+export function logSum(values: number[]): number { return values.reduce(logAddExp, LOG_ZERO); }
+export const toLogDomain = toLog;
+export const fromLogDomain = fromLog;

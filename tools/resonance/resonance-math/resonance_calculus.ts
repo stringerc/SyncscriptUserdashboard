@@ -48,7 +48,7 @@ export function coherenceIntegralDelta(
     if (segEnd > segStart) {
       const dt = segEnd - segStart;
       const cMid = (prevC + c) / 2; // trapezoid rule
-      acc += Math.log(1 + lambda * (cMid - cBar)) * dt;
+      acc += Math.log(Math.max(1e-9, 1 + lambda * (cMid - cBar))) * dt;
     }
     if (t >= u) break;
     prevT = t;
@@ -58,7 +58,7 @@ export function coherenceIntegralDelta(
   const last = sorted[sorted.length - 1];
   if (u > last.t) {
     const dt = u - Math.max(last.t, 0);
-    acc += Math.log(1 + lambda * (last.c - cBar)) * dt;
+    acc += Math.log(Math.max(1e-9, 1 + lambda * (last.c - cBar))) * dt;
   }
   return acc;
 }
@@ -103,7 +103,7 @@ export function betaCoherenceWeighted(
     const val = base + delta;
     if (val < best) best = val;
   }
-  return best;
+  return Math.max(0, best);
 }
 
 // =========================
@@ -149,40 +149,70 @@ export function pwmB0B1(sorted: number[]): { b0: number; b1: number } {
  *
  *   L1 = b0
  *   L2 = 2*b1 − b0
- *   xi = (2*L2) / (L1 − 2*L2)
- *   sigma = L1 * (1 − xi)
+ *   xi = 2 - L1/L2   (Hosking's exact formula, valid when L2 > 0)
+ *   sigma = L1 * (1 - xi)
  *
- * If the denominator is non-positive (degenerate) we fall back to a simple
- * method-of-moments approximation.
+ * If L2 <= 1e-12 or xi is non-finite, fall back to MoM.
+ * For small samples (1 <= n < 10), apply empirical-Bayes shrinkage.
  */
 export function fitGPD_PWM(
   exceedances: number[],
   threshold: number,
   tailFrac: number
 ): GPDParams {
-  if (exceedances.length < 10) {
-    throw new Error('Need at least 10 exceedances for stable PWM fit');
+  if (exceedances.length === 0) {
+    throw new Error('Need at least 1 exceedance for PWM fit');
   }
 
   const sorted = [...exceedances].sort(sortAsc);
+  const n = sorted.length;
   const { b0, b1 } = pwmB0B1(sorted);
   const L1 = b0;
   const L2 = 2 * b1 - b0;
-  const denom = L1 - 2 * L2;
 
-  if (denom <= 1e-12) {
-    // Fallback: crude MoM approximation.
+  // Small-sample empirical-Bayes shrinkage for 1 <= n < 10
+  if (n < 10) {
+    const w = n / (n + 5); // shrinkage weight
+    if (n === 1) {
+      // Single exceedance: xi = 0 (exponential), sigma = the exceedance itself
+      return { xi: 0, sigma: Math.max(1e-9, sorted[0]), threshold, tailFrac };
+    }
+    // Compute raw PWM estimates first
+    let xiRaw: number;
+    let sigmaRaw: number;
+    if (L2 > 1e-12) {
+      xiRaw = 2 - L1 / L2;
+      sigmaRaw = Math.max(1e-9, L1 * (1 - xiRaw));
+    } else {
+      // MoM fallback for raw
+      const mean = L1;
+      const m2 = sorted.reduce((acc, x) => acc + (x - mean) ** 2, 0) / Math.max(n - 1, 1);
+      xiRaw = 0.5 * (1 - (mean * mean) / (m2 || 1e-12));
+      xiRaw = Math.max(-0.5, Math.min(1.5, xiRaw));
+      sigmaRaw = Math.max(1e-9, mean * (1 - xiRaw));
+    }
+    // Shrink xi toward 0 (exponential), blend sigma toward mean
     const mean = L1;
-    const m2 = sorted.reduce((acc, x) => acc + (x - mean) ** 2, 0) / Math.max(sorted.length - 1, 1);
-    let xi = 0.5 * (1 - (mean * mean) / (m2 || 1e-12));
-    // Clamp xi to a reasonable range to avoid degenerate behavior.
-    xi = Math.max(-0.5, Math.min(1.5, xi));
-    const sigma = Math.max(1e-9, mean * (1 - xi));
+    const xi = w * xiRaw;
+    const sigma = w * sigmaRaw + (1 - w) * Math.max(1e-9, mean);
     return { xi, sigma, threshold, tailFrac };
   }
 
-  const xi = (2 * L2) / denom;
-  const sigma = Math.max(1e-9, L1 * (1 - xi));
+  // n >= 10: use Hosking's exact formula when L2 > 1e-12
+  if (L2 > 1e-12) {
+    const xi = 2 - L1 / L2;
+    if (Number.isFinite(xi)) {
+      const sigma = Math.max(1e-9, L1 * (1 - xi));
+      return { xi, sigma, threshold, tailFrac };
+    }
+  }
+
+  // Fallback: crude MoM approximation
+  const mean = L1;
+  const m2 = sorted.reduce((acc, x) => acc + (x - mean) ** 2, 0) / Math.max(n - 1, 1);
+  let xi = 0.5 * (1 - (mean * mean) / (m2 || 1e-12));
+  xi = Math.max(-0.5, Math.min(1.5, xi));
+  const sigma = Math.max(1e-9, mean * (1 - xi));
   return { xi, sigma, threshold, tailFrac };
 }
 

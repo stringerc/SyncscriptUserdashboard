@@ -37,8 +37,6 @@ import {
   str,
   verifyArtifactOnDisk,
 } from './workers-shared';
-import { recordFleetTrace } from '../cortex-agent/fleet-trace';
-
 // Local copies of the custody-synthesizer constants (kept inline so this module
 // does not depend on uncommitted sibling work).
 export const EXHIBIT_DEFAULT_CUSTODY_WORKSPACE = '/Users/Apple/Legal/Custody';
@@ -599,17 +597,6 @@ export async function generateExhibitPacket(opts: ExhibitPacketOptions = {}): Pr
   if (!artifactVerification.allVerified) {
     throw new ArtifactVerificationError(`artifact_verification_failed: ${packetId}`, artifactVerification);
   }
-
-  recordFleetTrace({
-    kind: 'tool.exhibit_packet',
-    domain: 'tool',
-    severity: missing.length > 0 ? 'warn' : 'info',
-    agentId,
-    taskId,
-    correlationId: taskId,
-    summary: `Generated ${packetId}: ${stampedCount} exhibits, ${nextBates - 1} Bates pages, ${missing.length} missing sources`,
-    detail: { outputDir, exhibits: stampedCount, missingSources: missing.length, packetHash },
-  });
 
   return {
     ok: true,
