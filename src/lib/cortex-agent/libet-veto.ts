@@ -18,9 +18,11 @@ import { getInteroceptiveState, interoceptiveGate } from './interoceptive';
 import { inspectDispatch } from './planner';
 import { constitutionCheckAction } from './constitution';
 
-const DIR = path.join(process.cwd(), '.cortex-runtime');
-const FILE = path.join(DIR, 'libet-veto.json');
-const LOG = path.join(DIR, 'libet-veto-log.jsonl');
+function stateDir(): string {
+  return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+}
+function stateFile(): string { return path.join(stateDir(), 'libet-veto.json'); }
+function logFile(): string { return path.join(stateDir(), 'libet-veto-log.jsonl'); }
 const MAX_PENDING = 50;
 const DEFAULT_WINDOW_MS = 4_000;
 
@@ -59,19 +61,65 @@ export interface VetoIntent {
 
 interface VetoState { pending: VetoIntent[]; fired: VetoIntent[] }
 
-function load(): VetoState {
-  try { return JSON.parse(fs.readFileSync(FILE, 'utf8')); } catch { return { pending: [], fired: [] }; }
+let cachedDir = '';
+let memState: VetoState | null = null;
+
+function stateRef(): VetoState {
+  const dir = stateDir();
+  if (!memState || cachedDir !== dir) {
+    cachedDir = dir;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stateFile(), 'utf8'));
+      memState = {
+        pending: Array.isArray(parsed?.pending) ? parsed.pending : [],
+        fired: Array.isArray(parsed?.fired) ? parsed.fired : [],
+      };
+    } catch {
+      memState = { pending: [], fired: [] };
+    }
+  }
+  return memState;
 }
-function save(s: VetoState) {
+// Write-behind: decision ops (veto/amend/hold/release) call save() on the
+// hot path — a synchronous 59KB+ JSON.stringify+writeFileSync per call was
+// the dominant veto-window latency cost under load. memState stays
+// synchronous (it is the authoritative in-process record); the file is
+// crash-recovery/audit state, and pending intents never survive restart
+// anyway (resumeLibetTimers vetoes them), so a ≤100ms write delay is safe.
+// The fired/vetoed EVENTS are still persisted immediately via log().
+let saveTimer: NodeJS.Timeout | null = null;
+let dirtySnapshot: VetoState | null = null;
+const SAVE_DEBOUNCE_MS = 100;
+
+function flushSave(): void {
+  if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
+  const s = dirtySnapshot;
+  dirtySnapshot = null;
+  if (!s) return;
   try {
-    fs.mkdirSync(DIR, { recursive: true });
-    fs.writeFileSync(FILE, JSON.stringify(s));
+    fs.mkdirSync(stateDir(), { recursive: true });
+    fs.writeFileSync(stateFile(), JSON.stringify(s));
   } catch {}
+}
+
+function save(s: VetoState) {
+  memState = s;
+  dirtySnapshot = s;
+  if (!saveTimer) {
+    saveTimer = setTimeout(flushSave, SAVE_DEBOUNCE_MS);
+    saveTimer.unref?.();
+  }
+}
+// Flush pending state on process exit — 'exit' handlers may do sync IO.
+process.once('exit', flushSave);
+function notifyVetoSpeech(msg: Parameters<typeof speakInner>[0]) {
+  setImmediate(() => { try { speakInner(msg); } catch {} }).unref?.();
 }
 function log(entry: Record<string, unknown>) {
   try {
-    fs.mkdirSync(DIR, { recursive: true });
-    fs.appendFileSync(LOG, JSON.stringify({ ts: Date.now(), ...entry }) + '\n');
+    const dir = stateDir();
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(logFile(), JSON.stringify({ ts: Date.now(), ...entry }) + '\n');
   } catch {}
 }
 
@@ -80,6 +128,50 @@ const timers = new Map<string, NodeJS.Timeout>();
  *  the live record; a restarted pending intent can never fire blind
  *  (resumeLibetTimers vetoes them). */
 const fireCallbacks = new Map<string, (intent: VetoIntent) => unknown>();
+
+function scheduleIntentTimer(id: string, delayMs: number): void {
+  const prev = timers.get(id);
+  if (prev) clearTimeout(prev);
+  const t = setTimeout(() => {
+    const s = stateRef();
+    const i = s.pending.find((p) => p.id === id);
+    if (!i || i.status !== 'pending') {
+      timers.delete(id);
+      return;
+    }
+    const remaining = i.fireAt - Date.now();
+    if (remaining > 0) {
+      scheduleIntentTimer(id, remaining);
+      return;
+    }
+    const gate = interoceptiveGate(i.kind, i.title);
+    if (!gate.allow) {
+      i.status = 'vetoed'; i.resolvedAt = Date.now(); i.resolvedBy = 'somatic-marker';
+      s.pending = s.pending.filter((p) => p.id !== id);
+      s.fired.push(i);
+      if (s.fired.length > 100) s.fired = s.fired.slice(-100);
+      save(s);
+      log({ event: 'somatic-veto', id, agentId: i.agentId, kind: i.kind, title: i.title, reason: gate.reason });
+      try { speakInner({ kind: 'veto', source: 'somatic', text: `BODY VETOED ${i.agentId}/${i.kind}: "${i.title.slice(0, 50)}" — ${gate.reason}`, surprise: 0.7, valence: -0.5 }); } catch {}
+      fireCallbacks.delete(id);
+      timers.delete(id);
+      return;
+    }
+    i.status = 'fired'; i.resolvedAt = Date.now(); i.resolvedBy = 'window-expired';
+    s.pending = s.pending.filter((p) => p.id !== id);
+    s.fired.push(i);
+    if (s.fired.length > 100) s.fired = s.fired.slice(-100);
+    save(s);
+    log({ event: 'fired', id, agentId: i.agentId, kind: i.kind, title: i.title });
+    try { speakInner({ kind: 'veto', source: 'libet', text: `Veto window expired — dispatching ${i.agentId}/${i.kind}: "${i.title.slice(0, 60)}"`, surprise: 0.1, valence: 0 }); } catch {}
+    const cb = fireCallbacks.get(id);
+    fireCallbacks.delete(id);
+    timers.delete(id);
+    try { cb?.({ ...i }); } catch (e: any) { log({ event: 'fire-error', id, error: String(e?.message || e) }); }
+  }, Math.max(25, delayMs));
+  t.unref?.();
+  timers.set(id, t);
+}
 
 /** Evidence thresholds that force the cockpit: saturation charge,
  *  constitutional veto, or elevated risk all earn a review window. */
@@ -147,8 +239,8 @@ export function armVeto(opts: {
     }
   } catch { /* inspection is advisory — never block arming */ }
 
-  const state = load();
-  state.pending = state.pending.filter((p) => p.status === 'pending' && now - p.armedAt < 120_000);
+  const state = stateRef();
+  state.pending = state.pending.filter((p) => p.status === 'pending' && (timers.has(p.id) || now - p.armedAt < 120_000));
   state.pending.push(intent);
   if (state.pending.length > MAX_PENDING) state.pending.splice(0, state.pending.length - MAX_PENDING);
   save(state);
@@ -160,50 +252,7 @@ export function armVeto(opts: {
       : '';
     speakInner({ kind: 'veto', source: 'libet', text: `About to dispatch ${opts.agentId}/${opts.kind}: "${opts.title.slice(0, 60)}" — ${intent.vetoWindowMs}ms veto window open${card}`, surprise: insp?.requiresReview ? 0.5 : 0.2, valence: insp?.constitutionalVeto ? -0.3 : 0 });
   } catch {}
-  const scheduleFire = () => {
-    timers.set(id, setTimeout(() => {
-      const s = load();
-      const i = s.pending.find((p) => p.id === id);
-      if (!i || i.status !== 'pending') return;
-      // Hold extension: if fireAt moved forward, reschedule.
-      const remaining = i.fireAt - Date.now();
-      if (remaining > 0) { scheduleFire(); return; }
-      // Somatic marker: the body gets a vote at fire time. If vitals
-      // have gone critical since arming, non-essential intents are
-      // stopped by physiology, not policy — resolvedBy says who said no.
-      const gate = interoceptiveGate(i.kind, i.title);
-      if (!gate.allow) {
-        i.status = 'vetoed'; i.resolvedAt = Date.now(); i.resolvedBy = 'somatic-marker';
-        s.pending = s.pending.filter((p) => p.id !== id);
-        s.fired.push(i);
-        if (s.fired.length > 100) s.fired = s.fired.slice(-100);
-        save(s);
-        log({ event: 'somatic-veto', id, agentId: i.agentId, kind: i.kind, title: i.title, reason: gate.reason });
-        try { speakInner({ kind: 'veto', source: 'somatic', text: `BODY VETOED ${i.agentId}/${i.kind}: "${i.title.slice(0, 50)}" — ${gate.reason}`, surprise: 0.7, valence: -0.5 }); } catch {}
-        fireCallbacks.delete(id);
-        timers.delete(id);
-        return;
-      }
-      i.status = 'fired'; i.resolvedAt = Date.now(); i.resolvedBy = 'window-expired';
-    s.pending = s.pending.filter((p) => p.id !== id);
-    s.fired.push(i);
-    if (s.fired.length > 100) s.fired = s.fired.slice(-100);
-    save(s);
-    log({ event: 'fired', id, agentId: i.agentId, kind: i.kind, title: i.title });
-    try { speakInner({ kind: 'veto', source: 'libet', text: `Veto window expired — dispatching ${i.agentId}/${i.kind}: "${i.title.slice(0, 60)}"`, surprise: 0.1, valence: 0 }); } catch {}
-      const cb = fireCallbacks.get(id);
-      fireCallbacks.delete(id);
-      try { cb?.({ ...i }); } catch (e: any) { log({ event: 'fire-error', id, error: String(e?.message || e) }); }
-      timers.delete(id);
-    }, Math.max(50, i0fireAt() - Date.now())));
-    timers.get(id)!.unref?.();
-  };
-  // fireAt lookup helper — the persisted record is source of truth
-  function i0fireAt(): number {
-    const i = load().pending.find((p) => p.id === id);
-    return i ? i.fireAt : Date.now() + windowMs;
-  }
-  scheduleFire();
+  scheduleIntentTimer(id, intent.fireAt - Date.now());
   return id;
 }
 
@@ -211,7 +260,7 @@ export function armVeto(opts: {
  *  Changes agentId/kind/title/input on the persisted record; the fire
  *  callback reads it at fire time so amendments take effect. */
 export function amendLibet(id: string, patch: { agentId?: string; kind?: string; title?: string; reason?: string; input?: Record<string, unknown> }, by = 'cortex'): boolean {
-  const s = load();
+  const s = stateRef();
   const i = s.pending.find((p) => p.id === id);
   if (!i) return false;
   const changes: string[] = [];
@@ -222,27 +271,30 @@ export function amendLibet(id: string, patch: { agentId?: string; kind?: string;
   if (patch.input) { i.input = { ...(i.input || {}), ...patch.input }; changes.push('input'); }
   save(s);
   log({ event: 'amended', id, by, changes, agentId: i.agentId, kind: i.kind, title: i.title });
-  try { speakInner({ kind: 'veto', source: 'libet', text: `AMENDED pending dispatch ${i.agentId}/${i.kind}: "${i.title.slice(0, 60)}" (${changes.join(', ')}) by ${by}`, surprise: 0.4, valence: 0.1 }); } catch {}
+  notifyVetoSpeech({ kind: 'veto', source: 'libet', text: `AMENDED pending dispatch ${i.agentId}/${i.kind}: "${i.title.slice(0, 60)}" (${changes.join(', ')}) by ${by}`, surprise: 0.4, valence: 0.1 });
   return true;
 }
 
-/** Extend the veto window — pause the decision gap, don't just watch it. */
+/** Extend the veto window — pause the decision gap and reschedule the active timer. */
 export function holdLibet(id: string, extraMs: number, by = 'cortex'): boolean {
-  const s = load();
+  const s = stateRef();
   const i = s.pending.find((p) => p.id === id);
-  if (!i) return false;
+  if (!i || i.status !== 'pending') return false;
+  const now = Date.now();
   const cap = 120_000; // never hold beyond 2min total
   const maxFire = i.armedAt + cap;
-  i.fireAt = Math.min(maxFire, i.fireAt + Math.max(0, Math.min(60_000, extraMs)));
+  const baseFire = Math.max(now, i.fireAt);
+  i.fireAt = Math.min(maxFire, baseFire + Math.max(0, Math.min(60_000, extraMs)));
   save(s);
-  log({ event: 'held', id, by, fireAt: i.fireAt, msUntilFire: i.fireAt - Date.now() });
-  try { speakInner({ kind: 'veto', source: 'libet', text: `HELD dispatch ${i.agentId}/${i.kind} — window extended to ${Math.round((i.fireAt - Date.now()) / 1000)}s by ${by}`, surprise: 0.3, valence: 0 }); } catch {}
+  if (timers.has(id)) scheduleIntentTimer(id, i.fireAt - now);
+  log({ event: 'held', id, by, fireAt: i.fireAt, msUntilFire: i.fireAt - now });
+  notifyVetoSpeech({ kind: 'veto', source: 'libet', text: `HELD dispatch ${i.agentId}/${i.kind} — window extended to ${Math.round((i.fireAt - now) / 1000)}s by ${by}`, surprise: 0.3, valence: 0 });
   return true;
 }
 
 /** Veto a pending intent. Returns true if it was pending and is now cancelled. */
 export function vetoLibet(id: string, by = 'cortex'): boolean {
-  const s = load();
+  const s = stateRef();
   const i = s.pending.find((p) => p.id === id);
   if (!i) return false;
   i.status = 'vetoed'; i.resolvedAt = Date.now(); i.resolvedBy = by;
@@ -254,7 +306,7 @@ export function vetoLibet(id: string, by = 'cortex'): boolean {
   if (t) { clearTimeout(t); timers.delete(id); }
   fireCallbacks.delete(id);
   log({ event: 'vetoed', id, by, agentId: i.agentId, kind: i.kind, title: i.title });
-  try { speakInner({ kind: 'veto', source: 'libet', text: `VETOED ${i.agentId}/${i.kind}: "${i.title.slice(0, 60)}" — cancelled by ${by} before firing`, surprise: 0.5, valence: -0.2 }); } catch {}
+  notifyVetoSpeech({ kind: 'veto', source: 'libet', text: `VETOED ${i.agentId}/${i.kind}: "${i.title.slice(0, 60)}" — cancelled by ${by} before firing`, surprise: 0.5, valence: -0.2 });
   return true;
 }
 
@@ -262,7 +314,7 @@ export function vetoLibet(id: string, by = 'cortex'): boolean {
  *  immediately rather than waiting out the window; the decision gap
  *  ends by choice, not by timeout. */
 export function releaseLibet(id: string, by = 'cortex'): boolean {
-  const s = load();
+  const s = stateRef();
   const i = s.pending.find((p) => p.id === id);
   if (!i) return false;
   i.status = 'fired'; i.resolvedAt = Date.now(); i.resolvedBy = `${by}:released`;
@@ -275,36 +327,33 @@ export function releaseLibet(id: string, by = 'cortex'): boolean {
   const cb = fireCallbacks.get(id);
   fireCallbacks.delete(id);
   log({ event: 'released', id, by, agentId: i.agentId, kind: i.kind, title: i.title });
-  try { speakInner({ kind: 'veto', source: 'libet', text: `RELEASED ${i.agentId}/${i.kind}: "${i.title.slice(0, 60)}" — approved early by ${by}`, surprise: 0.4, valence: 0.2 }); } catch {}
+  notifyVetoSpeech({ kind: 'veto', source: 'libet', text: `RELEASED ${i.agentId}/${i.kind}: "${i.title.slice(0, 60)}" — approved early by ${by}`, surprise: 0.4, valence: 0.2 });
   try { cb?.({ ...i }); } catch (e: any) { log({ event: 'fire-error', id, error: String(e?.message || e) }); }
   return true;
 }
 
 export function listLibetPending() {
   const now = Date.now();
-  return load().pending
-    .filter((p) => p.status === 'pending' && now < p.fireAt + 5_000)
+  return stateRef().pending
+    .filter((p) => p.status === 'pending' && (timers.has(p.id) || now < p.fireAt + 5_000))
     .map((p) => ({ ...p, msUntilFire: Math.max(0, p.fireAt - now) }));
 }
 
 export function libetTrace(limit = 20) {
   try {
-    const lines = fs.readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).slice(-limit);
+    const lines = fs.readFileSync(logFile(), 'utf8').trim().split('\n').filter(Boolean).slice(-limit);
     return lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   } catch { return []; }
 }
 
 /** Re-arm timers for intents persisted before a restart. */
 export function resumeLibetTimers() {
-  const s = load();
+  const s = stateRef();
   const now = Date.now();
-  for (const p of s.pending) {
+  for (const p of [...s.pending]) {
     if (p.status !== 'pending') continue;
     const remaining = p.fireAt - now;
     if (remaining <= 0) { vetoLibet(p.id, 'restart-expired'); continue; }
-    // Fire callbacks can't be reconstructed after restart — mark expired-safe.
-    // Pending intents that survive a restart are vetoed rather than fired
-    // blind: dispatch state is unknowable, so the safe default is cancel.
     vetoLibet(p.id, 'restart-interrupted');
   }
 }

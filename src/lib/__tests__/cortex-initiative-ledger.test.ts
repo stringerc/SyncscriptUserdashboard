@@ -177,4 +177,22 @@ describe('initiative ledger', () => {
     expect(res.keptDecisions).toBe(1);
     expect(ledger.pendingDecisions()).toHaveLength(0);
   });
+
+  it('fail-closed autonomyTier: null, empty string, and false default to tier 2 instead of coercing to 0', () => {
+    ledger.syncProposals([
+      prop({ id: 'tier-null', autonomyTier: null, requiresApproval: false, suggestedTool: 'cortex_goals' }),
+      prop({ id: 'tier-empty', autonomyTier: '', requiresApproval: false, suggestedTool: 'cortex_goals' }),
+      prop({ id: 'tier-blank', autonomyTier: '   ', requiresApproval: false, suggestedTool: 'cortex_goals' }),
+      prop({ id: 'tier-false', autonomyTier: false, requiresApproval: false, suggestedTool: 'cortex_goals' }),
+      prop({ id: 'tier-zero', autonomyTier: 0, requiresApproval: false, suggestedTool: 'cortex_goals' }),
+    ]);
+    expect(ledger.getProposal('tier-null')?.autonomyTier).toBe(2);
+    expect(ledger.getProposal('tier-empty')?.autonomyTier).toBe(2);
+    expect(ledger.getProposal('tier-blank')?.autonomyTier).toBe(2);
+    expect(ledger.getProposal('tier-false')?.autonomyTier).toBe(2);
+    expect(ledger.getProposal('tier-zero')?.autonomyTier).toBe(0);
+
+    const drain = ledger.drainSafePending('agent:warden');
+    expect(drain.approved.map((p) => p.id)).toEqual(['tier-zero']);
+  });
 });

@@ -91,7 +91,7 @@ const KNOWN_TOOLS = [
   'read_file', 'write_file', 'edit_file', 'list_dir', 'chrome_control',
   'cortex_memory', 'cortex_agents', 'remember_fact', 'recall_facts',
   'system_info', 'resonance_status', 'create_document', 'create_spreadsheet',
-  'scaffold_web_project', 'sandbox_status', 'run_sandboxed',
+  'scaffold_web_project', 'sandbox_status', 'run_sandboxed', 'runtime_wire', 'formal_math', 'harness2',
 ];
 
 /** Frames that mark a statement as an OFFER/INTENTION rather than a report. */

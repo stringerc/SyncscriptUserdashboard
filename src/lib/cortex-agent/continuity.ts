@@ -212,6 +212,6 @@ export function getContinuityBrief(sessionId: string, clientMsgCount: number): s
     }
   } catch { /* intentions optional */ }
 
-  lines.push('Use this to continue seamlessly — do not ask "where were we?" unless genuinely ambiguous.');
+  lines.push('IMPORTANT: Historical exchanges above only reflect what was said at that past time — NEVER repeat past claims about missing files, SLOs, or task status as current truth without verifying via live tools (system_vitals, cortex_agents, read_file/list_dir). Use context for tone/continuity only.');
   return lines.join('\n');
 }

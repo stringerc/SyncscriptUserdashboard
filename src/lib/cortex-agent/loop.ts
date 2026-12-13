@@ -136,6 +136,35 @@ export function friendlyToolLabel(name: string, args: Record<string, unknown>): 
     case 'cortex_skill_discovery': return 'Discovering skills…';
     case 'get_somatic_homeostasis': return 'Reading somatic state…';
     case 'cortex_dream_consolidate': return 'Running memory consolidation…';
+    case 'runtime_wire': {
+      const act = String(a.action || 'inspect');
+      if (act === 'inspect') return 'Probing live runtime wiring & services…';
+      if (act === 'set') return `Wiring ${String(a.key || 'runtime binding')}…`;
+      if (act === 'unset') return `Unsetting ${String(a.key || 'runtime binding')}…`;
+      if (act === 'kickstart_launchagent') return `Kickstarting ${String(a.label || 'LaunchAgent')}…`;
+      if (act === 'run_hermes_ping') return 'Testing Hermes executor live…';
+      return 'Updating runtime wiring…';
+    }
+    case 'formal_math': {
+      const act = String(a.action || 'verify_lean');
+      if (act === 'status') return 'Probing Lean 4, Batteries, SymPy, lean4lean & Z3…';
+      if (act === 'prove_dag') return `Running Proof-DAG MCTS for "${String(a.theoremName || a.statement || 'theorem').slice(0, 38)}"…`;
+      if (act === 'dag_status') return 'Inspecting Proof-DAG state…';
+      if (act === 'search_lemmas') return `Searching Lean/Batteries lemma index ("${String(a.query || '').slice(0, 30)}")…`;
+      if (act === 'falsify_conjecture') return 'Checking conjecture for Z3/SymPy counterexamples…';
+      if (act === 'repl_probe') return 'Probing tactic state in Lean 4 LSP REPL…';
+      if (act === 'prove_lean') return `Proving "${String(a.theoremName || a.statement || 'theorem').slice(0, 42)}" in Lean 4…`;
+      if (act === 'z3_check') return 'Checking constraints in Z3 SMT solver…';
+      if (act === 'audit_repo') return 'Auditing Lean repository axioms & sorrys…';
+      return `Verifying "${String(a.theoremName || 'proof').slice(0, 40)}" in Lean 4…`;
+    }
+    case 'harness2': {
+      const act = String(a.action || 'status');
+      if (act === 'run_ppc') return `Running Harness2 Propose–Probe–Compose (${String(a.mode || 'parallel')})…`;
+      if (act === 'search_library' || act === 'list_library') return 'Searching Harness2 Improvement Library…';
+      if (act === 'apply_patch') return 'Updating active 8-layer Harness2 overlay…';
+      return 'Inspecting Harness2 engine status…';
+    }
     default: return `Working: ${name.replace(/_/g, ' ')}…`;
   }
 }
@@ -168,10 +197,13 @@ const TOOL_TURN_RE = new RegExp(
     + 'create|write|edit|update|delete|move|copy|rename|generate|compose|draft|'
     + 'system[_ ]info|system\\s+(?:status|health)|clipboard|cpu|memory usage|disk space|processes?|ports?|logs?\\b|'
     + 'weather|forecast|time\\b|date\\b|calendar|schedule|email|message|send|'
-    + 'translate|convert|calculate|math|screenshot|record|capture|'
+    + 'translate|convert|calculate|math|prove|theorem|lemma|lean4?|z3|smt|axiom|conjecture|riemann|collatz|formal_math|harness2|propose.?probe.?compose|proof.?dag|mcts|falsify|search_lemmas|repl_probe|batteries|sympy|screenshot|record|capture|'
     + 'cortex[_ ]?(?:agents?|fleet|memory|dream|skill|tool)|agent[_ ]?status|'
+    + 'devin|antigravity|builder|reviewer|scout|librarian|sentinel|'
+    + 'wish|pretrial|pre-trial|checklist|ledger|diff|changelog|commits?|initiatives?|inbox|slos?|dirty\\s+files?|worked\\s+on|everything\\s+done|get\\s+.{0,25}\\bdone|'
     + 'browser|chrome|tab\\b|navigate|click|type\\s+into|form\\b|'
     + 'git\\s+(?:status|log|diff|commit|push|pull|branch)|npm\\s+(?:run|install|test)|'
+    + 'wire|wiring|config(?:ure|uration)?|hermes|executor|launchd|launchagent|plist|\\.env|tunnel|quota|runtime_wire|'
     + 'deploy|server|endpoint|api\\b|database|sql\\b|query\\b)',
   ].join('|'),
   'i',
@@ -184,6 +216,13 @@ export function turnLikelyNeedsTools(text: string): boolean {
   // Very short turns are almost always chit-chat unless they contain a URL.
   if (t.length < 12) return false;
   return TOOL_TURN_RE.test(t);
+}
+
+/** Claims or questions about live state, deliverables, agent work, or past
+ *  unfulfilled items must execute a real tool before answering — never trust
+ *  stale chat history or continuity digests. */
+export function turnRequiresLiveToolVerification(text: string): boolean {
+  return /\b(?:verify|check|inspect|audit|use your tools|ledger|traces?|system_vitals|cortex_agents|runtime_wire|formal_math|harness2|read_file|list_dir|is (?:that|it|this) true|was (?:it|that|everything) (?:done|fulfilled|completed|fixed|created)|fulfilled|actually (?:exist|done|fixed|created|running|passing|wired|deleted)|doesn'?t exist|does .+ exist|on disk|still missing|pretrial|pre-trial|checklist|antigravity|devin|wishlists?|wish[- ]?list|wishes?|slos?|deliverables?|trial[- ]?brief|synthesi[sz]e|custody|evidence compilation|witness outline|hermes|hermes_executor_url|launchagent|wire|wiring|lean4?|lean4lean|z3|prove theorem|formal proof|proof.?dag|falsif(?:y|ication)|search_lemmas|repl_probe|propose.?probe.?compose|axioms?)\b/i.test(String(text || ''));
 }
 const MAX_TOOL_CALLS_PER_STEP = 2;
 // 30s per key attempt: with a ~14-provider reason chain, 60s timeouts
@@ -677,6 +716,9 @@ export async function runAgenticTurn(
   let lastProvider = '';
   let steps = 0;
   let finalFinishReason: string | null = null;
+  let forcedMeasureRetried = false;
+  const lastUserMsg = [...history].reverse().find((m) => m.role === 'user')?.content || '';
+  const requiresLiveToolUse = turnRequiresLiveToolVerification(lastUserMsg);
 
   // ── Deterministic seed: pending intention resumed on affirmation ──
   if (deps.initialToolCall) {
@@ -721,6 +763,17 @@ export async function runAgenticTurn(
     let turn: LLMTurnResult | null = null;
     let chainError: any = null;
     const providerMessages = compactMessagesForProvider(messages);
+    const holdUnverifiedStream =
+      !forcedMeasureRetried
+      && executed.length === 0
+      && requiresLiveToolUse
+      && Array.isArray(deps.tools)
+      && deps.tools.length > 0
+      && steps < maxSteps - 1;
+    let bufferedTokens = '';
+    const stepTokenSink = holdUnverifiedStream
+      ? (tok: string) => { bufferedTokens += tok; }
+      : deps.emitToken;
     try {
       for (const prov of deps.providers) {
         // Provider-try telemetry: which lane is being attempted — makes
@@ -731,10 +784,11 @@ export async function runAgenticTurn(
           // non-streaming (its SSE block protocol is a separate parser).
           turn = prov.protocol === 'anthropic'
             ? await callProviderOnce(prov, providerMessages, systemPrompt, tools, maxTokens, temperature)
-            : await callProviderOnceStreaming(prov, providerMessages, systemPrompt, tools, maxTokens, temperature, deps.emitToken, deps.emit);
+            : await callProviderOnceStreaming(prov, providerMessages, systemPrompt, tools, maxTokens, temperature, stepTokenSink, deps.emit);
           lastProvider = `${prov.name}:${prov.model}`;
           break;
         } catch (e: any) {
+          bufferedTokens = '';
           chainError = e;
           continue;
         }
@@ -754,6 +808,9 @@ export async function runAgenticTurn(
     if (!calls.length && turn.content && /```|tool_call/i.test(turn.content)) {
       calls = extractFencedToolCalls(turn.content);
     }
+    if (holdUnverifiedStream && calls.length > 0 && bufferedTokens) {
+      try { deps.emitToken?.(bufferedTokens); } catch {}
+    }
     if (!calls.length) {
       // Degenerate final answer: the model looped a sentence instead of
       // answering. Don't ship it — give the model one corrective pass
@@ -764,6 +821,18 @@ export async function runAgenticTurn(
           content: '[Host] Your previous reply degenerated into a repeated sentence — a generation failure, not an answer. Respond concisely with the actual answer, or state plainly what blocked you.',
         });
         continue;
+      }
+      if (!forcedMeasureRetried && executed.length === 0 && requiresLiveToolUse && Array.isArray(deps.tools) && deps.tools.length > 0 && steps < maxSteps - 1) {
+        forcedMeasureRetried = true;
+        messages.push({ role: 'assistant', content: turn.content || '' });
+        messages.push({
+          role: 'user',
+          content: '[Host] You have executed ZERO tools so far, even though this turn asks about live system, file, or fleet status. NEVER trust or repeat prior chat/continuity claims about whether a file exists or wishes/tasks are done — emit real tool_calls NOW (e.g. system_vitals, cortex_agents action:"ledger" or "traces", and read_file/list_dir on concrete paths such as /Users/Apple/Legal/Custody/PRETRIAL_CHECKLIST.md) to measure live truth before answering.',
+        });
+        continue;
+      }
+      if (holdUnverifiedStream && bufferedTokens) {
+        try { deps.emitToken?.(bufferedTokens); } catch {}
       }
       // Final answer: flush the fence-guard tail so nothing is lost
       // (code fences, trailing chars). Safe — no tool payload can be here.

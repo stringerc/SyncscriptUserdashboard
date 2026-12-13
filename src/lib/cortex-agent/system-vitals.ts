@@ -11,8 +11,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import childProcess from 'node:child_process';
+import { getCrossSessionChangelog, getFleetLedgerSnapshot } from './fleet-ledger';
+import { getActiveWiringDigest, loadRuntimeConfig } from './runtime-wiring';
 
-const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
+const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const runtimeDir = (): string =>
   IS_NODE ? path.resolve(process.cwd(), '.cortex-runtime') : '.cortex-runtime';
 
@@ -31,28 +33,51 @@ function getWorkspaceRoots() {
 export const WORKSPACE_ROOTS = IS_NODE ? getWorkspaceRoots() : [];
 
 function gitVitals(): Record<string, unknown> {
-  try {
-    const status = childProcess.execFileSync('git', ['status', '--porcelain'], { cwd: process.cwd(), encoding: 'utf8', timeout: 4000 });
-    const branch = childProcess.execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: process.cwd(), encoding: 'utf8', timeout: 3000 }).trim();
-    const dirty = status.split('\n').filter((l) => l.trim()).length;
-    return { branch, dirtyFiles: dirty };
-  } catch (e: any) {
-    return { error: String(e?.message || e).slice(0, 120) };
-  }
+  return { ...getCrossSessionChangelog({ commitLimit: 10, fileLimit: 20 }) };
 }
+
+const RESILIENCE_STALE_MS = 30 * 60_000;
 
 function resilienceVitals(): Record<string, unknown> {
   try {
     const r = JSON.parse(fs.readFileSync(path.join(runtimeDir(), 'resilience-report.json'), 'utf8'));
     const slos = Array.isArray(r?.slos) ? r.slos : [];
     const ranAt = Number(r?.ranAt) || 0;
+    const edgeCheckedAt = Number(r?.edgeCheckedAt) || ranAt;
+    const passing = slos.filter((s: any) => s?.pass).length;
+    const failingSlos = slos
+      .filter((s: any) => !s?.pass)
+      .map((s: any) => ({
+        name: s?.name,
+        component: s?.component || 'unknown',
+        category: s?.category || 'config',
+        target: s?.target,
+        actual: s?.actual,
+        rootCause: s?.rootCause || s?.detail || s?.actual,
+        remedy: s?.remedy,
+        actionable: s?.actionable ?? true,
+        cached: s?.cached === true,
+      }));
+    const localFailingCount = failingSlos.filter((s: any) => s.category !== 'external_quota').length;
+    const externalQuotaCount = failingSlos.filter((s: any) => s.category === 'external_quota').length;
+    const headline = failingSlos.length === 0
+      ? `${passing}/${slos.length} SLOs passing`
+      : `${passing}/${slos.length} SLOs passing — failing: ${failingSlos.map((s: any) => `${s.name} [${s.category}: ${s.rootCause}]`).join('; ')}`;
     return {
       pass: r?.pass === true,
       slosTotal: slos.length,
-      slosPassing: slos.filter((s: any) => s?.pass).length,
+      slosPassing: passing,
+      localFailingCount,
+      externalQuotaCount,
+      failingSlos,
+      headline,
+      mode: r?.mode || 'full',
+      burnSummary: r?.burnSummary ?? null,
       ranAt,
       ageMinutes: ranAt ? Math.round((Date.now() - ranAt) / 60000) : null,
-      stale: ranAt ? Date.now() - ranAt > 24 * 3600_000 : true,
+      edgeAgeMinutes: edgeCheckedAt ? Math.round((Date.now() - edgeCheckedAt) / 60000) : null,
+      stale: ranAt ? Date.now() - ranAt > RESILIENCE_STALE_MS : true,
+      cadence: '15m continuous (local) + 6h/on-demand (Edge)',
     };
   } catch {
     return { error: 'no resilience report — run POST /api/cortex/resilience {run:true}' };
@@ -68,13 +93,15 @@ function modelVitals(): Record<string, unknown> {
     // never probed, unroutable). Counting them as fleet health lies — the
     // digest must show the routable-probed denominator separately.
     const probedBy: Record<string, number> = {};
-    let catalogTotal = 0, catalogProbed = 0, probedTotal = 0;
+    let catalogTotal = 0, catalogProbed = 0, catalogRetired = 0, catalogUnprobed = 0, probedTotal = 0;
     for (const m of models) {
       const st = String(m?.status || 'unknown');
       by[st] = (by[st] || 0) + 1;
       if (m?.source === 'catalog') {
         catalogTotal++;
+        if (st === 'retired') catalogRetired++;
         if (m?.lastCheckAt) catalogProbed++;
+        else if (st === 'unknown') catalogUnprobed++;
       } else {
         probedTotal++;
         probedBy[st] = (probedBy[st] || 0) + 1;
@@ -84,9 +111,18 @@ function modelVitals(): Record<string, unknown> {
     // this verbatim instead of doing arithmetic on total/byStatus and
     // inflating catalog probation into "fleet healthy" claims.
     const pcounts = Object.entries(probedBy).map(([k, n]) => `${n} ${k}`).join(', ') || 'none probed';
-    const catUnprobed = catalogTotal - catalogProbed;
-    const headline = `${probedTotal} routable: ${pcounts}${catUnprobed > 0 ? ` (+${catUnprobed} catalog-unprobed, not fleet)` : ''}`;
-    return { total: models.length, byStatus: by, probed: { total: probedTotal, byStatus: probedBy }, catalogProbation: { total: catalogTotal, probed: catalogProbed }, headline, savedAt: r?.savedAt ?? null };
+    const catSummary = catalogTotal > 0
+      ? ` (+${catalogTotal} catalog: ${catalogRetired} retired, ${catalogUnprobed} unprobed, ${(by.healthy || 0) - (probedBy.healthy || 0)} promoted)`
+      : '';
+    const headline = `${probedTotal} routable: ${pcounts}${catSummary}`;
+    return {
+      total: models.length,
+      byStatus: by,
+      probed: { total: probedTotal, byStatus: probedBy },
+      catalogProbation: { total: catalogTotal, probed: catalogProbed, retired: catalogRetired, unprobed: catalogUnprobed },
+      headline,
+      savedAt: r?.savedAt ?? null,
+    };
   } catch {
     return { error: 'no model registry — sentinel has not run yet' };
   }
@@ -100,12 +136,14 @@ function memVitals(): Record<string, unknown> {
     const out = childProcess.execFileSync('memory_pressure', [], { encoding: 'utf8', timeout: 3000 });
     const m = out.match(/System-wide memory free percentage:\s*(\d+)%/);
     if (m) return { freePct: Number(m[1]), source: 'memory_pressure' };
-  } catch {}
+  } catch { }
   const totalMem = os.totalmem();
   return { freePct: Math.round((os.freemem() / totalMem) * 100), source: 'os.freemem (fallback — reads low on macOS)' };
 }
 
 export function getSystemVitals(): Record<string, unknown> {
+  if (!IS_NODE) return { ts: Date.now(), browser: true };
+  const ledger = getFleetLedgerSnapshot({ commitLimit: 10, fileLimit: 20, taskLimit: 12, initiativeLimit: 10 });
   return {
     ts: Date.now(),
     server: {
@@ -117,11 +155,24 @@ export function getSystemVitals(): Record<string, unknown> {
       ...memVitals(),
       loadavg: os.loadavg().map((n) => Math.round(n * 100) / 100),
     },
-    git: gitVitals(),
+    git: ledger.git,
     resilience: resilienceVitals(),
     models: modelVitals(),
+    runtimeWiring: {
+      hermesExecutorUrl: process.env.HERMES_BASE_URL_TARGET || process.env.HERMES_EXECUTOR_URL || null,
+      hermesExecutorScriptExists: fs.existsSync(path.join(process.cwd(), 'integrations', 'hermes-executor-server.mjs')),
+      persistedKeys: Object.keys(loadRuntimeConfig().bindings),
+      digest: getActiveWiringDigest(),
+    },
     workspaceRoots: getWorkspaceRoots(),
-    note: 'Live measured values — cite these instead of remembered numbers. For file existence checks use list_dir/read_file on the workspaceRoots paths.',
+    workspaceArtifacts: ledger.workspaceArtifacts,
+    fleetLedger: {
+      recentTasks: ledger.recentTasks,
+      devinSessions: ledger.devinSessions,
+      initiatives: ledger.initiatives,
+      wishlist: ledger.wishlist,
+    },
+    note: 'Live measured values — cite these instead of remembered numbers. Check workspaceArtifacts/fleetLedger/git.recentCommits before asserting what Devin/Antigravity touched or whether a deliverable exists.',
   };
 }
 
@@ -134,8 +185,23 @@ export function getSystemVitals(): Record<string, unknown> {
 
 let liveDigestCache: { at: number; text: string } | null = null;
 
+function liveWiringTag(): string {
+  if (!IS_NODE) return '';
+  const hermesScriptPresent = fs.existsSync(path.join(process.cwd(), 'integrations', 'hermes-executor-server.mjs'));
+  const hasLean = ['/opt/homebrew/bin/lean', path.join(os.homedir(), '.elan', 'bin', 'lean')].some((p) => fs.existsSync(p));
+  const hasZ3 = ['/opt/homebrew/bin/z3', '/usr/local/bin/z3'].some((p) => fs.existsSync(p));
+  const hasLean4Lean = fs.existsSync(path.join(process.cwd(), '.cortex-runtime', 'lean-checkers', 'lean4lean', '.lake', 'build', 'bin', 'lean4lean'));
+  const hasSympy = fs.existsSync(path.join(process.cwd(), '.cortex-runtime', 'math-venv', 'bin', 'python'));
+  const hasBatteries = fs.existsSync(path.join(process.cwd(), '.cortex-runtime', 'lean-checkers', 'lean4lean', '.lake', 'packages', 'batteries', '.lake', 'build', 'lib', 'lean', 'Batteries.olean'));
+  const hasHarness2 = fs.existsSync(path.join(process.cwd(), '.cortex-runtime', 'harness2', 'active-harness.json'));
+  return `wiring=[${getActiveWiringDigest()},hermesScript:${hermesScriptPresent ? 'present' : 'missing'}] · math=[lean4:${hasLean ? 'ready' : 'missing'},batteries:${hasBatteries ? 'ready' : 'pending'},lean4lean:${hasLean4Lean ? 'ready' : 'pending'},z3:${hasZ3 ? 'ready' : 'missing'},sympy:${hasSympy ? 'ready' : 'missing'}] · harness2=${hasHarness2 ? 'active' : 'ready'}`;
+}
+
 export function liveStateDigest(): string {
-  if (liveDigestCache && Date.now() - liveDigestCache.at < 30_000) return liveDigestCache.text;
+  if (!IS_NODE) return '';
+  if (liveDigestCache && Date.now() - liveDigestCache.at < 30_000) {
+    return `${liveDigestCache.text} · ${liveWiringTag()}`;
+  }
   try {
     const v = getSystemVitals();
     const now = new Date();
@@ -152,7 +218,13 @@ export function liveStateDigest(): string {
     }
     const r = v.resilience as any;
     if (typeof r?.slosPassing === 'number' && typeof r?.slosTotal === 'number') {
-      parts.push(`SLOs=${r.slosPassing}/${r.slosTotal}${r.pass ? ' pass' : ' FAIL'}${r.stale ? ' (stale)' : ''}`);
+      const failTag = Array.isArray(r?.failingSlos) && r.failingSlos.length
+        ? ` [${r.failingSlos.map((s: any) => `${s.category}:${s.name}`).join(', ')}]`
+        : '';
+      const passSummary = r.pass
+        ? 'all pass'
+        : `passing (localFail=${r.localFailingCount ?? 0}, extQuotaFail=${r.externalQuotaCount ?? 0})`;
+      parts.push(`SLOs=${r.slosPassing}/${r.slosTotal} ${passSummary}${failTag}${r.stale ? ' (stale)' : ''}`);
     }
     const g = v.git as any;
     if (typeof g?.dirtyFiles === 'number') parts.push(`git=${g.branch}:${g.dirtyFiles}dirty`);
@@ -162,22 +234,32 @@ export function liveStateDigest(): string {
     const by = mv?.byStatus;
     if (by && typeof by === 'object') {
       const counts = Object.entries(by).map(([k, n]) => `${n}${String(k).slice(0, 4)}`).join('/');
-      // Lead with the honest denominator: probed/routable models only.
-      // The raw 476-count includes hundreds of unprobed catalog probation
-      // entries — quoting it as "fleet health" is the misread this fixes.
       const pb = mv?.probed?.byStatus;
       if (pb && typeof pb === 'object') {
         const pcounts = Object.entries(pb).map(([k, n]) => `${n}${String(k).slice(0, 4)}`).join('/');
-        const catUnprobed = (mv?.catalogProbation?.total ?? 0) - (mv?.catalogProbation?.probed ?? 0);
-        parts.push(`models=${pcounts} of ${mv.probed.total} routable${catUnprobed > 0 ? ` (+${catUnprobed} catalog-unprobed)` : ''}`);
+        const catUnprobed = mv?.catalogProbation?.unprobed ?? 0;
+        const catRetired = mv?.catalogProbation?.retired ?? 0;
+        parts.push(`models=${pcounts} of ${mv.probed.total} routable${catUnprobed > 0 ? ` (+${catUnprobed} unprobed)` : catRetired > 0 ? ` (+${catRetired} retired)` : ''}`);
       } else {
         parts.push(`models=${counts}`);
       }
     }
+    const arts = Array.isArray(v.workspaceArtifacts) ? (v.workspaceArtifacts as any[]) : [];
+    if (arts.length) {
+      const summary = arts
+        .slice(0, 4)
+        .map((a) => `${String(a?.outputPath || a?.ruleId || 'artifact').split('/').pop()}:${a?.exists ? `${a?.bytes ?? 0}B` : 'MISSING'}`)
+        .join(',');
+      parts.push(`artifacts=[${summary}]`);
+    }
+    const wl = (v.fleetLedger as any)?.wishlist;
+    if (wl && typeof wl.total === 'number') {
+      parts.push(`wishlist=${wl.byStatus?.fulfilled ?? 0}/${wl.total} fulfilled (open:${Array.isArray(wl.activeWishes) ? wl.activeWishes.length : 0}, WISHLIST.md:${wl.existsOnDisk ? 'present' : 'missing'})`);
+    }
 
-    const text = `[LIVE STATE — measured ${new Date().toISOString().slice(11, 19)}Z; cite these instead of memory]\n${parts.join(' · ')}`;
-    liveDigestCache = { at: Date.now(), text };
-    return text;
+    const base = `[LIVE STATE — measured ${new Date().toISOString().slice(11, 19)}Z; cite these instead of memory]\n${parts.join(' · ')}`;
+    liveDigestCache = { at: Date.now(), text: base };
+    return `${base} · ${liveWiringTag()}`;
   } catch {
     return '';
   }

@@ -21,6 +21,9 @@ import {
   extractDatedClaims,
   crossDocConsistencyFlags,
   relevantExcerpt,
+  extractClaimTriplets,
+  resolveCitationSource,
+  parseEntailmentVerdict,
 } from '../cortex-agents/scribe-verify';
 
 const EVIDENCE = new Map<string, string>([
@@ -369,5 +372,88 @@ describe('loadWorkspaceStandard', () => {
   it('returns empty for missing workspace', () => {
     expect(loadWorkspaceStandard('/nonexistent/path/xyz')).toBe('');
     expect(loadWorkspaceStandard('')).toBe('');
+  });
+});
+
+describe('SOTA upgrades — uncited factual prose, triplets, safe suffixing, verdict parsing', () => {
+  it('captures uncited factual prose with amounts/dates while ignoring generic narrative', () => {
+    const prose = 'Petitioner shall pay $5,000 by March 15, 2027 without delay.';
+    const claims = extractClaims(prose);
+    expect(claims).toHaveLength(1);
+    const v = verifyClaims(prose, EVIDENCE);
+    expect(v.uncited).toBe(1);
+  });
+
+  it('catches swapped-entity numbers via RefChecker triplet window binding', () => {
+    const src = new Map([
+      ['LEDGER.md', 'Trant owes $5,000 for repairs. Smith paid $200 on May 1, 2026.'],
+    ]);
+    // Bag of numbers matches (5000, 200, 1, 2026), yet entities are swapped!
+    const swappedDoc = '- Trant owes $200 and Smith paid $5,000 on May 1, 2026 [Source: LEDGER.md]';
+    const r = verifyClaims(swappedDoc, src);
+    expect(r.borderline.length).toBe(1);
+    expect(r.supported).toBe(0);
+
+    const accurateDoc = '- Trant owes $5,000 for repairs and Smith paid $200 [Source: LEDGER.md]';
+    const ok = verifyClaims(accurateDoc, src);
+    expect(ok.supported).toBe(1);
+    expect(ok.borderline).toHaveLength(0);
+    expect(extractClaimTriplets(accurateDoc).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('rejects polarity inversions even when numbers match', () => {
+    const src = new Map([['ORDER.md', 'Petitioner shall pay $3,000 by January 15, 2027.']]);
+    const inverted = '- Petitioner is waived and not required to pay $3,000 by January 15, 2027 [Source: ORDER.md]';
+    const r = verifyClaims(inverted, src);
+    expect(r.borderline).toHaveLength(1);
+  });
+
+  it('does not match partial extension substrings in resolveCitationSource', () => {
+    expect(resolveCitationSource('md', EVIDENCE)).toBe('');
+    expect(resolveCitationSource('DOCKET_SNAPSHOT.md#L1-L4', EVIDENCE)).toContain('Judge Ellis');
+  });
+
+  it('parseEntailmentVerdict handles JSON objects, vacuous [], and multi-bracket commentary', () => {
+    expect(parseEntailmentVerdict('{"unsupported":[2,4]}', 5)).toEqual([2, 4]);
+    expect(parseEntailmentVerdict('[]', 3)).toEqual([]);
+    expect(parseEntailmentVerdict('Claims [1, 2] are supported; [3] is not supported.', 4)).toEqual([3]);
+    expect(parseEntailmentVerdict('[2024] Verified: [] — actually unsupported: [2]', 3)).toEqual([2]);
+    expect(parseEntailmentVerdict('No numbers here', 3)).toBeNull();
+  });
+
+  it('catches uncited numeric mutations under a 60-char matching prefix in revisions', () => {
+    const orig = '- Petitioner shall pay all court filing fees of $250 in county clerk office [Source: DOCKET_SNAPSHOT.md]';
+    const tampered = '- Petitioner shall pay all court filing fees of $9,900 in county clerk office';
+    expect(revisionIntroducesUnsupportedClaims(orig, tampered).length).toBeGreaterThan(0);
+  });
+
+  it('supports semicolon multi-citations, label-colon prefixes, and heading-scoped plural stems', () => {
+    const src = new Map([
+      ['MOTION_EXHIBITS.md', '## Exhibit C Sanctions Award\nOn March 10, 2027, the court ordered a sanction fee of $1,250.00 plus $250.00 costs totaling $1,500.00 due April 1, 2027.'],
+    ]);
+    const doc = [
+      '- Judge: Judge Ellis [Source: DOCKET_SNAPSHOT.md; MOTION_EXHIBITS.md]',
+      '- Exhibit C sanctions breakdown: $1,250.00 sanction fee plus $250.00 costs, totaling $1,500.00, due April 1, 2027 [Source: MOTION_EXHIBITS.md]',
+      'Exhibit C records a sanctions award ordered by the court on March 10, 2027, consisting of a sanction fee of $1,250.00 plus $250.00 in costs totaling $1,500.00 due April 1, 2027 [Source: MOTION_EXHIBITS.md]',
+    ].join('\n');
+    const claims = extractClaims(doc);
+    expect(claims[0].citations).toEqual(['DOCKET_SNAPSHOT.md', 'MOTION_EXHIBITS.md']);
+    const merged = new Map([...EVIDENCE, ...src]);
+    const r = verifyClaims(doc, merged);
+    expect(r.checked).toBe(3);
+    expect(r.supported).toBe(3);
+    expect(r.borderline).toHaveLength(0);
+
+    const boldDoc = '- **Exhibit C sanctions breakdown:** On **March 10, 2027**, the court ordered **$1,250.00** plus **$250.00 costs** totaling **$1,500.00** due **April 1, 2027** [Source: MOTION_EXHIBITS.md].';
+    expect(verifyClaims(boldDoc, merged).supported).toBe(1);
+    const dated = extractDatedClaims('## Verification report (automated)\n- March 10, 2027 meta note here', 'OLD.md');
+    expect(dated).toHaveLength(0);
+
+    // Regression: common boilerplate words ("sanctions") repeated early must not shadow late specific numeric passages
+    const heavyBoilerplate = 'Routine background line mentioning sanctions only.\n'.repeat(300) +
+      '\f## Exhibit C Sanctions Award\nOn March 10, 2027, the court ordered a sanction fee of $1,250.00 plus $250.00 costs totaling $1,500.00 due April 1, 2027.\n';
+    const ex = relevantExcerpt(heavyBoilerplate, 'Exhibit C sanctions total $1,500.00 due April 1, 2027', 2500);
+    expect(ex).toContain('1,500.00');
+    expect(ex).toContain('April 1, 2027');
   });
 });

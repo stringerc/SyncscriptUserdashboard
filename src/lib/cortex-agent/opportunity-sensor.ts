@@ -136,6 +136,43 @@ function artifactStateNote(newestMtime: number | null, reviewDays: number): stri
   return `Newest matching artifact is ${ageDays}d old (review cadence ${reviewDays}d).`;
 }
 
+export function evaluateRuleFreshness(
+  root: string,
+  rule: Pick<OpportunityRule, 'reviewEveryDays' | 'artifacts'>,
+  nowMs = Date.now(),
+): { stale: boolean; missing: string[]; staleSpecs: string[]; effectiveMtime: number | null; reviewDays: number } {
+  const reviewDays = rule.reviewEveryDays ?? DEFAULT_REVIEW_DAYS;
+  const reviewMs = reviewDays * 24 * 60 * 60 * 1000;
+  const missing: string[] = [];
+  const staleSpecs: string[] = [];
+  let newestAny = 0;
+  let oldestSpecNewest = Infinity;
+  for (const spec of rule.artifacts) {
+    if (!spec?.glob) continue;
+    const matches = listMatching(root, spec.glob);
+    if (!matches.length) {
+      missing.push(spec.glob);
+      continue;
+    }
+    let specNewest = 0;
+    for (const m of matches) {
+      try {
+        specNewest = Math.max(specNewest, fs.statSync(m).mtimeMs);
+      } catch { /* ignore */ }
+    }
+    if (specNewest > 0) {
+      newestAny = Math.max(newestAny, specNewest);
+      oldestSpecNewest = Math.min(oldestSpecNewest, specNewest);
+      if (nowMs - specNewest > reviewMs) staleSpecs.push(spec.glob);
+    } else {
+      missing.push(spec.glob);
+    }
+  }
+  const effectiveMtime = oldestSpecNewest === Infinity ? (newestAny || null) : oldestSpecNewest;
+  const stale = effectiveMtime === null || staleSpecs.length > 0 || (nowMs - effectiveMtime > reviewMs);
+  return { stale, missing, staleSpecs, effectiveMtime, reviewDays };
+}
+
 /**
  * Scan all workspace roots for OPPORTUNITIES.json manifests and return a
  * proposal input for every declared artifact that is missing or stale.
@@ -166,29 +203,13 @@ export function collectOpportunityGaps(): { scanned: number; opportunities: Oppo
     for (const rule of rules) {
       if (!rule?.id || !rule.instruction || !Array.isArray(rule.artifacts) || !rule.artifacts.length) continue;
 
-      const reviewDays = rule.reviewEveryDays ?? DEFAULT_REVIEW_DAYS;
-      const reviewMs = reviewDays * 24 * 60 * 60 * 1000;
-      const missing: string[] = [];
-      let newest = 0;
-      for (const spec of rule.artifacts) {
-        if (!spec?.glob) continue;
-        const matches = listMatching(root, spec.glob);
-        if (!matches.length) {
-          missing.push(spec.glob);
-          continue;
-        }
-        for (const m of matches) {
-          try {
-            newest = Math.max(newest, fs.statSync(m).mtimeMs);
-          } catch { /* ignore */ }
-        }
-      }
-      const stale = newest === 0 || Date.now() - newest > reviewMs;
-      // All artifacts present and fresh → satisfied, stay quiet. A declared
-      // artifact missing while a sibling is fresh still counts as a gap.
+      const { stale, missing, effectiveMtime, reviewDays } = evaluateRuleFreshness(root, rule);
+      // All artifacts present and fresh → satisfied, stay quiet. If any
+      // declared artifact spec is missing or stale individually, trigger gap
+      // even when a sibling spec was recently modified.
       if (!stale && missing.length === 0) continue;
 
-      const note = artifactStateNote(newest || null, reviewDays);
+      const note = artifactStateNote(effectiveMtime, reviewDays);
       const agentId = rule.agentId || 'builder';
       const outputPath = rule.output ? path.join(root, rule.output) : undefined;
       const reviewStandard = rule.reviewStandard || manifest.reviewStandard;

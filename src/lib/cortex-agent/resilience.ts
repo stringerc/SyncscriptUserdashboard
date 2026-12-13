@@ -34,9 +34,25 @@ import { getPaceWatchSummaries } from './goal-pace-watch';
 import { resolvePrimaryGoal, stampTaskGoal } from './goal-linker';
 import { validateDispatchTarget } from './tenants';
 import { assessCoverage, loadSkillCorpus } from './capability-map';
+import { recordFleetTrace } from './fleet-trace';
 
 const RUNTIME = path.resolve(process.cwd(), '.cortex-runtime');
 const REPORT = path.join(RUNTIME, 'resilience-report.json');
+const SLO_HISTORY = path.join(RUNTIME, 'slo-history.jsonl');
+const EDGE_PROBE_TTL_MS = 6 * 3600_000;
+export const RESILIENCE_CONTINUOUS_MS = 15 * 60_000;
+export const RESILIENCE_STALE_WINDOW_MS = 30 * 60_000;
+
+export type SloCategory =
+  | 'external_quota'
+  | 'gateway_down'
+  | 'governance'
+  | 'latency'
+  | 'memory'
+  | 'goal_drift'
+  | 'runtime_load'
+  | 'config'
+  | 'ok';
 
 export interface SloResult {
   name: string;
@@ -44,12 +60,29 @@ export interface SloResult {
   actual: string;
   pass: boolean;
   detail?: string;
+  component?: string;
+  category?: SloCategory;
+  rootCause?: string;
+  remedy?: string;
+  actionable?: boolean;
+  checkedAt?: number;
+  cached?: boolean;
 }
+
+export interface SloBurnSummary {
+  windowRuns: number;
+  passRatePct: number;
+  streaks: Record<string, number>;
+}
+
 export interface ResilienceReport {
   ranAt: number;
   pass: boolean;
   slos: SloResult[];
   experiments: Record<string, unknown>;
+  mode?: 'full' | 'local';
+  edgeCheckedAt?: number;
+  burnSummary?: SloBurnSummary;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -107,7 +140,6 @@ async function experimentVetoRaces(): Promise<{ slos: SloResult[]; detail: Recor
     outcomes.windowExpiryFires = fired === 1;
   }
 
-
   // Steady-state latency sampling: the functional races above each
   // contribute one cold sample (first-call fs/stat costs, GC). The SLO
   // contract is decision latency under normal operation, so warm each
@@ -134,12 +166,19 @@ async function experimentVetoRaces(): Promise<{ slos: SloResult[]; detail: Recor
 
   const all = [...lat.veto, ...lat.amend, ...lat.hold, ...lat.release];
   const p99 = pct(all, 99);
+  const failedInvariants = Object.entries(outcomes).filter(([, ok]) => !ok).map(([k]) => k);
+  const ok = p99 < 50 && failedInvariants.length === 0;
   return {
     slos: [{
       name: 'veto-window decision latency', target: 'p99 < 50ms',
       actual: `p99=${p99.toFixed(2)}ms n=${all.length}`,
-      pass: p99 < 50 && Object.values(outcomes).every(Boolean),
+      pass: ok,
       detail: `races: ${JSON.stringify(outcomes)}`,
+      rootCause: ok
+        ? undefined
+        : failedInvariants.length
+          ? `Failed invariant(s): ${failedInvariants.join(', ')} (p99=${p99.toFixed(2)}ms)`
+          : `Decision latency p99=${p99.toFixed(2)}ms exceeded 50ms target`,
     }],
     detail: { latencies: lat, p99, outcomes },
   };
@@ -440,16 +479,150 @@ async function experimentChannelBridge(): Promise<{ slos: SloResult[]; detail: R
   return { slos, detail };
 }
 
-/** Experiment 8 — Hermes gateway readiness: the mutating-tool chokepoint
- *  must answer through the production path (Edge bridge → executor).
- *  A dead Hermes silently disables every gated write in the fleet, so
- *  this is an SLO, not a nice-to-have. Probes Edge /hermes/health —
- *  the same path all invoke traffic takes. */
-async function experimentHermesGateway(): Promise<{ slos: SloResult[]; detail: Record<string, unknown> }> {
+export function attributeSlo(slo: SloResult, checkedAt = Date.now()): SloResult {
+  const n = slo.name.toLowerCase();
+  const component = slo.component || (
+    n.includes('veto') ? 'libet-veto'
+      : n.includes('constitutional') ? 'constitution'
+      : n.includes('dream') || n.includes('fault-line') ? 'planner'
+      : n.includes('somatic') ? 'interoceptive'
+      : n.includes('episodic') || n.includes('compression') ? 'episodic-memory'
+      : n.includes('capability') ? 'capability-map'
+      : n.includes('goal') || n.includes('custody') || n.includes('corrective') ? 'goal-engine'
+      : n.includes('openclaw') ? 'openclaw-gateway'
+      : n.includes('inbound bridge') ? 'inbound-bridge'
+      : n.includes('hermes local') ? 'hermes-local'
+      : n.includes('hermes') ? 'supabase-edge'
+      : 'cortex-runtime'
+  );
+  if (slo.pass) {
+    return { ...slo, component, category: 'ok', actionable: false, checkedAt: slo.checkedAt ?? checkedAt };
+  }
+  const actualLower = `${slo.actual} ${slo.detail || ''}`.toLowerCase();
+  const isExternalQuota = /402|quota|billing|payment|spend cap|exceed_edge_functions/.test(actualLower);
+  const category: SloCategory = slo.category || (
+    isExternalQuota ? 'external_quota'
+      : n.includes('openclaw') || n.includes('hermes') ? 'gateway_down'
+      : n.includes('inbound bridge') || n.includes('veto') || n.includes('constitutional') ? 'governance'
+      : n.includes('episodic') || n.includes('compression') ? 'memory'
+      : n.includes('latency') ? 'latency'
+      : n.includes('goal') || n.includes('custody') ? 'goal_drift'
+      : 'config'
+  );
+  const rootCause = slo.rootCause || slo.detail || `${slo.name} failed (${slo.actual}; expected ${slo.target})`;
+  const remedy = slo.remedy || (
+    category === 'external_quota'
+      ? 'External provider billing/quota cap reached — upgrade plan or remove spend cap'
+      : category === 'gateway_down'
+        ? `Check ${component} daemon health & local port bindings`
+        : category === 'governance'
+          ? `Inspect ${component} policy/auth handler regression`
+          : `Inspect ${component} in recent commits and re-run harness`
+  );
+  return {
+    ...slo,
+    component,
+    category,
+    rootCause,
+    remedy,
+    actionable: slo.actionable ?? !isExternalQuota,
+    checkedAt: slo.checkedAt ?? checkedAt,
+  };
+}
+
+function updateSloHistory(report: ResilienceReport): SloBurnSummary {
+  const failingNames = report.slos.filter((s) => !s.pass).map((s) => s.name);
+  let rows: Array<{ ts: number; pass: boolean; failing: string[] }> = [];
+  try {
+    if (fs.existsSync(SLO_HISTORY)) {
+      const lines = fs.readFileSync(SLO_HISTORY, 'utf8').trim().split('\n').filter(Boolean);
+      rows = lines.slice(-240).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+      if (lines.length > 300) {
+        fs.writeFileSync(SLO_HISTORY, rows.map((r) => JSON.stringify(r)).join('\n') + '\n', 'utf8');
+      }
+    }
+  } catch { rows = []; }
+  const entry = { ts: report.ranAt, pass: report.pass, failing: failingNames };
+  rows.push(entry);
+  try {
+    fs.mkdirSync(RUNTIME, { recursive: true });
+    fs.appendFileSync(SLO_HISTORY, JSON.stringify(entry) + '\n', 'utf8');
+  } catch { /* telemetry best-effort */ }
+
+  const streaks: Record<string, number> = {};
+  for (const name of failingNames) {
+    let streak = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      if (Array.isArray(rows[i].failing) && rows[i].failing.includes(name)) streak++;
+      else break;
+    }
+    streaks[name] = streak;
+  }
+  const passCount = rows.filter((r) => r.pass).length;
+  return {
+    windowRuns: rows.length,
+    passRatePct: rows.length ? Math.round((passCount / rows.length) * 100) : 100,
+    streaks,
+  };
+}
+
+/** Experiment 8 — Hermes gateway readiness: probes BOTH local Hermes executor
+ *  (:18880, free & deterministic) and production Edge /hermes/health (respecting
+ *  Edge quota cache so 15m continuous checks do not burn external invocations). */
+async function experimentHermesGateway(opts: {
+  includeEdge: boolean;
+  previous?: ResilienceReport | null;
+}): Promise<{ slos: SloResult[]; detail: Record<string, unknown>; edgeCheckedAt?: number }> {
   const { supabaseUrl, publicAnonKey } = await import('../../utils/supabase/info');
+  const slos: SloResult[] = [];
+  const hermesPort = Number(process.env.HERMES_LOCAL_PORT || 18880);
+  let localOk = false;
+  let localActual = 'unreachable';
+  let localMs = 0;
+  try {
+    const t0 = performance.now();
+    const lr = await fetch(`http://127.0.0.1:${hermesPort}/health`, { signal: AbortSignal.timeout(2500) });
+    localMs = performance.now() - t0;
+    const lj: any = await lr.json().catch(() => ({}));
+    localOk = lr.ok && (lj?.status === 'ok' || lj?.ok === true);
+    localActual = localOk
+      ? `ok (${lj?.role || 'hermes'} v${lj?.version || '?'}, ${lj?.tools ?? 0} tools) in ${localMs.toFixed(0)}ms`
+      : `http ${lr.status} in ${localMs.toFixed(0)}ms`;
+  } catch (e: any) {
+    localActual = `unreachable: ${String(e?.message || e).slice(0, 80)}`;
+  }
+  slos.push({
+    name: 'hermes local executor',
+    component: 'hermes-local',
+    target: `GET :${hermesPort}/health → 200 ok < 2500ms`,
+    actual: localActual,
+    pass: localOk,
+    category: localOk ? 'ok' : 'gateway_down',
+    rootCause: localOk ? undefined : `Local Hermes executor on :${hermesPort} unreachable (${localActual})`,
+    remedy: localOk ? undefined : `Start/kickstart local Hermes Sovereign Host on port ${hermesPort}`,
+    actionable: !localOk,
+  });
+
+  const prevEdgeSlo = opts.previous?.slos?.find((s) => s.name === 'hermes gateway connected');
+  const prevEdgeAt = opts.previous?.edgeCheckedAt || prevEdgeSlo?.checkedAt || 0;
+  const edgeFresh = Boolean(prevEdgeSlo && prevEdgeAt && Date.now() - prevEdgeAt < EDGE_PROBE_TTL_MS);
+
+  if (!opts.includeEdge && edgeFresh && prevEdgeSlo) {
+    slos.push({ ...prevEdgeSlo, cached: true });
+    return {
+      slos,
+      detail: {
+        local: { ok: localOk, ms: Math.round(localMs) },
+        edge: { cached: true, checkedAt: prevEdgeAt, pass: prevEdgeSlo.pass, category: prevEdgeSlo.category },
+      },
+      edgeCheckedAt: prevEdgeAt,
+    };
+  }
+
   let status = 'unreachable';
   let http = 0;
   let ms = 0;
+  let upstreamMsg = '';
   try {
     const t0 = performance.now();
     const r = await fetch(`${supabaseUrl}/functions/v1/make-server-57781ad9/hermes/health`, {
@@ -459,24 +632,56 @@ async function experimentHermesGateway(): Promise<{ slos: SloResult[]; detail: R
     ms = performance.now() - t0;
     http = r.status;
     const j: any = await r.json().catch(() => ({}));
+    upstreamMsg = String(j?.message || j?.error || '').trim();
     status = j?.hermesStatus || `http ${r.status}`;
   } catch (e: any) {
     status = `unreachable: ${String(e?.message || e).slice(0, 80)}`;
   }
   const connected = status === 'connected';
+  const isQuota = http === 402 || /exceed_edge_functions_invocations_quota|quota|spend cap/i.test(upstreamMsg);
+  const edgeCheckedAt = Date.now();
+  slos.push({
+    name: 'hermes gateway connected',
+    component: 'supabase-edge',
+    target: 'Edge /hermes/health → connected < 8000ms',
+    actual: upstreamMsg ? `${status}: ${upstreamMsg.slice(0, 120)} (${ms.toFixed(0)}ms)` : `${status} (http ${http}) in ${ms.toFixed(0)}ms`,
+    pass: connected,
+    category: connected ? 'ok' : isQuota ? 'external_quota' : 'gateway_down',
+    rootCause: connected
+      ? undefined
+      : isQuota
+        ? `External Supabase Edge quota exceeded (HTTP 402: ${upstreamMsg || 'exceed_edge_functions_invocations_quota'}); local Hermes :${hermesPort} is ${localOk ? 'alive' : 'down'}`
+        : `Edge /hermes/health returned ${status} (http ${http})`,
+    remedy: connected
+      ? undefined
+      : isQuota
+        ? 'Upgrade Supabase project plan or lift Edge Functions spend cap; local Hermes executor :18880 remains healthy'
+        : 'Verify Supabase Edge Function deployment and Hermes tunnel registration',
+    actionable: connected ? undefined : !isQuota,
+    checkedAt: edgeCheckedAt,
+    cached: false,
+  });
   return {
-    slos: [{
-      name: 'hermes gateway connected', target: 'Edge /hermes/health → connected < 8000ms',
-      actual: `${status} (http ${http}) in ${ms.toFixed(0)}ms`,
-      pass: connected,
-      detail: connected ? undefined : 'mutating tool gateway down — all gated writes will fail',
-    }],
-    detail: { status, http, ms: Math.round(ms) },
+    slos,
+    detail: { local: { ok: localOk, ms: Math.round(localMs) }, status, http, ms: Math.round(ms), upstreamMsg: upstreamMsg || undefined },
+    edgeCheckedAt,
   };
 }
 
-/** Run the full harness — every experiment against the real stack. */
-export async function runResilienceHarness(): Promise<ResilienceReport> {
+let inFlightHarness: Promise<ResilienceReport> | null = null;
+
+/** Run the harness — single-flight guarded so concurrent callers never race
+ *  over Libet veto files or burn duplicate Edge invocations. */
+export async function runResilienceHarness(opts?: { includeEdge?: boolean }): Promise<ResilienceReport> {
+  if (inFlightHarness) return inFlightHarness;
+  inFlightHarness = runResilienceHarnessInner(opts).finally(() => { inFlightHarness = null; });
+  return inFlightHarness;
+}
+
+async function runResilienceHarnessInner(opts?: { includeEdge?: boolean }): Promise<ResilienceReport> {
+  const previous = getResilienceReport();
+  const includeEdge = opts?.includeEdge ?? true;
+  const now = Date.now();
   const experiments: Record<string, unknown> = {};
   const slos: SloResult[] = [];
 
@@ -501,15 +706,46 @@ export async function runResilienceHarness(): Promise<ResilienceReport> {
   const bridge = await experimentChannelBridge();
   experiments.channelBridge = bridge.detail; slos.push(...bridge.slos);
 
-  const hermes = await experimentHermesGateway();
+  const hermes = await experimentHermesGateway({ includeEdge, previous });
   experiments.hermesGateway = hermes.detail; slos.push(...hermes.slos);
 
+  const attributed = slos.map((s) => attributeSlo(s, now));
   const report: ResilienceReport = {
-    ranAt: Date.now(),
-    pass: slos.every((s) => s.pass),
-    slos,
+    ranAt: now,
+    pass: attributed.every((s) => s.pass),
+    slos: attributed,
     experiments,
+    mode: includeEdge ? 'full' : 'local',
+    edgeCheckedAt: hermes.edgeCheckedAt ?? previous?.edgeCheckedAt,
   };
+  report.burnSummary = updateSloHistory(report);
+  try {
+    for (const s of attributed) {
+      if (!s.pass) {
+        recordFleetTrace({
+          ts: now,
+          domain: 'slo',
+          kind: 'slo.burn',
+          severity: s.actionable === false ? 'warn' : 'error',
+          component: s.component,
+          resource: s.name,
+          summary: `${s.name} [${s.category || 'config'}]: ${s.rootCause || s.actual}`,
+          detail: { target: s.target, actual: s.actual, category: s.category, actionable: s.actionable, remedy: s.remedy, streak: report.burnSummary?.streaks?.[s.name] },
+        });
+      }
+    }
+    const failingCount = attributed.filter((s) => !s.pass).length;
+    recordFleetTrace({
+      ts: now,
+      domain: 'slo',
+      kind: 'slo.sweep',
+      severity: failingCount > 0 ? 'warn' : 'info',
+      component: 'resilience-harness',
+      resource: report.mode || 'local',
+      summary: `SLO sweep (${report.mode || 'local'}): ${attributed.length - failingCount}/${attributed.length} passing`,
+      detail: { mode: report.mode, failingCount, burnSummary: report.burnSummary },
+    });
+  } catch { /* tracing is best-effort */ }
   try {
     fs.mkdirSync(RUNTIME, { recursive: true });
     fs.writeFileSync(REPORT, JSON.stringify(report, null, 1));

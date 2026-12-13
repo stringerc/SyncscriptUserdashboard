@@ -205,11 +205,11 @@ interface InteroState { lastFired: Record<string, number>; lastAction?: Record<s
 const RESILIENCE_REPORT = path.join(RUNTIME_DIR, 'resilience-report.json');
 const ACTION_COOLDOWNS: Record<string, number> = {
   janitor: 12 * 3600_000,
-  'resilience-harness': 6 * 3600_000,
+  'resilience-harness': 15 * 60_000,
 };
 const DISK_ACTUATE_PCT = 92;
 const DISK_ACTUATE_FREE_GB = 15;
-const RESILIENCE_STALE_MS = 26 * 3600_000;
+const RESILIENCE_STALE_MS = 30 * 60_000;
 
 function ambientNote(text: string, severity: 'info' | 'warn' | 'critical'): void {
   try {
@@ -245,23 +245,24 @@ function actuate(v: Vitals, state: InteroState): boolean {
     }
   }
 
-  // 2. SLO failures → re-run the resilience harness herself (bounded,
-  //    6h cooldown) and narrate any failing SLOs into the ambient queue
-  //    so she raises them before they become the user's problem.
+  // 2. Continuous SLO monitoring → refresh local harness on 15m cadence and
+  //    narrate root-cause attribution (ignoring unchanged external billing caps).
   if (actionAllowed(state, 'resilience-harness')) {
     const report = readJson<any>(RESILIENCE_REPORT);
     const stale = !report?.ranAt || Date.now() - report.ranAt > RESILIENCE_STALE_MS;
     const failing = report?.pass === false;
     if (stale || failing) {
       markAction(state, 'resilience-harness'); acted = true;
-      import('./resilience').then(({ runResilienceHarness }) => runResilienceHarness()).then((r) => {
-        if (!r.pass) {
-          const names = r.slos.filter((s) => !s.pass).map((s) => s.name).join(', ');
-          ambientNote(`Resilience harness re-check: ${r.slos.filter((s) => s.pass).length}/${r.slos.length} SLOs pass — failing: ${names}.`, 'warn');
+      import('./resilience').then(({ runResilienceHarness }) => runResilienceHarness({ includeEdge: false })).then((r) => {
+        const actionableFails = r.slos.filter((s) => !s.pass && s.category !== 'external_quota');
+        if (actionableFails.length > 0) {
+          const names = actionableFails.map((s) => `${s.name} (${s.rootCause || s.actual})`).join('; ');
+          ambientNote(`SLO check: ${r.slos.filter((s) => s.pass).length}/${r.slos.length} passing — failing: ${names}.`, 'warn');
         }
       }).catch((e: any) => console.warn('[interoception] harness rerun failed:', e?.message || e));
     }
   }
+  return acted;
 }
 
 function loadState(): InteroState {
