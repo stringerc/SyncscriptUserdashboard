@@ -24,6 +24,7 @@ import { activeFleetIntents, fleetIntentEffectivePriority } from './fleet-intent
 import { fleetContentionProfile } from './resource-locks';
 import { isDeepWorkTask, taskLockPriority } from './workers-shared';
 import { adaptiveThresholds } from './fleet-outcomes';
+import { resonanceDispatchOverlay, resonancePosture } from './resonance-controller';
 
 const INTENT_TTL_MS = 4 * 60_000;          // mirrors fleet-intents INTENT_TTL_MS
 const INTENT_MAX_DELAY_MS = 3 * 60_000;    // never park on one intent longer
@@ -171,6 +172,18 @@ export interface FleetFocus {
   /** Live deep-work intents broadcasting right now — siblings in
    *  protected focus windows the whole fleet routes around. */
   deepWorkActive: number;
+  /** Bounded MPC posture from the resonance observer — tail risk,
+   *  entropy state, capacity stress. live=false when the observer
+   *  snapshot is absent or stale (posture is then neutral). */
+  resonance: {
+    live: boolean;
+    tailRisk: number;
+    noisy: boolean;
+    rigid: boolean;
+    capacityStress: boolean;
+    ageMs: number | null;
+    summary: string;
+  };
 }
 
 /** "See when the whole team is at peak energy" — one honest snapshot. */
@@ -199,6 +212,18 @@ export function fleetFocusSnapshot(p: FleetPressure): FleetFocus {
     posture,
     deepWorkQueued: p.deepWorkQueued ?? 0,
     deepWorkActive,
+    resonance: (() => {
+      const rp = resonancePosture();
+      return {
+        live: rp.live,
+        tailRisk: +rp.tailRisk.toFixed(3),
+        noisy: rp.noisy,
+        rigid: rp.rigid,
+        capacityStress: rp.capacityStress,
+        ageMs: rp.ageMs === null ? null : Math.round(rp.ageMs / 1000),
+        summary: rp.summary,
+      };
+    })(),
   };
 }
 
@@ -344,7 +369,16 @@ export function planTaskDispatch(task: {
     reasons.push('contention-stagger');
   }
 
-  if (delayMs < MIN_APPLY_MS) return { delayMs: 0, reasons: [] };
+  // Resonance MPC overlay — bounded, additive-only modulation from the
+  // observer's fleet-health snapshot (tail risk, entropy, capacity).
+  // Runs after the base plan; can only ever increase delay for
+  // non-urgent work, never decrease it. See resonance-controller.ts.
+  const overlay = resonanceDispatchOverlay(task, delayMs, priority);
+  const totalDelay = delayMs + overlay.extraDelayMs;
+  if (totalDelay < MIN_APPLY_MS) return { delayMs: 0, reasons: [] };
   const cap = forecastShift ? FORECAST_SHIFT_MAX_MS : MAX_TOTAL_DELAY_MS;
-  return { delayMs: Math.min(delayMs, cap), reasons };
+  return {
+    delayMs: Math.min(delayMs, cap) + overlay.extraDelayMs,
+    reasons: [...reasons, ...overlay.reasons],
+  };
 }
