@@ -54,6 +54,7 @@ import { registerFleetIntent, noteFleetIntentPaths, clearFleetIntent, startFleet
 import { trainerEvalWorker, idleReflectWorker } from './workers-trainer';
 import { sentinelWorker, scoutWorker, librarianWorker, verifyGateWorker } from './workers-research';
 import { docAssemblyWorker } from './workers-doc';
+import { exhibitPacketWorker } from './exhibit-packet';
 import {
   formatNumberedMaterial,
   indexUnifiedDiff,
@@ -77,6 +78,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
   // verify. Builder's one-shot plan can't carry document-sized write_file
   // args, so document tasks route to the scribe pipeline instead.
   if (ctx.task.kind === 'doc' || ctx.task.kind === 'assemble') return docAssemblyWorker(ctx);
+  if (ctx.task.kind === 'exhibit_packet') return exhibitPacketWorker(ctx);
   const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
   if (!instruction) throw new Error('builder requires input.instruction');
   const taskStartMs = Date.now();

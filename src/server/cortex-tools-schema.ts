@@ -658,10 +658,15 @@ export const CORTEX_TOOLS = [
         properties: {
           action: {
             type: 'string',
-            enum: ['status', 'task', 'open', 'propose_agent', 'approve_spawn', 'reject_spawn'],
-            description: 'status = fleet + model health; task = submit work; open = Agents face; propose_agent = request a new ephemeral agent (needs evidence); approve_spawn/reject_spawn = decide a pending spawn proposal'
+            enum: ['status', 'task', 'open', 'propose_agent', 'approve_spawn', 'reject_spawn', 'custody_exhibits'],
+            description: 'status = fleet + model health; task = submit work (kind exhibit_packet generates the courtroom exhibit packet); open = Agents face; propose_agent = request a new ephemeral agent (needs evidence); approve_spawn/reject_spawn = decide a pending spawn proposal; custody_exhibits = generate EXHIBIT_PACKET_<DATE>/ from TRIAL_BRIEF_<DATE>.md (index, Bates PDFs, §24-9-901 affidavit, rule checklist, manifest)'
           },
           agentId: { type: 'string', description: 'sentinel | scout | librarian | builder | warden | spawn-* (required for task)' },
+          hearingDate: { type: 'string', description: 'For custody_exhibits: target hearing date ISO YYYY-MM-DD (default 2027-02-22)' },
+          workspace: { type: 'string', description: 'For custody_exhibits: workspace root (default /Users/Apple/Legal/Custody)' },
+          briefPath: { type: 'string', description: 'For custody_exhibits: explicit TRIAL_BRIEF path (default TRIAL_BRIEF_<DATE>.md in workspace)' },
+          outputDir: { type: 'string', description: 'For custody_exhibits: explicit output directory (default EXHIBIT_PACKET_<DATE>/ in workspace)' },
+          caseNumber: { type: 'string', description: 'For custody_exhibits: case number used in Bates prefix (default 25A05494)' },
           kind: { type: 'string', description: 'Task kind, e.g. research, summarize, code_patch, lights_status, lights_set (deterministic — no LLM)' },
           title: { type: 'string', description: 'Short task title' },
           input: { type: 'object', description: 'Task input payload. Set notifyOnFinish:true when you promise the user you will monitor/report back — the runtime then emits a spoken resolution notice on ANY terminal state (passed/failed/vetoed/cancelled). High-signal tasks (gates, patrols, invariants, launches) notify automatically.' },

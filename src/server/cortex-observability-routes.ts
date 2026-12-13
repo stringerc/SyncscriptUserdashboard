@@ -11,6 +11,7 @@
 import * as fsSync from 'fs';
 import path from 'path';
 import { processWatchStatus, getTopMemoryProcesses } from '../lib/cortex-agent/process-watch';
+import { generateExhibitPacket, EXHIBIT_DEFAULT_CUSTODY_WORKSPACE as DEFAULT_CUSTODY_WORKSPACE, EXHIBIT_DEFAULT_HEARING_DATE_ISO as DEFAULT_HEARING_DATE_ISO, exhibitHearingDateSlug as hearingDateSlug } from '../lib/cortex-agents/exhibit-packet';
 import { LLM_TRACES_FILE } from './llm-provider-trace';
 
 interface Deps {
@@ -137,4 +138,66 @@ export function registerCortexTraceRoutes(server: any, deps: Deps): void {
       res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
     }
   });
+  // GET / POST /api/cortex/custody/exhibits — WISH-011: courtroom-ready exhibit
+  // packet generator producing EXHIBIT_PACKET_<DATE>/ (index, Bates-stamped
+  // PDFs, §24-9-901 affidavit template, court-rule checklist, manifest).
+  server.middlewares.use('/api/cortex/custody/exhibits', async (req: any, res: any, next: any) => {
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type' });
+      return res.end();
+    }
+    if (req.method !== 'GET' && req.method !== 'POST') return next();
+    deps.agentCors(req, res);
+    if (req.method === 'GET') {
+      try {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        const workspace = url.searchParams.get('workspace') || DEFAULT_CUSTODY_WORKSPACE;
+        const hearingDate = url.searchParams.get('hearingDate') || DEFAULT_HEARING_DATE_ISO;
+        if (url.searchParams.get('run') === '1') {
+          const packet = await generateExhibitPacket({ workspace, hearingDate, agentId: 'api' });
+          return res.end(JSON.stringify(packet));
+        }
+        const slug = hearingDateSlug(hearingDate);
+        const target = path.join(path.resolve(workspace), `EXHIBIT_PACKET_${slug}`);
+        const exists = fsSync.existsSync(target);
+        const indexPath = path.join(target, 'EXHIBIT_INDEX.md');
+        const idxExists = fsSync.existsSync(indexPath);
+        const st = idxExists ? fsSync.statSync(indexPath) : null;
+        return res.end(JSON.stringify({
+          ok: true,
+          hearingDate,
+          workspace: path.resolve(workspace),
+          outputDir: target,
+          exists,
+          indexExists: idxExists,
+          indexBytes: st?.isFile() ? st.size : 0,
+          manifestPath: path.join(target, 'MANIFEST.json'),
+          preview: idxExists ? fsSync.readFileSync(indexPath, 'utf8').slice(0, 1600) : '',
+        }));
+      } catch (e: any) {
+        res.writeHead(500);
+        return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+      }
+    }
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => chunks.push(c));
+    req.on('end', async () => {
+      try {
+        const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+        const packet = await generateExhibitPacket({
+          workspace: body?.workspace ? String(body.workspace) : undefined,
+          hearingDate: body?.hearingDate ? String(body.hearingDate) : undefined,
+          briefPath: body?.briefPath ? String(body.briefPath) : undefined,
+          outputDir: body?.outputDir ? String(body.outputDir) : undefined,
+          caseNumber: body?.caseNumber ? String(body.caseNumber) : undefined,
+          agentId: 'api',
+        });
+        return res.end(JSON.stringify(packet));
+      } catch (e: any) {
+        res.writeHead(500);
+        return res.end(JSON.stringify({ ok: false, error: String(e?.message || e) }));
+      }
+    });
+  });
+
 }

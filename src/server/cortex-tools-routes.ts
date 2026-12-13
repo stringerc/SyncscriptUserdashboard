@@ -6786,6 +6786,18 @@ Disposition consolidation (learned urgency/tier adjustments from proposal outcom
                   durationMs: Date.now() - startMs,
                 }));
               }
+              if (action === 'custody_exhibits') {
+                const { generateExhibitPacket } = await import('../lib/cortex-agents/exhibit-packet');
+                const packet = await generateExhibitPacket({
+                  hearingDate: args?.hearingDate ? String(args.hearingDate) : undefined,
+                  workspace: args?.workspace ? String(args.workspace) : undefined,
+                  briefPath: args?.briefPath ? String(args.briefPath) : undefined,
+                  outputDir: args?.outputDir ? String(args.outputDir) : undefined,
+                  caseNumber: args?.caseNumber ? String(args.caseNumber) : undefined,
+                  agentId: 'cortex_agents',
+                });
+                return res.end(JSON.stringify({ tool: 'cortex_agents', action, ...packet, durationMs: Date.now() - startMs }));
+              }
               const snap = agentRuntime.snapshot();
               const working = snap.agents.filter(a => a.status === 'working').map(a => a.id);
               const models = snap.models.filter(m => m.status === 'healthy').length;
