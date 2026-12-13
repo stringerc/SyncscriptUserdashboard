@@ -171,7 +171,9 @@ export const docAssemblyWorker: WorkerHandler = async (ctx) => {
     const readAcq = await acquireSharedResourceLocks(
       readKeys, ctx.task.id, ctx.task.agentId || 'builder', 15_000, effectiveTaskLockPriority(ctx.task),
     );
-    if (!readAcq.ok) { readsFailed++; return; }
+    // Intent-gate deferral is not a read failure — the step is postponed
+    // behind a higher-priority intent, not broken; don't poison stats.
+    if (!readAcq.ok) { if (!readAcq.intentConflict) readsFailed++; return; }
     for (const k of readAcq.acquired) heldShared.push(k);
     noteFleetIntentPaths(ctx.task.id, heldShared);
     let out: any;

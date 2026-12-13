@@ -587,24 +587,39 @@ describe('resource-locks', () => {
     clearFleetIntent('irC');
   });
 
-  it('intent reschedule: lower-priority acquire waits out a predicted conflict', { timeout: 20_000 }, async () => {
+  it('intent reschedule: gate timeout defers instead of proceeding into the predicted collision', { timeout: 20_000 }, async () => {
     // A priority-3 intent declares both files we're about to lock. Our
-    // priority-1 transaction must defer BEFORE requesting any lock —
-    // prediction becomes prevention. Once the intent clears, the same
-    // acquire is immediate.
+    // priority-1 transaction waits out the predicted conflict BEFORE
+    // requesting any lock — and when the 8s-budgeted gate expires with
+    // the urgent intent STILL live, the acquire defers honestly
+    // (ok:false + intentConflict) rather than racing into the collision.
+    // The worker's retry/deferred-step path is the prevention outcome.
     const k1 = `file:/rs-${RUN}/a.md`, k2 = `file:/rs-${RUN}/b.md`;
     const p1 = k1.replace(/^file:/, ''), p2 = k2.replace(/^file:/, '');
     registerFleetIntent({ taskId: 'hiT', agentId: 'h', kind: 'doc', summary: 'h', paths: [p1, p2], priority: 3 });
     const t0 = Date.now();
     const res = await acquireResourceLocks([k1, k2], 'lowT', 'agent', 1_500, 1);
-    expect(res.ok).toBe(true);
+    expect(res.ok).toBe(false);
+    expect(res.intentConflict).toEqual([...new Set([k1, k2])].sort());
+    expect(res.acquired).toEqual([]);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(1_000); // deferred the full gate budget
-    for (const k of res.acquired) releaseResourceLock(k, 'lowT');
+    // No lock was ever requested — prevention, not contention.
+    expect(heldResourceLocks().filter((l) => l.taskId === 'lowT')).toEqual([]);
     clearFleetIntent('hiT');
     const t1 = Date.now();
     const res2 = await acquireResourceLocks([k1, k2], 'lowT', 'agent', 1_500, 1);
     expect(res2.ok).toBe(true);
     expect(Date.now() - t1).toBeLessThan(1_000);
     for (const k of res2.acquired) releaseResourceLock(k, 'lowT');
+  });
+
+  it('intent gate: shared-read acquires defer on the same predicted conflict', { timeout: 20_000 }, async () => {
+    const k1 = `file:/rs-${RUN}/c.md`, k2 = `file:/rs-${RUN}/d.md`;
+    const p1 = k1.replace(/^file:/, ''), p2 = k2.replace(/^file:/, '');
+    registerFleetIntent({ taskId: 'hiS', agentId: 'h', kind: 'doc', summary: 'h', paths: [p1, p2], priority: 3 });
+    const res = await acquireSharedResourceLocks([k1, k2], 'lowS', 'agent', 1_200, 1);
+    expect(res.ok).toBe(false);
+    expect(res.intentConflict).toEqual([...new Set([k1, k2])].sort());
+    clearFleetIntent('hiS');
   });
 });

@@ -1058,14 +1058,20 @@ export async function acquireSharedResourceLocks(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean; orderConflict?: string[] }> {
+): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean; orderConflict?: string[]; intentConflict?: string[] }> {
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
   // Intent reschedule: if a higher-priority live intent overlaps this
   // acquire set on 2+ paths, wait out the predicted conflict BEFORE
-  // requesting any lock — prediction becomes prevention.
-  await waitOutIntentConflict(taskId, unique, waitMs);
+  // requesting any lock — prediction becomes prevention. If the budget
+  // expires with the conflict still live, DEFER rather than proceed
+  // into the predicted collision; the worker retry/deferred-step path
+  // is the honest outcome until the urgent intent drains.
+  const intentGate = await waitOutIntentConflict(taskId, unique, waitMs);
+  if (intentGate === 'blocked') {
+    return { ok: false, acquired: [], waitedMs: Date.now() - t0, intentConflict: unique };
+  }
   const MAX_HEAL_ATTEMPTS = 2;
   const HEAL_ATTEMPT_BUDGET_MS = 4_000;
   // Order-gate enforcement (Cortex's twentieth wish): learned rules are
@@ -1157,14 +1163,20 @@ export async function acquireResourceLocks(
   agentId: string,
   waitMs = 15_000,
   priority = 1,
-): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean; orderConflict?: string[] }> {
+): Promise<{ ok: boolean; acquired: string[]; holder?: ResourceLock; waitedMs: number; deadlock?: DeadlockInfo; yielded?: boolean; orderConflict?: string[]; intentConflict?: string[] }> {
   const unique = [...new Set(keys.filter(Boolean))].sort();
   const t0 = Date.now();
   noteTaskPriority(taskId, priority);
   // Intent reschedule: if a higher-priority live intent overlaps this
   // acquire set on 2+ paths, wait out the predicted conflict BEFORE
-  // requesting any lock — prediction becomes prevention.
-  await waitOutIntentConflict(taskId, unique, waitMs);
+  // requesting any lock — prediction becomes prevention. If the budget
+  // expires with the conflict still live, DEFER rather than proceed
+  // into the predicted collision; the worker retry/deferred-step path
+  // is the honest outcome until the urgent intent drains.
+  const intentGate = await waitOutIntentConflict(taskId, unique, waitMs);
+  if (intentGate === 'blocked') {
+    return { ok: false, acquired: [], waitedMs: Date.now() - t0, intentConflict: unique };
+  }
   // Automatic healing (Cortex's eighteenth wish): a deadlock-or-yield
   // failure rolls back, reorders keys by current contention, backs off,
   // and retries — the caller never feels the contention. Bounded: two
@@ -1325,11 +1337,21 @@ export function heldResourceLocks(): { key: string; taskId: string; agentId: str
 const INTENT_GATE_MAX_MS = 8_000;
 const INTENT_GATE_POLL_MS = 500;
 
-async function waitOutIntentConflict(taskId: string, keys: string[], budgetMs: number): Promise<void> {
-  if (!keys.length) return;
+/** Outcome of the pre-acquire intent gate:
+ *  'clear'   — no higher-priority overlapping intent, proceed now.
+ *  'waited'  — a conflict was predicted but cleared inside the budget.
+ *  'blocked' — budget exhausted with the conflict STILL live. The
+ *              caller must NOT proceed into the predicted collision —
+ *              it defers the acquire (worker retries/deferred step)
+ *              until the higher-priority intent drains. Prediction
+ *              stops being advisory at this boundary: prevention wins
+ *              over a probably-losing race. */
+async function waitOutIntentConflict(taskId: string, keys: string[], budgetMs: number): Promise<'clear' | 'waited' | 'blocked'> {
+  if (!keys.length) return 'clear';
   const wanted = new Set(keys.map((k) => k.replace(/^file:/, '')));
   const myPriority = fleetIntentEffectivePriority(taskId);
-  const deadline = Date.now() + Math.min(budgetMs, INTENT_GATE_MAX_MS);
+  const t0 = Date.now();
+  const deadline = t0 + Math.min(budgetMs, INTENT_GATE_MAX_MS);
   let announced = false;
   for (;;) {
     // Direct check, not pair records: the acquirer need not have a
@@ -1340,9 +1362,10 @@ async function waitOutIntentConflict(taskId: string, keys: string[], budgetMs: n
       if (fleetIntentEffectivePriority(i.taskId) <= myPriority) continue;
       if (i.paths.filter((p) => wanted.has(p)).length >= 2) { blocked = true; break; }
     }
-    if (!blocked || Date.now() >= deadline) {
-      if (blocked) recordLockEvent({ ts: Date.now(), type: 'intentgate', resource: keys[0] || '*', taskId, durationMs: INTENT_GATE_MAX_MS });
-      return;
+    if (!blocked) return announced ? 'waited' : 'clear';
+    if (Date.now() >= deadline) {
+      recordLockEvent({ ts: Date.now(), type: 'intentgate', resource: keys[0] || '*', taskId, durationMs: Date.now() - t0 });
+      return 'blocked';
     }
     if (!announced) {
       announced = true;

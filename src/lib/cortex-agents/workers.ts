@@ -196,7 +196,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
           continue;
         }
         const dl = acq.deadlock ? ` — DEADLOCK cycle: ${acq.deadlock.cycle.join(' → ')}` : '';
-        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred after auto-retry` });
+        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, intentConflict: acq.intentConflict, reason: acq.intentConflict ? `intent conflict — higher-priority live intent overlaps ${acq.intentConflict.length} path(s); step deferred until it drains` : `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred after auto-retry` });
         i++;
         ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
         continue;
@@ -222,7 +222,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
           continue;
         }
         const dl = blocked.deadlock ? ` — DEADLOCK cycle: ${blocked.deadlock.cycle.join(' → ')}` : '';
-        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, reason: `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry failed after auto-retry` });
+        results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, intentConflict: blocked.intentConflict, reason: blocked.intentConflict ? `intent conflict — higher-priority live intent overlaps ${blocked.intentConflict.length} path(s); read deferred until it drains` : `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry failed after auto-retry` });
         for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
         i++;
         ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
@@ -810,7 +810,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
             continue;
           }
           const dl = acq.deadlock ? ` — DEADLOCK cycle: ${acq.deadlock.cycle.join(' → ')}` : '';
-          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, reason: `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred after auto-retry` });
+          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: acq.deadlock, intentConflict: acq.intentConflict, reason: acq.intentConflict ? `intent conflict — higher-priority live intent overlaps ${acq.intentConflict.length} path(s); step deferred until it drains` : `resource locked by ${acq.holder?.agentId}/${acq.holder?.taskId}${dl} — write deferred after auto-retry` });
           lanes.reversible++;
           i++;
           ctx.progress(0.3 + 0.7 * (i / Math.min(steps.length, 8)));
@@ -834,7 +834,7 @@ export function makeEphemeralWorker(spec: SpawnSpec): WorkerHandler {
             continue;
           }
           const dl = blocked.deadlock ? ` — DEADLOCK cycle: ${blocked.deadlock.cycle.join(' → ')}` : '';
-          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, reason: `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry failed after auto-retry` });
+          results.push({ step: i, tool, lane, ok: false, locked: true, deadlock: blocked.deadlock, intentConflict: blocked.intentConflict, reason: blocked.intentConflict ? `intent conflict — higher-priority live intent overlaps ${blocked.intentConflict.length} path(s); read deferred until it drains` : `read blocked by ${blocked.holder?.agentId}/${blocked.holder?.taskId || 'queued writer'}${dl} — retry failed after auto-retry` });
           for (const k of heldShared) releaseSharedResourceLock(k, ctx.task.id);
           lanes.reversible++;
           i++;
