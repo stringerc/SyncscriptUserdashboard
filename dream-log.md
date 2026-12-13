@@ -1,3 +1,147 @@
+## [2026-12-13T08:00:05.260Z] Circadian Dream Consolidation (Git: `1d79e6e2`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-13T08-00-05-260Z-draft.md`
+
+## [2026-12-13T08:00:04.540Z] Circadian Dream Consolidation (Git: `1d79e6e2`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-13T08-00-04-540Z-draft.md`
+
+## [2026-12-12T08:00:06.501Z] Circadian Dream Consolidation (Git: `1d79e6e2`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-12T08-00-06-501Z-draft.md`
+
+## [2026-12-12T08:00:03.450Z] Circadian Dream Consolidation (Git: `1d79e6e2`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-12T08-00-03-450Z-draft.md`
+
+## [2026-12-11T08:00:04.401Z] Circadian Dream Consolidation (Git: `1d79e6e2`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-11T08-00-04-401Z-draft.md`
+
+## [2026-12-11T08:00:04.395Z] Circadian Dream Consolidation (Git: `1d79e6e2`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-11T08-00-04-395Z-draft.md`
+
+## [2026-12-10T08:00:05.624Z] Circadian Dream Consolidation (Git: `1d79e6e2`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-10T08-00-05-624Z-draft.md`
+
+## [2026-12-10T08:00:05.618Z] Circadian Dream Consolidation (Git: `1d79e6e2`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-10T08-00-05-618Z-draft.md`
+
+## [2026-12-09T08:00:28.153Z] Circadian Dream Consolidation (Git: `25450710`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-09T08-00-28-153Z-draft.md`
+
+## [2026-12-09T08:00:26.279Z] Circadian Dream Consolidation (Git: `25450710`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-09T08-00-26-279Z-draft.md`
+
+## [2026-12-08T08:00:08.028Z] Circadian Dream Consolidation (Git: `1321cea1`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-08T08-00-08-028Z-draft.md`
+
+## [2026-12-08T08:00:05.046Z] Circadian Dream Consolidation (Git: `1321cea1`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-08T08-00-05-046Z-draft.md`
+
+## [2026-12-07T08:00:05.514Z] Circadian Dream Consolidation (Git: `287fcd5d`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-07T08-00-05-514Z-draft.md`
+
+## [2026-12-07T08:00:02.352Z] Circadian Dream Consolidation (Git: `287fcd5d`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-07T08-00-02-352Z-draft.md`
+
+## [2026-12-06T08:00:06.426Z] Circadian Dream Consolidation (Git: `0bd736f3`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-06T08-00-06-426Z-draft.md`
+
+## [2026-12-06T08:00:01.675Z] Circadian Dream Consolidation (Git: `0bd736f3`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-06T08-00-01-675Z-draft.md`
+
+## [2026-12-05T08:00:04.032Z] Circadian Dream Consolidation (Git: `cabfed86`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-05T08-00-04-032Z-draft.md`
+
+## [2026-12-05T08:00:04.026Z] Circadian Dream Consolidation (Git: `cabfed86`)
+- **Free Energy F:** 0.1054 (Grade: stressed)
+- **Harmony H:** 0.5077
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-05T08-00-04-026Z-draft.md`
+
+## [2026-12-04T08:00:08.880Z] Circadian Dream Consolidation (Git: `33a5e449`)
+- **Free Energy F:** 0.1049 (Grade: stressed)
+- **Harmony H:** 0.5080
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-04T08-00-08-880Z-draft.md`
+
+## [2026-12-04T08:00:07.520Z] Circadian Dream Consolidation (Git: `33a5e449`)
+- **Free Energy F:** 0.1049 (Grade: stressed)
+- **Harmony H:** 0.5080
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-04T08-00-07-520Z-draft.md`
+
+## [2026-12-03T08:00:06.229Z] Circadian Dream Consolidation (Git: `58b39f8e`)
+- **Free Energy F:** 0.1049 (Grade: stressed)
+- **Harmony H:** 0.5080
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-03T08-00-06-229Z-draft.md`
+
+## [2026-12-03T08:00:02.021Z] Circadian Dream Consolidation (Git: `58b39f8e`)
+- **Free Energy F:** 0.1049 (Grade: stressed)
+- **Harmony H:** 0.5080
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-03T08-00-02-021Z-draft.md`
+
+## [2026-12-02T08:00:07.208Z] Circadian Dream Consolidation (Git: `93402fcc`)
+- **Free Energy F:** 0.1049 (Grade: stressed)
+- **Harmony H:** 0.5080
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-02T08-00-07-208Z-draft.md`
+
+## [2026-12-02T08:00:03.402Z] Circadian Dream Consolidation (Git: `93402fcc`)
+- **Free Energy F:** 0.1049 (Grade: stressed)
+- **Harmony H:** 0.5080
+- **Epistemic Status:** FAIL (9 proposals generated)
+- **Draft:** `.cache/dream-consolidation/2026-12-02T08-00-03-402Z-draft.md`
+
 ## [2026-12-01T08:00:05.886Z] Circadian Dream Consolidation (Git: `bf307ae6`)
 - **Free Energy F:** 0.0850 (Grade: stressed)
 - **Harmony H:** 0.5193

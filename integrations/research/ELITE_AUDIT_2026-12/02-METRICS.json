@@ -1,33 +1,34 @@
 {
-  "generatedAt": "2026-12-02T00:58:13.692Z",
+  "generatedAt": "2026-12-07T14:00:11.210Z",
   "repo": "/Users/Apple/syncscript",
   "totals": {
-    "trackedFiles": 2624,
-    "tsTsxFiles": 1551,
-    "srcLoc": 523825,
-    "testFiles": 205,
-    "testLoc": 14662,
-    "markdownFiles": 307
+    "trackedFiles": 2745,
+    "tsTsxFiles": 1673,
+    "srcLoc": 575829,
+    "testFiles": 216,
+    "testLoc": 17962,
+    "markdownFiles": 322
   },
   "byExtension": {
     "png": 133,
-    "md": 307,
+    "md": 322,
     "example": 2,
     "yml": 2,
     "gitignore": 7,
     "npmrc": 1,
-    "mjs": 232,
-    "(none)": 4,
     "html": 51,
-    "json": 81,
+    "json": 82,
     "js": 40,
-    "ts": 807,
+    "ts": 891,
     "yaml": 5,
+    "(none)": 2,
+    "mjs": 205,
+    "sh": 28,
     "service": 10,
-    "sh": 26,
     "timer": 2,
     "txt": 21,
     "py": 16,
+    "jsonl": 10,
     "well-known/apple-app-site-association": 1,
     "mp3": 17,
     "wav": 9,
@@ -48,7 +49,8 @@
     "ply": 4,
     "ttf": 1,
     "docx": 1,
-    "tsx": 744,
+    "plist": 1,
+    "tsx": 782,
     "bat": 1,
     "bak": 1,
     "typ": 2,
@@ -58,26 +60,25 @@
     "cjs": 3,
     "toml": 2,
     "sql": 30,
-    "jsonl": 1,
     "mts": 1,
     "lock": 1
   },
   "areaLoc": {
-    "src/components": 263562,
-    "src/lib": 156156,
-    "src/utils": 47286,
-    "src/hooks": 15176,
+    "src/components": 265866,
+    "src/lib": 169658,
+    "src/utils": 47413,
+    "src/server": 20646,
+    "src/supabase": 18523,
+    "src/hooks": 15438,
     "src/imports": 10601,
-    "src/contexts": 9279,
+    "src/contexts": 9303,
     "src/types": 5064,
     "src/contracts": 3895,
     "src/data": 3061,
     "src/services": 2526,
-    "src/server": 1710,
-    "src/supabase": 1677,
     "src/orchestration": 1033,
-    "src/App.tsx": 472,
-    "src/examples": 398,
+    "src/App.tsx": 474,
+    "src/examples": 399,
     "src/observability": 344,
     "src/config": 331,
     "src/native": 328,
@@ -95,56 +96,52 @@
       43483
     ],
     [
+      "src/server/cortex-tools-routes.ts",
+      7160
+    ],
+    [
       "src/imports/UserDashboard.tsx",
       5771
     ],
     [
       "src/components/projects/ProjectsOperatingSystem.tsx",
-      5350
-    ],
-    [
-      "src/components/cortex/CortexDemo.tsx",
-      4986
+      4930
     ],
     [
       "src/imports/InteractiveWebsite.tsx",
       4707
     ],
     [
-      "src/components/cortex/CortexFoundryNav.tsx",
-      4321
-    ],
-    [
-      "src/components/cortex/CortexCoreScene.tsx",
-      4161
-    ],
-    [
-      "src/components/pages/TasksGoalsPage.tsx",
-      4108
-    ],
-    [
-      "src/components/projects/WorkstreamFlowCanvas.tsx",
-      4059
-    ],
-    [
       "src/components/cortex/CortexVisualizerPage.tsx",
-      4010
+      4016
     ],
     [
-      "src/components/pages/CalendarEventsPage.tsx",
-      3903
-    ],
-    [
-      "src/lib/cortex-agents/workers.ts",
-      3704
-    ],
-    [
-      "src/components/cortex/CortexAgentsScene.tsx",
-      3577
+      "src/components/cortex/CortexFoundryNav.tsx",
+      3829
     ],
     [
       "src/components/cortex/useVisualizerVoice.ts",
-      3423
+      3799
+    ],
+    [
+      "src/components/cortex/CortexDemo.tsx",
+      3625
+    ],
+    [
+      "src/components/cortex/CortexAgentsScene.tsx",
+      3579
+    ],
+    [
+      "src/components/projects/WorkstreamFlowCanvas.tsx",
+      3409
+    ],
+    [
+      "src/components/pages/CalendarEventsPage.tsx",
+      2873
+    ],
+    [
+      "src/components/pages/tasks-goals-sections.tsx",
+      2447
     ],
     [
       "src/components/cortex/CortexSurfaceLayer.tsx",
@@ -167,8 +164,12 @@
       2128
     ],
     [
+      "src/hooks/useVoiceStream.ts",
+      2119
+    ],
+    [
       "src/components/admin/AdminEmailDashboard.tsx",
-      2025
+      2026
     ],
     [
       "src/components/cortex/CortexMissionRailDrawer.tsx",
@@ -176,57 +177,57 @@
     ],
     [
       "src/components/pages/SettingsPage.tsx",
-      2002
+      2003
     ],
     [
       "src/components/TaskDetailModal.tsx",
-      1896
+      1894
     ],
     [
-      "src/hooks/useVoiceStream.ts",
-      1857
+      "src/components/cortex/cortex-demo-sections.tsx",
+      1814
     ],
     [
       "src/components/cortex/CortexMobileCompanion.tsx",
-      1792
+      1793
     ],
     [
       "src/contexts/NexusVoiceCallContext.tsx",
-      1765
+      1789
     ],
     [
       "src/components/VoiceConversationEngine.tsx",
-      1752
+      1761
     ],
     [
       "src/components/InsightVisualizations.tsx",
       1710
     ],
     [
-      "src/server/nexus-guest.ts",
-      1710
-    ],
-    [
       "src/components/CalendarWidgetV2.tsx",
       1688
+    ],
+    [
+      "src/lib/cortex-agents/workers-research.ts",
+      1659
     ]
   ],
   "cortexSubsystem": {
     "consciousness": {
       "files": 34,
-      "loc": 12007
+      "loc": 12011
     },
     "cortex_lib": {
-      "files": 215,
-      "loc": 66401
+      "files": 245,
+      "loc": 79088
     },
     "cortex_agents": {
-      "files": 126,
-      "loc": 36714
+      "files": 156,
+      "loc": 49235
     },
     "cortex_components": {
-      "files": 43,
-      "loc": 46295
+      "files": 56,
+      "loc": 48698
     },
     "govtech": {
       "files": 11,
@@ -234,9 +235,9 @@
     }
   },
   "debtMarkers": {
-    "anyCount": 3452,
-    "tsIgnoreCount": 24,
-    "consoleCount": 1498,
+    "anyCount": 4570,
+    "tsIgnoreCount": 25,
+    "consoleCount": 1547,
     "todoCount": 25,
     "mockCount": 22
   },
@@ -247,208 +248,30 @@
     ]
   },
   "git": {
-    "commits90d": 796,
-    "commits30d": 793,
-    "lastCommit": "2026-12-01 19:51:34 -0500",
-    "topAuthors": "796 stringerc"
+    "commits90d": 898,
+    "commits30d": 895,
+    "lastCommit": "2026-12-07 06:50:45 -0500",
+    "topAuthors": "896 stringerc\n   2 Cortex Autonomous"
   },
   "packageJson": {
-    "deps": 136,
+    "deps": 138,
     "devDeps": 24,
-    "scripts": 316,
+    "scripts": 318,
     "engines": null
   },
   "api": {
-    "viteConfigLines": 23795,
-    "routeCount": 187,
+    "viteConfigLines": 6205,
+    "routeCount": 9,
     "routes": [
       "/api/cortex/healthz",
-      "/api/cortex/processes",
-      "/api/cortex/autonomy",
-      "/api/cortex/resonance",
-      "/api/cortex/call",
-      "/api/cortex/call-pending",
-      "/api/cortex/ping",
-      "/api/cortex/ambient/pending",
-      "/api/cortex/self-expression/stream",
-      "/api/cortex/self-expression",
-      "/api/cortex/voice-file/",
-      "/api/cortex/call-turn",
-      "/api/cortex/self/export",
-      "/api/cortex/self/sleep-work",
-      "/api/cortex/self/learned-skills",
+      "/api/cortex/voice-debug",
+      "/api/cortex/topics",
       "/api/cortex/daemon/keep-warm",
-      "/api/cortex/drill/connections",
-      "/api/cortex/drill/reset",
-      "/api/cortex/vault/graph",
-      "/api/cortex/ambient/context",
-      "/api/cortex/world-state",
-      "/api/cortex/vigilance/status",
-      "/api/cortex/gev-url",
-      "/api/cortex/chat-history",
-      "/api/cortex/chat-append",
-      "/api/cortex/canary",
-      "/api/cortex/strategic/review",
-      "/api/cortex/strategic/dashboard",
-      "/api/cortex/strategic/forecast-simulate",
-      "/api/cortex/interoceptive",
-      "/api/cortex/libet",
-      "/api/cortex/attention",
-      "/api/cortex/proprioception",
-      "/api/cortex/world-model",
-      "/api/cortex/plan",
-      "/api/cortex/dream",
-      "/api/cortex/dispatch",
-      "/api/cortex/dispatch/control",
-      "/api/cortex/tenants",
-      "/api/cortex/resilience",
-      "/api/cortex/commitments",
-      "/api/cortex/inbound",
-      "/api/cortex/viz-turn-error",
-      "/api/cortex/monologue",
-      "/api/cortex/workspace",
-      "/api/cortex/dynamics",
-      "/api/cortex/simulate",
-      "/api/cortex/valence",
-      "/api/cortex/quantum",
-      "/api/cortex/causal",
-      "/api/cortex/self-mod",
-      "/api/cortex/prospective",
-      "/api/cortex/binding",
-      "/api/cortex/autobiography",
-      "/api/cortex/meta-architecture",
-      "/api/cortex/selfhood",
-      "/api/cortex/fleet/status",
-      "/api/cortex/fleet/warm",
-      "/api/cortex/bus/state",
-      "/api/cortex/viz/state",
-      "/api/cortex/viz/config",
-      "/api/cortex/lights/sync",
-      "/api/cortex/escalate",
-      "/api/cortex/stt",
-      "/api/cortex/tools",
       "/api/cortex/analytics",
       "/api/cortex/tts/status",
       "/api/cortex/tts/config",
       "/api/ai/tts",
-      "/api/cortex/tts",
-      "/api/ai/nexus-guest",
-      "/api/ai/stt",
-      "/api/ai/cartesia-tts",
-      "/api/ai/google-tts",
-      "/api/cortex/mobile/pairing",
-      "/sandbox",
-      "/api/cortex/proactive/audit",
-      "/api/cortex/proactive/execute",
-      "/api/cortex/gmail/live-inbox",
-      "/api/cortex/gmail/live-sent",
-      "/api/cortex/gmail/triage",
-      "/api/cortex/initiative/sense",
-      "/api/cortex/initiative/ledger/sync",
-      "/api/cortex/initiative/drain",
-      "/api/cortex/initiative/ledger",
-      "/api/cortex/initiative/ledger/approved",
-      "/api/cortex/initiative/ledger/decide",
-      "/api/cortex/initiative/ledger/executed",
-      "/api/cortex/initiative/somatic",
-      "/api/cortex/trust/policy",
-      "/api/cortex/agents/state",
-      "/api/cortex/traces",
-      "/api/cortex/replay",
-      "/api/cortex/distribution/status",
-      "/api/cortex/campaigns",
-      "/api/cortex/campaigns/metrics",
-      "/api/cortex/videos",
-      "/api/cortex/distribution/enqueue",
-      "/api/cortex/distribution/portal-action",
-      "/api/cortex/calendar/upcoming",
-      "/api/cortex/tasks/snapshot",
-      "/api/cortex/geo/watch",
-      "/api/cortex/forecast/feedback",
-      "/api/cortex/browser-shot.png",
-      "/api/cortex/agents/stream",
-      "/api/cortex/events/verify",
-      "/api/cortex/memory/recall",
-      "/api/cortex/memory/facts",
-      "/api/cortex/audit/chat/completions",
-      "/api/cortex/audit/ifixai",
-      "/api/cortex/memory/graph",
-      "/api/cortex/simulation",
-      "/api/cortex/recon",
-      "/api/cortex/counsel/clashes",
-      "/api/cortex/reel/manifest",
-      "/api/cortex/events",
-      "/api/cortex/models/health",
-      "/api/cortex/models/refresh",
-      "/api/cortex/vision/analyze",
-      "/api/cortex/vision/shot",
-      "/api/cortex/models/keyprobe",
-      "/api/cortex/breath",
-      "/api/cortex/capabilities",
-      "/api/cortex/agents/task",
-      "/api/cortex/agents/outcome",
-      "/api/cortex/agents/archive",
-      "/api/cortex/agents/memory",
-      "/api/cortex/agents/traces/search",
-      "/api/cortex/self/evidence",
-      "/api/cortex/agents/plans",
-      "/api/cortex/agents/proposals/grants",
-      "/api/cortex/agents/proposals/batch-approve",
-      "/api/cortex/agents/proposals",
-      "/api/cortex/agents/incidents/verify",
-      "/api/cortex/agents/incidents/dismiss",
-      "/api/cortex/agents/incidents/dismiss-all",
-      "/api/cortex/agents/incidents/sweep",
-      "/api/cortex/agents/incidents",
-      "/api/cortex/agents/directives/ack",
-      "/api/cortex/agents/directives/cancel",
-      "/api/cortex/agents/directives",
-      "/api/cortex/agents/rooms",
-      "/api/cortex/agents/messages",
-      "/api/cortex/agents/mesh",
-      "/api/cortex/agents/workspace",
-      "/api/cortex/agents/verifications",
-      "/api/cortex/agents/patrols",
-      "/api/cortex/agents/skills",
-      "/api/cortex/agents/learning",
-      "/api/cortex/agents/flux",
-      "/api/cortex/agents/signals",
-      "/api/cortex/agents/investigations",
-      "/api/cortex/agents/mission-control",
-      "/api/cortex/mission-control",
-      "/api/cortex/ventures/plan",
-      "/api/cortex/ventures/assets",
-      "/api/cortex/ventures/tools",
-      "/api/cortex/ventures",
-      "/api/cortex/ventures/update",
-      "/api/cortex/missions",
-      "/api/cortex/mission",
-      "/api/cortex/counsel/sessions",
-      "/api/cortex/counsel/session",
-      "/api/cortex/counsel/action",
-      "/api/cortex/tower",
-      "/api/cortex/agents/handoff",
-      "/api/cortex/agents/budget",
-      "/api/cortex/agents/spec",
-      "/api/cortex/self-model/capabilities",
-      "/api/cortex/gateways/status",
-      "/api/cortex/hermes/reputation",
-      "/api/cortex/standup/status",
-      "/api/cortex/standup/morning",
-      "/api/cortex/standup/evening",
-      "/api/cortex/standup/bid/approve",
-      "/api/cortex/agents/task/cancel",
-      "/api/cortex/agents/spawn/propose",
-      "/api/cortex/agents/routines",
-      "/api/cortex/agents/spawn/${pathSuffix}",
-      "/api/cortex/accomplishments/log",
-      "/api/cortex/discord/interactions",
-      "/api/cortex/discord/health",
-      "/api/cortex/discord/sync-commands",
-      "/api/cortex/discord/state",
-      "/api/cortex/agents/llm",
-      "/api/cortex/evals",
-      "/api/cortex/instincts"
+      "/api/cortex/tts"
     ]
   },
   "cortexSatellites": {
