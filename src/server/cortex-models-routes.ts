@@ -84,12 +84,14 @@ export function registerCortexModelsRoutes(server: any, deps: Deps): void {
         // Report routable-probed health and probation coverage separately.
         const byStatus: Record<string, number> = {};
         const byStatusProbed: Record<string, number> = {};
-        let catalogTotal = 0, catalogProbed = 0;
+        let catalogTotal = 0, catalogProbed = 0, catalogRetired = 0, catalogUnprobed = 0;
         for (const m of models) {
           byStatus[m.status] = (byStatus[m.status] ?? 0) + 1;
           if (m.source === 'catalog') {
             catalogTotal++;
+            if (m.status === 'retired') catalogRetired++;
             if (m.lastCheckAt) catalogProbed++;
+            else if (m.status === 'unknown') catalogUnprobed++;
           } else {
             byStatusProbed[m.status] = (byStatusProbed[m.status] ?? 0) + 1;
           }
@@ -99,7 +101,7 @@ export function registerCortexModelsRoutes(server: any, deps: Deps): void {
         // nested in summary. Put the routable truth in the payload headline.
         const probedTotal = models.length - catalogTotal;
         const headline = `${byStatusProbed.healthy ?? 0} healthy, ${byStatusProbed.degraded ?? 0} degraded, ${byStatusProbed.down ?? 0} down, ${byStatusProbed.unknown ?? 0} unprobed of ${probedTotal} routable models` +
-          (catalogTotal ? ` (+${catalogTotal} catalog probation: ${catalogTotal - catalogProbed} never probed — 'unknown' means unprobed, not unhealthy; do NOT count the ${models.length}-entry models array as fleet health)` : '');
+          (catalogTotal ? ` (+${catalogTotal} catalog: ${catalogRetired} retired, ${catalogUnprobed} unprobed, ${(byStatus.healthy ?? 0) - (byStatusProbed.healthy ?? 0)} promoted)` : '');
         // ── NVIDIA NIM key-pool visibility ──
         // The fleet runs up to 4 NIM keys behind one provider pool; probes
         // walk the pool in order and record which keyIndex served each
@@ -188,9 +190,8 @@ export function registerCortexModelsRoutes(server: any, deps: Deps): void {
             byStatus,
             // The fleet that can actually route today: matrix + promoted probes.
             probed: { total: probedTotal, byStatus: byStatusProbed },
-            // Catalog probation: discovered but unvetted — 'unknown' means
-            // "not yet probed", not "failed". Sentinel rotates probes through.
-            catalogProbation: { total: catalogTotal, probed: catalogProbed, unprobed: catalogTotal - catalogProbed },
+            // Catalog probation: discovered/vetted catalog models separated from routable fleet.
+            catalogProbation: { total: catalogTotal, probed: catalogProbed, retired: catalogRetired, unprobed: catalogUnprobed },
           },
           matrix: agentRuntime.matrix.snapshot(),
           history: tailModelHealthHistory(100),

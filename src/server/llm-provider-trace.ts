@@ -6,6 +6,7 @@
  */
 import path from 'path';
 import * as fsSync from 'fs';
+import { recordFleetTrace } from '../lib/cortex-agent/fleet-trace';
 
 // Provider circuit breaker — a provider that returns 429/5xx or errors gets a
 // cooldown so every request doesn't pay a dead roundtrip before failing over.
@@ -37,7 +38,7 @@ const LLM_TRACES_FILE = () => path.join(
 );
 function recordLLMTrace(rec: {
   provider?: string; model?: string; tier?: string; agentId?: string;
-  sessionId?: string; kind?: string; status?: number | string;
+  sessionId?: string; taskId?: string; kind?: string; status?: number | string;
   latencyMs?: number; tokensIn?: number; tokensOut?: number; error?: string;
   keyIndex?: number;
 }) {
@@ -53,6 +54,27 @@ function recordLLMTrace(rec: {
     } catch { }
     fsSync.appendFileSync(file, JSON.stringify({ ts: Date.now(), ...rec }) + '\n', 'utf8');
   } catch { /* tracing is best-effort — never break the request */ }
+  // Forward non-probe LLM calls onto the unified causal trace bus.
+  if (rec.kind !== 'probe') {
+    const numStatus = typeof rec.status === 'number' ? rec.status : Number(rec.status);
+    const failed = Boolean(rec.error) || rec.status === 'error' || (Number.isFinite(numStatus) && numStatus >= 400);
+    const taskId = rec.taskId || (rec.sessionId?.startsWith('task-') ? rec.sessionId : undefined);
+    recordFleetTrace({
+      domain: 'llm',
+      kind: rec.kind ? `llm.${rec.kind.replace(/\//g, '_')}` : 'llm.call',
+      severity: rec.error || (Number.isFinite(numStatus) && numStatus >= 500) ? 'error' : failed ? 'warn' : 'info',
+      agentId: rec.agentId,
+      sessionId: rec.sessionId,
+      taskId,
+      correlationId: taskId || rec.sessionId,
+      provider: rec.provider,
+      model: rec.model,
+      resource: rec.provider && rec.model ? `${rec.provider}:${rec.model}` : rec.model,
+      durationMs: rec.latencyMs,
+      summary: `${rec.provider || 'llm'}:${rec.model || '?'} → ${rec.status ?? (rec.error ? 'error' : 'ok')}${rec.latencyMs != null ? ` (${rec.latencyMs}ms)` : ''}`,
+      detail: { tier: rec.tier, status: rec.status, tokensIn: rec.tokensIn, tokensOut: rec.tokensOut, error: rec.error },
+    });
+  }
   // Daily token accumulator (ELITE_AUDIT_2026-12 Phase 2): every traced call
   // feeds the budget counter so paid-LLM burn is enforceable, not just logged.
   try {

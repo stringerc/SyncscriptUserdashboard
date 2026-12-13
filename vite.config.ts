@@ -1427,7 +1427,7 @@ function apiProxyPlugin(): Plugin {
             : JSON.stringify({ model, messages: [{ role: 'user', content: 'Reply with one word: ok' }], max_tokens: 4, temperature: 0, stream: false });
           let r: Response;
           try {
-            r = await fetch(prov.url, { method: 'POST', headers, body, signal: AbortSignal.timeout(8000) });
+            r = await fetch(prov.url, { method: 'POST', headers, body, signal: AbortSignal.timeout(5500) });
           } catch (e) {
             // A thrown fetch (timeout/reset) on one pooled key must not abort
             // the walk — later keys may still answer (e.g. step-5-preview
@@ -4763,7 +4763,12 @@ function apiProxyPlugin(): Plugin {
         first.unref?.();
         const ambientTimer = setInterval(() => { ambientTick().catch(() => { }); }, AMBIENT_TICK_MS) as any;
         ambientTimer.unref?.();
-        console.info('[ambient] proactive notice queue enabled — 10m cadence, GET /api/cortex/ambient/pending');
+        // Continuous 15m SLO monitor (local experiments + Edge cached 6h) so telemetry stays fresh.
+        const sloBoot = setTimeout(() => { runResilienceHarness({ includeEdge: false }).catch(() => { }); }, 25_000) as any;
+        sloBoot.unref?.();
+        const sloTimer = setInterval(() => { runResilienceHarness({ includeEdge: false }).catch(() => { }); }, 15 * 60_000) as any;
+        sloTimer.unref?.();
+        console.info('[ambient] proactive notice queue enabled — 10m cadence + 15m continuous SLO monitor, GET /api/cortex/ambient/pending');
       }
 
       // ── Neural Weight Keep-Warm Daemon (Unified RAM Anti-Pageout) ──

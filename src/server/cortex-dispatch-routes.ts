@@ -190,7 +190,7 @@ export function registerCortexDispatchRoutes(server: any, deps: Deps): void {
         if (req.method === 'OPTIONS') { res.writeHead(204); return res.end(); }
         if (req.method === 'GET') {
           const report = getResilienceReport();
-          return jsonRes(res, 200, { ok: true, report, stale: report ? Date.now() - report.ranAt > 26 * 3600_000 : true });
+          return jsonRes(res, 200, { ok: true, report, stale: report ? Date.now() - report.ranAt > 30 * 60_000 : true });
         }
         if (req.method === 'POST') {
           const body = JSON.parse(await readBody(req) || '{}');
@@ -198,7 +198,7 @@ export function registerCortexDispatchRoutes(server: any, deps: Deps): void {
             const report = getResilienceReport();
             return jsonRes(res, 200, { ok: true, report, ran: false, hint: 'POST {run:true} to execute the harness' });
           }
-          const report = await runResilienceHarness();
+          const report = await runResilienceHarness({ includeEdge: body?.includeEdge !== false });
           if (!report.pass) {
             attentionPending.push({
               id: `resilience-${Date.now()}`, kind: 'system',

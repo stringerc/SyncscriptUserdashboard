@@ -486,7 +486,7 @@ export const CORTEX_TOOLS = [
     type: 'function',
     function: {
       name: 'system_vitals',
-      description: 'Live measured host truth: server port/uptime, memory pressure, git branch+dirty count, latest resilience SLO report (pass count + freshness), model fleet health, and the workspace roots map. Call this BEFORE citing any system number (ports, SLOs, dirty files, memory) — never quote remembered telemetry. Also use it to locate files: check workspaceRoots paths with list_dir/read_file before claiming anything is missing.',
+      description: 'Live measured host truth: server port/uptime, memory pressure, git branch+dirty count+recent Devin/local commits+changed files, latest resilience SLO report (pass count + freshness), model fleet health, OPERATIONS/OPPORTUNITIES.json deliverable status on disk, recent cross-agent tasks, and the workspace roots map. Call this BEFORE citing any system number or claiming any file/work is missing.',
       parameters: { type: 'object', properties: {} }
     }
   },
@@ -652,21 +652,36 @@ export const CORTEX_TOOLS = [
     type: 'function',
     function: {
       name: 'cortex_agents',
-      description: 'Inspect or command the Nexus Foundry agent runtime (Model Sentinel, Scout, Librarian, Builder). Use for "what are my agents doing", agent status, or submitting a bounded research/memory/code task.',
+      description: 'Inspect or command the Nexus Foundry agent runtime (Sentinel, Scout, Librarian, Builder, Devin, Reviewer, Runner, Warden), inspect the unified cross-session changelog/task/artifact ledger, or query unified causal fleet traces.',
       parameters: {
         type: 'object',
         properties: {
           action: {
             type: 'string',
-            enum: ['status', 'task', 'open', 'propose_agent', 'approve_spawn', 'reject_spawn', 'custody_exhibits'],
-            description: 'status = fleet + model health; task = submit work (kind exhibit_packet generates the courtroom exhibit packet); open = Agents face; propose_agent = request a new ephemeral agent (needs evidence); approve_spawn/reject_spawn = decide a pending spawn proposal; custody_exhibits = generate EXHIBIT_PACKET_<DATE>/ from TRIAL_BRIEF_<DATE>.md (index, Bates PDFs, §24-9-901 affidavit, rule checklist, manifest)'
+            enum: ['status', 'ledger', 'traces', 'wishlist', 'wishlist_add', 'wishlist_update', 'custody_synthesize', 'custody_exhibits', 'task', 'open', 'propose_agent', 'approve_spawn', 'reject_spawn'],
+            description: 'status = fleet + recent tasks + commits + artifact checks; ledger = full cross-session git diff summary + task archive + Devin sessions + initiative ledger + workspace deliverables + wishlist + traceSummary; traces = query unified causal event timeline; wishlist = read WISHLIST.md ledger & acceptance criteria; wishlist_add = record a new wish; wishlist_update = update status/evidence/criteria verdict log (fulfilled blocked unless evidence verifies on disk); custody_synthesize = ingest PRETRIAL_CHECKLIST.md + GATEKEEPING_EVIDENCE_COMPILATION.md + WITNESS_EXAMINATION_OUTLINES.md + HEARING_NOTEBOOK_* + docket to emit & verify TRIAL_BRIEF_<DATE>.md with verdict log; custody_exhibits = ingest TRIAL_BRIEF_<DATE>.md verified source manifest to emit & verify EXHIBIT_PACKET_<DATE>/ (EXHIBIT_INDEX.md, Bates-stamped PDFs, §24-9-901 affidavit template, court-rule checklist, MANIFEST.json); task = submit work; open = Agents face; propose_agent / approve_spawn / reject_spawn'
           },
-          agentId: { type: 'string', description: 'sentinel | scout | librarian | builder | warden | spawn-* (required for task)' },
-          hearingDate: { type: 'string', description: 'For custody_exhibits: target hearing date ISO YYYY-MM-DD (default 2027-02-22)' },
-          workspace: { type: 'string', description: 'For custody_exhibits: workspace root (default /Users/Apple/Legal/Custody)' },
+          agentId: { type: 'string', description: 'sentinel | scout | librarian | builder | warden | spawn-* (required for task; optional filter for traces)' },
+          hearingDate: { type: 'string', description: 'For custody_synthesize/custody_exhibits: target hearing date ISO YYYY-MM-DD (default 2027-02-22)' },
+          workspace: { type: 'string', description: 'Optional workspace root path (for custody_synthesize/custody_exhibits default /Users/Apple/Legal/Custody)' },
+          outputPath: { type: 'string', description: 'Optional explicit output file path (for custody_synthesize or tasks)' },
           briefPath: { type: 'string', description: 'For custody_exhibits: explicit TRIAL_BRIEF path (default TRIAL_BRIEF_<DATE>.md in workspace)' },
           outputDir: { type: 'string', description: 'For custody_exhibits: explicit output directory (default EXHIBIT_PACKET_<DATE>/ in workspace)' },
           caseNumber: { type: 'string', description: 'For custody_exhibits: case number used in Bates prefix (default 25A05494)' },
+          wishId: { type: 'string', description: 'For wishlist_update (or wishlist_add optional id): e.g. WISH-009' },
+          wishStatement: { type: 'string', description: 'For wishlist_add: concise statement of the desired capability or fix' },
+          origin: { type: 'string', description: 'For wishlist_add: session/turn/commit origin of the wish' },
+          assignedAgent: { type: 'string', description: 'For wishlist_add / wishlist_update: owner agent (builder, sentinel, reviewer, etc.)' },
+          wishStatus: { type: 'string', enum: ['proposed', 'accepted', 'in_progress', 'verifying', 'fulfilled', 'failed', 'rejected'], description: 'For wishlist_add / wishlist_update' },
+          acceptanceCriteria: { type: 'array', description: 'For wishlist_add: string[] or [{id, text, met, evidence}] acceptance checks' },
+          criteriaUpdates: { type: 'array', description: 'For wishlist_update: [{id, met, evidence}] updates' },
+          note: { type: 'string', description: 'For wishlist_update: verdict log note explaining state transition or evidence check' },
+          domain: { type: 'string', description: 'For traces: task | lock | llm | slo | model | scheduler | tool (comma-separated allowed)' },
+          taskId: { type: 'string', description: 'For traces: filter to one task causal chain (stitched task + locks + LLM calls)' },
+          resource: { type: 'string', description: 'For traces: substring filter on lock resource, model id, or SLO component' },
+          severity: { type: 'string', description: 'For traces: info | warn | error' },
+          windowMinutes: { type: 'number', description: 'For traces: lookback window in minutes (default 60)' },
+          limit: { type: 'number', description: 'For traces: max events returned (default 80)' },
           kind: { type: 'string', description: 'Task kind, e.g. research, summarize, code_patch, lights_status, lights_set (deterministic — no LLM)' },
           title: { type: 'string', description: 'Short task title' },
           input: { type: 'object', description: 'Task input payload. Set notifyOnFinish:true when you promise the user you will monitor/report back — the runtime then emits a spoken resolution notice on ANY terminal state (passed/failed/vetoed/cancelled). High-signal tasks (gates, patrols, invariants, launches) notify automatically.' },
@@ -880,6 +895,146 @@ export const CORTEX_TOOLS = [
         properties: {
           agentId: { type: 'string', description: 'Optional agent id filter' }
         }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'cortex_proactive_initiative',
+      description: 'Inspect pending proactive proposals OR full inbox decision/execution history (accepted, executed, dismissed, snoozed), evaluate sensors, or manage deferred/tier-1 initiatives.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['list', 'history', 'evaluate', 'accept', 'snooze', 'dismiss'],
+            description: 'list/history = pending proposals + durable inbox execution ledger history; evaluate = run proactive sensors now; snooze/dismiss = defer or close'
+          },
+          id: { type: 'string', description: 'Proposal id' },
+          index: { type: 'number', description: '1-based proposal index' },
+          minutes: { type: 'number', description: 'Snooze duration in minutes' }
+        },
+        required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'runtime_wire',
+      description: 'Inspect, set, unset, kickstart LaunchAgents, or live-test non-secret operational runtime bindings (e.g. HERMES_EXECUTOR_URL, CORTEX_LORA_SERVE_URL, ports, LaunchAgent com.syncscript.*/com.cortex.*). Secret-safe: stores allowlisted non-secret config in .cortex-runtime/runtime-config.json, hydrates process.env immediately without mutating encrypted .env.local, and verifies live health + tool invocation.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['inspect', 'set', 'unset', 'kickstart_launchagent', 'run_hermes_ping'],
+            description: 'inspect = probe live local ports, .env key names (no values), and scripts/plists; set = persist non-secret allowlisted key & apply live to process.env; unset = remove persisted binding; kickstart_launchagent = launchctl kickstart/bootstrap allowlisted com.syncscript.*/com.cortex.* plist; run_hermes_ping = test /health + invoke list_tools against targetUrl or configured Hermes endpoint'
+          },
+          key: { type: 'string', description: 'Allowlisted non-secret env key (e.g. HERMES_EXECUTOR_URL, HERMES_LOCAL_PORT, CORTEX_LORA_SERVE_URL)' },
+          value: { type: 'string', description: 'Non-secret URL/port/mode value for action="set"' },
+          reason: { type: 'string', description: 'Audit reason for setting or unsetting this binding' },
+          label: { type: 'string', description: 'LaunchAgent label (must start with com.syncscript. or com.cortex.)' },
+          targetUrl: { type: 'string', description: 'Optional override URL for run_hermes_ping' },
+          tool: { type: 'string', description: 'Optional Hermes tool name for run_hermes_ping (default list_tools)' },
+          args: { type: 'object', description: 'Optional arguments passed to the Hermes tool probe' }
+        },
+        required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'formal_math',
+      description: 'Machine-checked formal math, persistent Proof-DAG MCTS search, Lean 4 LSP REPL, Lemma RAG, pre-search SymPy/Z3 falsifier, independent secondary kernel lean4lean, and #print axioms auditing.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['status', 'verify_lean', 'prove_lean', 'prove_dag', 'dag_status', 'search_lemmas', 'falsify_conjecture', 'repl_probe', 'z3_check', 'audit_repo'],
+            description: 'status = probe Lean/Batteries/SymPy/Z3/LSP; verify_lean = compile & axiom-audit; prove_lean = best-first proof search; prove_dag = persistent subgoal Proof-DAG MCTS with pre-falsification + lemma RAG + Lean LSP; dag_status = inspect saved Proof-DAGs; search_lemmas = BM25 search across Init/Std/Batteries/CortexMath lemmas; falsify_conjecture = pre-search SymPy/Z3 counterexample finder; repl_probe = incremental Lean LSP plainGoal & diagnostics; z3_check = SMT-LIBv2 Z3 solver; audit_repo = scan external Lean repo'
+          },
+          code: { type: 'string', description: 'Lean 4 source code for verify_lean or repl_probe' },
+          filePath: { type: 'string', description: 'Path to an existing .lean file for verify_lean' },
+          theoremName: { type: 'string', description: 'Target theorem/lemma identifier for verify_lean, prove_lean, or prove_dag' },
+          statement: { type: 'string', description: 'Target proposition/theorem header for prove_lean, prove_dag, or falsify_conjecture' },
+          dagId: { type: 'string', description: 'Existing or custom Proof-DAG id for prove_dag / dag_status' },
+          subgoals: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                statement: { type: 'string' },
+                seedTactic: { type: 'string' }
+              }
+            },
+            description: 'Optional helper subgoals for prove_dag lemma decomposition'
+          },
+          skeletonProof: { type: 'string', description: 'Optional top-level skeleton tactic script combining subgoals for prove_dag' },
+          imports: { type: 'array', items: { type: 'string' }, description: 'Optional Lean imports (e.g. Batteries)' },
+          helpers: { type: 'string', description: 'Optional Lean definitions/lemmas prepended before theorem' },
+          seedProofs: { type: 'array', items: { type: 'string' }, description: 'Initial candidate proof bodies for prove_lean' },
+          maxIterations: { type: 'number', description: 'Iteration budget (default 8-14)' },
+          sympyPredicate: { type: 'string', description: 'Python/SymPy boolean predicate expression for falsify_conjecture or prove_dag pre-check (e.g. "isprime(n**2 + n + 41)")' },
+          sympyVars: { type: 'array', items: { type: 'string' }, description: 'Variable names for sympyPredicate (default ["n"])' },
+          z3Smtlib: { type: 'string', description: 'Optional negated SMT-LIBv2 script for falsify_conjecture / prove_dag pre-check' },
+          query: { type: 'string', description: 'Search query for search_lemmas' },
+          sourceLib: { type: 'string', description: 'Optional library filter for search_lemmas: Init | Std | Batteries | CortexMath' },
+          forceRebuild: { type: 'boolean', description: 'Force rebuild of .cortex-runtime/lean-index.json' },
+          limit: { type: 'number', description: 'Result limit for search_lemmas' },
+          line: { type: 'number', description: '0-based cursor line for repl_probe' },
+          character: { type: 'number', description: '0-based cursor column for repl_probe' },
+          docKey: { type: 'string', description: 'In-memory LSP document key for repl_probe' },
+          allowCustomAxioms: { type: 'boolean', description: 'Default false — reject any custom axiom declarations' },
+          secondaryKernelCheck: { type: 'boolean', description: 'Default true — run independent lean4lean kernel replay on verified module' },
+          saveAsModule: { type: 'string', description: 'Optional module name under CortexMath.Verified to save proof if verified' },
+          saveOnSuccess: { type: 'boolean', description: 'Persist proved theorem into CortexMath.Verified' },
+          useLlm: { type: 'boolean', description: 'Default true — invoke Cortex reason-tier LLM tactic repair when built-in tactics need more steps' },
+          smtlib: { type: 'string', description: 'SMT-LIBv2 script for action="z3_check"' },
+          rootPath: { type: 'string', description: 'External Lean repository directory for action="audit_repo"' },
+          maxFiles: { type: 'number', description: 'Max .lean files scanned in audit_repo (default 80)' },
+          minInt: { type: 'number', description: 'Min integer range for falsify_conjecture (default 0)' },
+          maxInt: { type: 'number', description: 'Max integer range for falsify_conjecture (default 80)' },
+          timeoutMs: { type: 'number', description: 'Timeout in ms' }
+        },
+        required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'harness2',
+      description: 'Google-research/harness2 recursive agent harnessing engine: Propose–Probe–Compose (INV vs DOM -> AGG -> blind/oracle select) across the 8 editable harness layers (systemPrompt, guardrails, memory, skills, toolGuidance, scripts, subagents, plugins) and persistent Improvement Library.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: {
+            type: 'string',
+            enum: ['status', 'inspect_harness', 'run_ppc', 'list_library', 'search_library', 'apply_patch', 'reset_harness', 'list_runs'],
+            description: 'status = active version, library stats & last run; inspect_harness = view 8-component active harness; run_ppc = run Propose–Probe–Compose recursive optimization; list_library/search_library = browse/search Improvement Library; apply_patch/reset_harness = update or reset scoped harness overlay; list_runs = recent PPC runs'
+          },
+          task: { type: 'string', description: 'Target task prompt/problem for run_ppc' },
+          taskId: { type: 'string', description: 'Optional task identifier slug for Improvement Library storage' },
+          domain: { type: 'string', description: 'Domain namespace (e.g. "formal_math", "coding", "research", "general")' },
+          mode: { type: 'string', enum: ['parallel', 'sequential'], description: 'Recursion mode: parallel (breadth) or sequential (depth)' },
+          k: { type: 'number', description: 'Recursion budget (1..4, default 1)' },
+          oracle: { type: 'string', enum: ['contrastive', 'lean4', 'z3', 'custom'], description: 'Evaluation oracle: label-free contrastive judge, deterministic Lean 4, or Z3 SMT' },
+          leanStatement: { type: 'string', description: 'Lean 4 target statement when oracle="lean4"' },
+          leanImports: { type: 'array', items: { type: 'string' }, description: 'Lean imports when oracle="lean4"' },
+          z3Smtlib: { type: 'string', description: 'Optional SMT-LIBv2 check when oracle="z3"' },
+          adoptIntoLibrary: { type: 'boolean', description: 'Persist adopted refinement into Improvement Library (default true)' },
+          applyWinnerToActive: { type: 'boolean', description: 'Promote winning harness overlay into active domain harness (default true)' },
+          syncSkillsToCortex: { type: 'boolean', description: 'Sync synthesized harness skills into Cortex learned-skills (default false)' },
+          query: { type: 'string', description: 'Search query for search_library' },
+          limit: { type: 'number', description: 'Max results for search_library / list_runs' },
+          patch: { type: 'object', description: 'Sparse 8-component HarnessPatch for apply_patch' }
+        },
+        required: ['action']
       }
     }
   }
