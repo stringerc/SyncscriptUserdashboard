@@ -36,6 +36,7 @@ import {
   resolveArtifactPath,
   str,
   verifyArtifactOnDisk,
+  type ArtifactCheckEntry,
 } from './workers-shared';
 // Local copies of the custody-synthesizer constants (kept inline so this module
 // does not depend on uncommitted sibling work).
@@ -90,7 +91,7 @@ export interface ExhibitPacketResult {
   artifactVerification: {
     declared: number;
     verified: number;
-    failures: Array<{ path: string; via: string; verdict: string }>;
+    failures: ArtifactCheckEntry[];
     allVerified: boolean;
     checkedAt: number;
   };
@@ -568,20 +569,20 @@ export async function generateExhibitPacket(opts: ExhibitPacketOptions = {}): Pr
   }
 
   // Artifact verification: every declared output must exist on disk; PDFs must parse.
-  const failures: Array<{ path: string; via: string; verdict: string }> = [];
+  const failures: ArtifactCheckEntry[] = [];
   let verified = 0;
   for (const f of filesToWrite) {
     const abs = path.join(outputDir, f.rel);
     const disk = verifyArtifactOnDisk(abs, 'step:write_file', startMs);
     if (disk.verdict !== 'verified') {
-      failures.push({ path: abs, via: 'exhibit-packet', verdict: disk.verdict });
+      failures.push({ path: abs, via: 'exhibit-packet', verdict: disk.verdict, bytes: disk.bytes });
       continue;
     }
     if (f.rel.endsWith('.pdf')) {
       try {
         await PDFDocument.load(fs.readFileSync(abs));
       } catch {
-        failures.push({ path: abs, via: 'exhibit-packet:pdf-parse', verdict: 'invalid-pdf' });
+        failures.push({ path: abs, via: 'exhibit-packet:pdf-parse', verdict: 'invalid-pdf', bytes: disk.bytes });
         continue;
       }
     }
