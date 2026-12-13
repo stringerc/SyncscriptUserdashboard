@@ -33,7 +33,8 @@ export const SEED_MATRIX: Record<RouteTier, ModelCandidate[]> = {
     { provider: 'groq-fast', model: 'openai/gpt-oss-20b' },
     { provider: 'groq-oss', model: 'openai/gpt-oss-120b' },
     { provider: 'nvidia-nim', model: 'nvidia/nemotron-3.5-lightning-30b-a3b' },
-    { provider: 'nvidia-nim', model: 'nvidia/nemotron-3.5-bolt-e4b' },
+    // nvidia/nemotron-3.5-bolt-e4b removed (Dec 13): probe http 400 on every
+    // attempt — model id does not exist on NIM. Not in any catalog.
     // Billing-dead candidates removed (Nov 26): openrouter llama-3.3-70b
     // (402 — account overdrawn, no top-up planned), deepseek-chat (402),
     // gpt-4o-mini (OPENAI_DIRECT_API_KEY unset). Re-add only with funding.
