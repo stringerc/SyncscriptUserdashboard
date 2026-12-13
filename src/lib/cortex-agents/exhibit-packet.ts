@@ -119,6 +119,23 @@ function slugifyFilename(name: string): string {
     .slice(0, 60) || 'exhibit';
 }
 
+/** pdf-lib standard fonts are WinAnsi-only — fold common Unicode to ASCII. */
+function toWinAnsi(s: string): string {
+  return s
+    .replace(/→/g, '->')
+    .replace(/←/g, '<-')
+    .replace(/—/g, '--')
+    .replace(/–/g, '-')
+    .replace(/§/g, 'Sec. ')
+    .replace(/¶/g, 'Para. ')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/…/g, '...')
+    .replace(/•/g, '*')
+    .replace(/ /g, ' ')
+    .replace(/[^\x20-\x7E\n\t]/g, '?');
+}
+
 function wrapLine(line: string, width: number): string[] {
   if (line.length <= width) return [line];
   const out: string[] = [];
@@ -170,7 +187,7 @@ interface PdfLayout {
 function layoutTextPages(text: string): PdfLayout {
   const logical: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
-    for (const w of wrapLine(raw === '' ? ' ' : raw, CHARS_PER_LINE)) logical.push(w);
+    for (const w of wrapLine(toWinAnsi(raw === '' ? ' ' : raw), CHARS_PER_LINE)) logical.push(w);
   }
   const pageTexts: string[][] = [];
   for (let i = 0; i < logical.length; i += LINES_PER_PAGE) {
@@ -193,7 +210,7 @@ async function renderExhibitPdf(opts: {
   content: string;
 }): Promise<Buffer> {
   const doc = await PDFDocument.create();
-  doc.setTitle(`${opts.exhibitId} — ${opts.title}`);
+  doc.setTitle(toWinAnsi(`${opts.exhibitId} - ${opts.title}`));
   doc.setAuthor('Cortex exhibit-packet generator');
   doc.setCreator('cortex-agents/exhibit-packet');
   doc.setProducer('cortex-agents/exhibit-packet');
@@ -210,16 +227,16 @@ async function renderExhibitPdf(opts: {
     let y = PAGE_H - MARGIN;
 
     if (p === 0) {
-      page.drawText(`${opts.exhibitId} — ${opts.title}`, { x: MARGIN, y, size: 13, font, color: rgb(0, 0, 0) });
+      page.drawText(toWinAnsi(`${opts.exhibitId} — ${opts.title}`), { x: MARGIN, y, size: 13, font, color: rgb(0, 0, 0) });
       y -= 18;
       const prov = [
         `Source: ${opts.relPath}`,
         `SHA-256: ${opts.sha256}`,
         `Bytes: ${opts.bytes} | Packet: ${opts.packetId}`,
-        `Custody: Custody workspace (curated verified corpus) | Redactions: none applied — counsel review required`,
+        `Custody: Custody workspace (curated verified corpus) | Redactions: none applied - counsel review required`,
       ];
       for (const line of prov) {
-        page.drawText(line, { x: MARGIN, y, size: 7.5, font: mono, color: rgb(0.2, 0.2, 0.2) });
+        page.drawText(toWinAnsi(line), { x: MARGIN, y, size: 7.5, font: mono, color: rgb(0.2, 0.2, 0.2) });
         y -= 11;
       }
       y -= 8;
