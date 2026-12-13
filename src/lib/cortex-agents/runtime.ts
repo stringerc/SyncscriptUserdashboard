@@ -26,7 +26,8 @@ import { extractTaskResources, findTaskConflicts, conflictAdvisoryBlock, type Ta
 import { recordLockEvent } from './resource-locks';
 import { fleetFocusSnapshot, planTaskDispatch } from './fleet-scheduler';
 import { recordResonanceOutcome } from './resonance-controller';
-import { isDeepWorkTask } from './workers-shared';
+import { recordFleetTrace } from '../cortex-agent/fleet-trace';
+import { isDeepWorkTask, verifyArtifactOnDisk, resolveArtifactPath, ArtifactVerificationError, type ArtifactVerificationSummary } from './workers-shared';
 import { noteHandoffOutcome, noteScheduleDeferral, noteTaskCompleted, noteTaskStarted, observeProtectCycle } from './fleet-outcomes';
 import { listHandoffProposals, markHandoffExecuted, recordHandoffOutcome, resolveHandoffProposal, scanHandoffOpportunities, type HandoffAgentView, type HandoffTaskView, type HandoffWorld } from './fleet-handoff';
 import { isValidVenture, listVentures } from '../cortex-ventures';
@@ -661,6 +662,12 @@ export class AgentRuntime {
     this.queues.get(agentId)!.push(task);
     this.setStatus(agentId, 'idle');
     this.emit({ type: 'task.transition', task: { ...task }, at: Date.now() });
+    try {
+      recordFleetTrace({
+        domain: 'task', kind: 'task.queued', agentId, taskId: task.id,
+        summary: `[${agentId}] ${kind} queued — ${title.slice(0, 80)}`,
+      });
+    } catch { /* telemetry must never break submit */ }
     this.persist();
     this.pump(agentId);
     return { ok: true, task };
@@ -1012,6 +1019,16 @@ export class AgentRuntime {
       }
     }
     this.emit({ type: 'task.transition', task: { ...task }, at: Date.now() });
+    // Fleet causal trace: every lifecycle transition lands on the unified
+    // backbone so queryFleetTraces can reconstruct task chains.
+    try {
+      recordFleetTrace({
+        domain: 'task', kind: `task.${status}`, agentId: task.agentId, taskId: task.id,
+        severity: status === 'failed' || status === 'vetoed' ? 'warn' : 'info',
+        durationMs: task.telemetry?.durationMs,
+        summary: `[${task.agentId}] ${task.kind} ${status} — ${task.title.slice(0, 80)}`,
+      });
+    } catch { /* telemetry must never break transition */ }
     if (status === 'completed') {
       // ── Pillar 3: Proactive Voice Resonance ──
       // Emit ambient completion notice so Cortex's proactive voice client announces completed background work
@@ -1267,6 +1284,46 @@ export class AgentRuntime {
             // verification; the verdict returns via agent message.
             extractVerifyRequests(agentId, text);
           } catch { /* best-effort */ }
+          // Runtime-level fail-closed artifact gate (defense-in-depth):
+          // worker-level verification can be bypassed by custom or
+          // ephemeral handlers, so the runtime re-checks declared outputs
+          // itself. A task that names outputPath — or returns verified:
+          // false / an outputPath that isn't on disk — fails, never
+          // completes. Workers that self-verify (artifactVerification.
+          // allVerified) are trusted; their evidence is already on disk.
+          const resObj = (result && typeof result === 'object' ? result : {}) as Record<string, any>;
+          const selfVerified = resObj.artifactVerification?.allVerified === true;
+          if (!selfVerified) {
+            const declared = String((task.input as any)?.outputPath || resObj.outputPath || resObj.path || '').trim();
+            const ws = String((task.input as any)?.workspace || '');
+            const failures: { path: string; via: string; verdict: string; bytes: number }[] = [];
+            if (declared) {
+              const abs = resolveArtifactPath(declared, ws || undefined);
+              try {
+                if (fs.statSync(abs).isDirectory()) { /* dir deliverable — existence is the check */ }
+                else {
+                  const chk = verifyArtifactOnDisk(abs, 'input.outputPath', task.startedAt ?? task.createdAt);
+                  if (chk.verdict !== 'verified') failures.push({ path: abs, via: 'input.outputPath', verdict: chk.verdict, bytes: chk.bytes });
+                }
+              } catch {
+                failures.push({ path: abs, via: 'input.outputPath', verdict: 'missing', bytes: 0 });
+              }
+            }
+            if (resObj.verified === false && !failures.length) {
+              failures.push({ path: declared || '(result)', via: 'result.verified', verdict: 'unverified', bytes: 0 });
+            }
+            if (failures.length) {
+              const av: ArtifactVerificationSummary = {
+                declared: Math.max(1, failures.length), verified: 0, failures,
+                allVerified: false, checkedAt: Date.now(),
+              };
+              throw new ArtifactVerificationError(
+                `artifact_verification_failed: ${failures[0].path.split('/').pop()}=${failures[0].verdict}`,
+                av,
+                { runtimeGate: true },
+              );
+            }
+          }
           noteTaskCompleted(isDeepWorkTask(task));
           this.transition(task, 'completed', { result, progress: task.progress ?? 1 });
           this.noteHandoffTerminal(task, true);
@@ -1276,7 +1333,13 @@ export class AgentRuntime {
           if (ac.signal.aborted || task.status === 'cancelled') return;
           const msg = String(err?.message || err).slice(0, 300);
           if (task.telemetry) task.telemetry.failureClass = classifyFailure(msg);
-          this.transition(task, 'failed', { error: msg });
+          // ArtifactVerificationError carries its evidence summary — attach
+          // it to the failed result so callers/tests can inspect verdicts.
+          const av = (err as any)?.artifactVerification as ArtifactVerificationSummary | undefined;
+          this.transition(task, 'failed', {
+            error: msg,
+            ...(av ? { result: { artifactVerification: av, ...((err as any)?.details || {}) } } : {}),
+          });
           this.noteHandoffTerminal(task, false);
           this.setStatus(agentId, 'error');
           this.maybeRetry(task, msg);
