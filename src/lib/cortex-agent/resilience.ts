@@ -107,6 +107,31 @@ async function experimentVetoRaces(): Promise<{ slos: SloResult[]; detail: Recor
     outcomes.windowExpiryFires = fired === 1;
   }
 
+
+  // Steady-state latency sampling: the functional races above each
+  // contribute one cold sample (first-call fs/stat costs, GC). The SLO
+  // contract is decision latency under normal operation, so warm each
+  // op once then take N timed samples — p99 over n≈50 is a real tail,
+  // not max-of-4. Same pattern as experimentAdjudication (warm + 50x).
+  const TIMED_N = 12;
+  for (let i = 0; i < TIMED_N; i++) {
+    let id = armVeto({ agentId: 'resilience-test', kind: 'patrol', title: `latency-v ${i}`, reason: 'test', windowMs: 5_000, fire: () => {} });
+    let t0 = performance.now();
+    vetoLibet(id, 'harness');
+    lat.veto.push(performance.now() - t0);
+
+    id = armVeto({ agentId: 'resilience-test', kind: 'patrol', title: `latency-a ${i}`, reason: 'test', windowMs: 5_000, fire: () => {} });
+    t0 = performance.now();
+    amendLibet(id, { title: 'latency amend' }, 'harness');
+    lat.amend.push(performance.now() - t0);
+    t0 = performance.now();
+    holdLibet(id, 1_000, 'harness');
+    lat.hold.push(performance.now() - t0);
+    t0 = performance.now();
+    releaseLibet(id, 'harness');
+    lat.release.push(performance.now() - t0);
+  }
+
   const all = [...lat.veto, ...lat.amend, ...lat.hold, ...lat.release];
   const p99 = pct(all, 99);
   return {
