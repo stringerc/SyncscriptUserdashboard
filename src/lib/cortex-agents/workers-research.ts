@@ -347,10 +347,11 @@ export const sentinelWorker: WorkerHandler = async (ctx) => {
   if (kind === 'counsel_position') {
     return runCounselPosition(ctx, 'sentinel', 'EECOM — compute/power & model-health counsel');
   }
-  if (kind === 'catalog_scan') {
-    // Sentinel's autonomous loop already scans; this is a manual pulse.
+  if (kind === 'catalog_scan' || kind === 'rehabilitate_fleet') {
+    const rt = getAgentRuntime();
+    const res = await rt.refreshCatalogs();
     ctx.progress(1);
-    return { scanned: true, note: 'Sentinel autonomous loop owns continuous scanning; this was a manual pulse.' };
+    return { scanned: true, ...res };
   }
   if (kind === 'probe_model') {
     const model = str(ctx.task.input.model);

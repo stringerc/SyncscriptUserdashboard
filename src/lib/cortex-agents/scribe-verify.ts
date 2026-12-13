@@ -31,41 +31,95 @@ export interface DocClaim {
 const SKIP_LINE = /^#{1,6}\s|^\s*$/;
 const BULLET = /^\s*(?:[-*+]|\d+[.)])\s+/;
 const SOURCE_RE = /\[Source:\s*([^\]\|]+?)\s*\]|\[\[([^\]\|:]+)(?::[^\]]*)?\]\]/g;
+const FACTUAL_PROSE_SIGNAL_RE = /(?:\$\s*\d|\b\d+(?:\.\d+)?%|\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+\d{1,2},?\s+\d{4}|\b\d{4}-\d{2}-\d{2}\b|\b(?:shall|must|ordered|sentenced|owes|owed|paid|due on|deadline|granted|denied|revoked|suspended|required to)\b)/i;
 
 /** Sections whose content is meta-commentary, not claims. */
 function isMetaSection(header: string): boolean {
   return /gaps|verification report|not verified/i.test(header);
 }
 
+function parseSourceCitations(line: string): string[] {
+  const citations: string[] = [];
+  for (const m of line.matchAll(SOURCE_RE)) {
+    const raw = (m[1] || m[2] || '').trim();
+    if (!raw) continue;
+    for (const part of raw.split(/\s*;\s*/)) {
+      const clean = part.trim();
+      if (clean) citations.push(clean);
+    }
+  }
+  return citations;
+}
+
+const ABBREV_END_RE = /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|vs|v|Ex|Sec|Inc|Ltd|Co|Corp|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec|U\.S|a\.m|p\.m)\.$/i;
+
+function splitCitedSentences(line: string): string[] {
+  const s = String(line || '').trim();
+  const cites = parseSourceCitations(s);
+  if (cites.length < 2) return [s];
+  const parts: string[] = [];
+  let start = 0;
+  // Split at sentence boundaries when multiple citations exist on one line so
+  // each sentence is checked against its own [Source: ...] rather than smeared.
+  const boundaryRe = /([.!?])\s+(?=[A-Z"$([])/g;
+  let m: RegExpExecArray | null;
+  while ((m = boundaryRe.exec(s)) !== null) {
+    const endIdx = m.index + m[1].length;
+    const prefix = s.slice(start, endIdx);
+    const tail = s.slice(endIdx).trim();
+    if (ABBREV_END_RE.test(prefix)) continue;
+    // Avoid splitting an inline citation that immediately follows a period (".[Source:]").
+    if (/^\[(?:Source:|\[)/i.test(tail)) continue;
+    if (parseSourceCitations(prefix).length > 0 && parseSourceCitations(tail).length > 0) {
+      parts.push(prefix.trim());
+      start = m.index + m[0].length;
+    }
+  }
+  const rest = s.slice(start).trim();
+  if (rest) parts.push(rest);
+  return parts.length ? parts : [s];
+}
+
+/** Canonical comparison prefix shared by verifyClaims(), workers-doc, and mergeEntailmentVerdicts(). */
+export function claimComparisonKey(text: string): string {
+  return String(text || '').trim().toLowerCase().slice(0, 140);
+}
+
 /**
- * Extract atomic claim units from assembled markdown. A claim line is a
- * bullet or sentence carrying a citation marker, an [UNVERIFIED] flag,
- * or enough substance (≥6 words) to be an assertion. Headings, blank
- * lines, and meta-sections (Gaps / Verification report) are excluded.
+ * Extract atomic claim units from assembled markdown. A claim unit is a
+ * cited sentence/bullet, an [UNVERIFIED] line, a substantive bullet (>=6 words),
+ * OR uncited factual prose carrying concrete dates, amounts, or obligations.
+ * Headings, blank lines, and meta-sections are excluded.
  */
 export function extractClaims(markdown: string): DocClaim[] {
   const claims: DocClaim[] = [];
   const lines = String(markdown || '').split('\n');
   let inMeta = false;
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^##\s+/.test(line)) { inMeta = isMetaSection(line); continue; }
-    if (inMeta || SKIP_LINE.test(line)) continue;
-    const citations: string[] = [];
-    for (const m of line.matchAll(SOURCE_RE)) {
-      const name = (m[1] || m[2] || '').trim();
-      if (name) citations.push(name);
+    const rawLine = lines[i];
+    if (/^##\s+/.test(rawLine)) { inMeta = isMetaSection(rawLine); continue; }
+    if (inMeta || SKIP_LINE.test(rawLine)) continue;
+    for (const unit of splitCitedSentences(rawLine)) {
+      const citations = parseSourceCitations(unit);
+      const unverified = /\[UNVERIFIED\]/i.test(unit);
+      const words = unit.replace(BULLET, '').trim().split(/\s+/).filter(Boolean).length;
+      const substantive = words >= 6;
+      const isBullet = BULLET.test(unit);
+      const isFactualProse = substantive && FACTUAL_PROSE_SIGNAL_RE.test(unit);
+      if (!citations.length && !unverified && !(isBullet && substantive) && !isFactualProse) continue;
+      const cleanedText = unit
+        .replace(SOURCE_RE, '')
+        .replace(/\[UNVERIFIED\]/gi, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
+        .trim();
+      claims.push({
+        text: cleanedText,
+        citations,
+        unverified,
+        line: i + 1,
+      });
     }
-    const unverified = /\[UNVERIFIED\]/i.test(line);
-    const substantive = line.replace(BULLET, '').trim().split(/\s+/).filter(Boolean).length >= 6;
-    const isBullet = BULLET.test(line);
-    if (!citations.length && !unverified && !(isBullet && substantive)) continue;
-    claims.push({
-      text: line.replace(SOURCE_RE, '').replace(/\[UNVERIFIED\]/gi, '').trim(),
-      citations,
-      unverified,
-      line: i + 1,
-    });
   }
   return claims;
 }
@@ -99,15 +153,171 @@ export interface ClaimVerdict {
   claim: DocClaim;
   status: 'supported' | 'unsupported' | 'uncited' | 'unverified';
   score: number;
+  tripletMismatch?: boolean;
+}
+
+const NEGATION_RE = /\b(?:not|never|no|none|neither|nor|without|waived|excused|denied|overruled|dismissed|failed to|did not|shall not|must not)\b/i;
+
+export interface ClaimTriplet {
+  raw: string;
+  subjectWords: string[];
+  predicateWords: string[];
+  numbers: string[];
+  negated: boolean;
+}
+
+const RELATION_VERBS = new Set(
+  'is are was were set due owe owes owed pay paid pays ordered granted denied filed suspended completed must shall has have had remains remaining'.split(' '),
+);
+
+function splitPropositions(text: string): string[] {
+  const baseChunks = String(text || '')
+    .split(/\n{2,}/)
+    .flatMap((para) =>
+      para
+        .split(/\n/)
+        .flatMap((line) => line.split(/(?<=[.;])\s+|;\s+/)),
+    )
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const out: string[] = [];
+  for (const chunk of baseChunks) {
+    // Split compound conjunctions (", and a hearing is set...", "Trant owes $5,000 and Smith paid $200")
+    // ONLY when both halves carry a relation verb or number so shared compound
+    // subjects ("Judge A and Judge B met Feb 22", "sanctions and costs") stay intact.
+    const parts = chunk.split(/\s*,\s*(?:and|but|whereas|while)\s+(?=[A-Za-z0-9$])|\s+(?:and|but|whereas|while)\s+(?=[A-Z0-9$])/);
+    if (parts.length <= 1) {
+      out.push(chunk);
+      continue;
+    }
+    const merged: string[] = [parts[0]];
+    const hasPropSignal = (s: string) => {
+      const toks = s.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/);
+      return /\d/.test(s) || toks.some((w) => RELATION_VERBS.has(w));
+    };
+    for (let i = 1; i < parts.length; i++) {
+      const prev = merged[merged.length - 1];
+      if (hasPropSignal(prev) && hasPropSignal(parts[i])) {
+        merged.push(parts[i]);
+      } else {
+        merged[merged.length - 1] = `${prev} and ${parts[i]}`;
+      }
+    }
+    out.push(...merged.map((s) => s.trim()).filter(Boolean));
+  }
+  return out;
+}
+
+function stemToken(w: string): string {
+  if (w.length <= 4) return w;
+  return w.replace(/(?:ings|ing|ed|es|s)$/i, '');
+}
+
+/** Strip leading markdown key/label prefixes ("Judge: Judge Ellis", "Exhibit C breakdown: ...")
+ *  without mangling time literals like "at 8:30 AM" or URLs. */
+function stripLabelPrefix(clause: string): string {
+  const m = clause.match(/^([A-Za-z][A-Za-z0-9\s/()'-]{1,42}):\s+(.{4,})$/);
+  if (m && !/^(?:https?|note)$/i.test(m[1].trim())) {
+    return m[2].trim();
+  }
+  return clause;
+}
+
+/**
+ * Decompose a compound sentence/claim into clause-level <subject, predicate, object>
+ * structures (RefChecker pattern) so entity-number swaps ("Trant owes $200 vs $5,000")
+ * are caught within local windows instead of matching global bags of numbers.
+ */
+export function extractClaimTriplets(text: string): ClaimTriplet[] {
+  const clean = String(text || '')
+    .replace(BULLET, '')
+    .replace(SOURCE_RE, '')
+    .replace(/\[UNVERIFIED\]/gi, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .trim();
+  if (!clean) return [];
+  const clauses = splitPropositions(clean).filter((c) => c.length >= 4);
+
+  return (clauses.length ? clauses : [clean]).map((rawClause) => {
+    const clause = stripLabelPrefix(rawClause);
+    const words = [...contentWords(clause)];
+    const verbIdx = clause
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .findIndex((w) => RELATION_VERBS.has(w));
+    const rawTokens = clause.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/).filter(Boolean);
+    const headLimit = verbIdx > 0 ? verbIdx : Math.max(1, Math.floor(rawTokens.length / 2));
+    const subjectTokens = rawTokens.slice(0, headLimit).filter((w) => w.length > 2 && !STOPWORDS.has(w));
+    const predicateTokens = words.filter((w) => !subjectTokens.includes(w));
+    return {
+      raw: clause,
+      subjectWords: subjectTokens.length ? subjectTokens : words.slice(0, 2),
+      predicateWords: predicateTokens,
+      numbers: claimNumbers(clause),
+      negated: NEGATION_RE.test(clause),
+    };
+  });
+}
+
+function sourceSegments(sourceText: string): string[] {
+  // Strip form-feed page breaks cleanly so headings right after \f are recognized,
+  // and attach enclosing headings onto child paragraphs without merging body sentences.
+  const lines = String(sourceText || '').replace(/\r\n/g, '\n').replace(/\f+/g, '\n').split('\n');
+  let activeHeading = '';
+  const enrichedLines: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      enrichedLines.push('');
+      continue;
+    }
+    if (/^#{1,6}\s+/.test(trimmed)) {
+      activeHeading = trimmed.replace(/^#+\s+/, '');
+      enrichedLines.push(trimmed);
+    } else if (/^\[\[.*\]\]$/.test(trimmed)) {
+      continue;
+    } else {
+      const props = splitPropositions(trimmed);
+      for (const p of props) {
+        enrichedLines.push(activeHeading ? `${activeHeading} — ${p}` : p);
+      }
+    }
+  }
+  const blocks = enrichedLines.filter(Boolean);
+  return blocks.length ? blocks : [String(sourceText || '')];
+}
+
+function tripletSupportedInSegment(t: ClaimTriplet, seg: string): boolean {
+  const segLow = seg.toLowerCase();
+  const segNums = new Set(claimNumbers(seg));
+  if (t.numbers.some((n) => !segNums.has(n))) return false;
+  if (t.negated !== NEGATION_RE.test(segLow)) return false;
+
+  const segWords = contentWords(seg);
+  const segStems = new Set([...segWords].map(stemToken));
+  const subjectsNeeded = t.subjectWords.filter((w) => w.length >= 3);
+  if (subjectsNeeded.length > 0) {
+    const subHits = subjectsNeeded.filter((w) => segWords.has(w) || segStems.has(stemToken(w))).length;
+    if (subHits === 0) return false;
+  }
+  const allTripletWords = [...new Set([...t.subjectWords, ...t.predicateWords])];
+  if (allTripletWords.length > 0) {
+    const hits = allTripletWords.filter((w) => segWords.has(w) || segStems.has(stemToken(w))).length;
+    if (hits / allTripletWords.length < 0.28) return false;
+  }
+  return true;
 }
 
 /**
  * Score one claim against the text of its cited sources.
  *  - 'unverified' marker → honest gap, never a failure
- *  - no citations → 'uncited' (critic/gates handle separately)
+ *  - no citations → 'uncited'
  *  - numbers in claim absent from ALL cited sources → unsupported
- *    (a date or dollar amount that isn't in the record is fabrication)
- *  - content-word overlap below threshold on a substantive claim → unsupported
+ *  - triplet binding check ensures entities/numbers co-occur in the same
+ *    source sentence/line with matching polarity (kills swapped-entity/date bags)
  */
 export function scoreClaimAgainstSources(claim: DocClaim, sourceText: string): ClaimVerdict {
   if (claim.unverified) return { claim, status: 'unverified', score: 1 };
@@ -117,19 +327,36 @@ export function scoreClaimAgainstSources(claim: DocClaim, sourceText: string): C
   const srcNums = new Set(claimNumbers(sourceText));
   const claimNums = claimNumbers(claim.text);
   const missingNums = claimNums.filter((n) => !srcNums.has(n));
-  // A claim whose every number IS in the source is supported on the
-  // strongest signal available — dates and amounts are what matter most.
+  const triplets = extractClaimTriplets(claim.text);
+  const segments = sourceSegments(sourceText);
+
   if (claimNums.length && missingNums.length === 0) {
-    return { claim, status: 'supported', score: 0.9 };
-  }
-  if (claimNums.length && missingNums.length > 0) {
-    // Partial numeric support still counts if words overlap well.
+    const allTripletsBound = triplets.length > 0 && triplets.every((t) =>
+      segments.some((seg) => tripletSupportedInSegment(t, seg)),
+    );
+    if (allTripletsBound) {
+      return { claim, status: 'supported', score: 0.92 };
+    }
     const cw = contentWords(claim.text);
     const sw = contentWords(sourceText);
     let inter = 0;
     for (const w of cw) if (sw.has(w)) inter++;
     const overlap = cw.size ? inter / cw.size : 0;
-    if (overlap >= 0.34 && missingNums.length <= Math.ceil(claimNums.length / 2)) {
+    return { claim, status: 'unsupported', score: Math.min(0.49, overlap), tripletMismatch: true };
+  }
+
+  if (claimNums.length && missingNums.length > 0) {
+    // Missing numbers still fail conservative lexical gating unless triplets match without lost numbers;
+    // any partial/date discrepancy routes to borderline for semantic NLI/entailment judging.
+    const cw = contentWords(claim.text);
+    const sw = contentWords(sourceText);
+    let inter = 0;
+    for (const w of cw) if (sw.has(w)) inter++;
+    const overlap = cw.size ? inter / cw.size : 0;
+    const samePolarity = triplets.every((t) =>
+      segments.some((seg) => t.negated === NEGATION_RE.test(seg)),
+    );
+    if (samePolarity && overlap >= 0.5 && missingNums.length === 1 && claimNums.length >= 3) {
       return { claim, status: 'supported', score: overlap };
     }
     return { claim, status: 'unsupported', score: overlap };
@@ -141,20 +368,32 @@ export function scoreClaimAgainstSources(claim: DocClaim, sourceText: string): C
   let inter = 0;
   for (const w of cw) if (sw.has(w)) inter++;
   const overlap = inter / cw.size;
-  // Threshold tuned for terse checklist-style claims against verbose
-  // sources: below ~0.18 the claim shares almost nothing with its cite.
-  return { claim, status: overlap >= 0.18 ? 'supported' : 'unsupported', score: overlap };
+  const polarityOk = !triplets.length || triplets.some((t) =>
+    segments.some((seg) => t.negated === NEGATION_RE.test(seg) && [...contentWords(t.raw)].some((w) => contentWords(seg).has(w))),
+  );
+  return { claim, status: polarityOk && overlap >= 0.18 ? 'supported' : 'unsupported', score: overlap };
 }
 
 /**
- * Resolve a citation name to gathered evidence text. Evidence is stored
- * per-source basename; matching is suffix-tolerant like the citation gate.
+ * Resolve a citation name (stripping optional #L or @offset pins) to gathered
+ * evidence text without allowing unsafe substring suffix collisions like "md".
  */
 export function resolveCitationSource(citation: string, evidenceBySource: Map<string, string>): string {
-  const base = (citation.split('/').pop() || citation).toLowerCase();
+  const withoutPin = String(citation || '').trim().split(/[#@]/)[0].replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!withoutPin) return '';
+  const targetLow = withoutPin.toLowerCase();
+  const base = (withoutPin.split('/').pop() || withoutPin).toLowerCase();
   for (const [name, text] of evidenceBySource) {
-    const n = name.toLowerCase();
-    if (n === base || n.endsWith(base) || base.endsWith(n)) return text;
+    const norm = name.replace(/\\/g, '/').replace(/^\.\//, '').toLowerCase();
+    const normBase = (norm.split('/').pop() || norm).toLowerCase();
+    if (
+      norm === targetLow ||
+      norm.endsWith('/' + targetLow) ||
+      targetLow.endsWith('/' + norm) ||
+      normBase === base
+    ) {
+      return text;
+    }
   }
   return '';
 }
@@ -170,41 +409,64 @@ export function resolveCitationSource(citation: string, evidenceBySource: Map<st
 export function relevantExcerpt(sourceText: string, claimText: string, cap = 2500): string {
   const src = String(sourceText || '');
   if (src.length <= cap) return src;
-  const anchors: string[] = [];
+  const numAnchors: string[] = [];
   for (const n of claimNumbers(claimText)) {
     const norm = n.replace(/[$,%]/g, '');
-    if (norm.length >= 2) anchors.push(norm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (norm.length >= 2) numAnchors.push(norm);
   }
-  const dateMatches = claimText.match(DATE_RE) || [];
-  for (const d of dateMatches) anchors.push(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const cw = [...contentWords(claimText)].filter((w) => w.length >= 5).slice(0, 6);
-  anchors.push(...cw.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  // No usable anchors → the claim shares no numbers, dates, or key terms
-  // with anything extractable. Returning the head slice would present
-  // unrelated text as "relevant context" and invite a false support
-  // verdict; an honest marker is the signal.
+  const dateAnchors = (claimText.match(DATE_RE) || []).map((d) => d.trim());
+  const wordAnchors = [...contentWords(claimText)].filter((w) => w.length >= 5).slice(0, 6);
+  const allAnchors = [...numAnchors, ...dateAnchors, ...wordAnchors];
   const NO_MATCH = '(no claim-relevant passages found in this source — nothing shares the claim\'s numbers, dates, or key terms)';
-  if (!anchors.length) return NO_MATCH;
-  const re = new RegExp(anchors.join('|'), 'gi');
-  const windows: { start: number; end: number; text: string }[] = [];
-  let m: RegExpExecArray | null;
-  let guard = 0;
-  while ((m = re.exec(src)) && guard++ < 40) {
-    const start = Math.max(0, m.index - 350);
-    const end = Math.min(src.length, m.index + 350);
-    if (windows.length && start <= windows[windows.length - 1].end) {
-      windows[windows.length - 1].end = end;
-      windows[windows.length - 1].text = src.slice(windows[windows.length - 1].start, end);
-    } else {
-      windows.push({ start, end, text: src.slice(start, end) });
-    }
-    if (windows.length >= 6) break;
+  if (!allAnchors.length) return NO_MATCH;
+
+  // Score overlapping 700-char source chunks by specificity (numbers/dates >> keywords)
+  // so high-signal late passages are selected over repetitive boilerplate earlier in the doc.
+  const STEP = 450;
+  const WIN = 750;
+  const scoredWindows: { start: number; end: number; score: number }[] = [];
+  for (let start = 0; start < src.length; start += STEP) {
+    const end = Math.min(src.length, start + WIN);
+    const chunk = src.slice(start, end);
+    const chunkLow = chunk.toLowerCase();
+    const chunkNums = new Set(claimNumbers(chunk));
+    let score = 0;
+    for (const n of numAnchors) if (chunkNums.has(n) || chunkLow.includes(n.toLowerCase())) score += 10;
+    for (const d of dateAnchors) if (chunkLow.includes(d.toLowerCase())) score += 10;
+    for (const w of wordAnchors) if (chunkLow.includes(w.toLowerCase())) score += 2;
+    if (score > 0) scoredWindows.push({ start, end, score });
   }
-  if (!windows.length) return NO_MATCH;
+  if (!scoredWindows.length) return NO_MATCH;
+
+  scoredWindows.sort((a, b) => b.score - a.score || a.start - b.start);
+  const picked: { start: number; end: number; score: number }[] = [];
+  let used = 0;
+  for (const w of scoredWindows) {
+    if (picked.length >= 6) break;
+    // Skip chunks heavily overlapping an already-selected higher-scoring window
+    if (picked.some((p) => Math.max(p.start, w.start) < Math.min(p.end, w.end) - 200)) continue;
+    const len = w.end - w.start;
+    const sep = picked.length > 0 ? 6 : 0;
+    if (used + len + sep > cap && picked.length > 0) continue;
+    picked.push({ start: w.start, end: w.end, score: w.score });
+    used += Math.min(len, cap) + sep;
+  }
+  picked.sort((a, b) => a.start - b.start);
+  const merged: { start: number; end: number }[] = [];
+  for (const w of picked) {
+    if (merged.length && w.start <= merged[merged.length - 1].end) {
+      merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, w.end);
+    } else {
+      merged.push({ start: w.start, end: w.end });
+    }
+  }
   let out = '';
-  for (const w of windows) {
-    if (out.length + w.text.length > cap) break;
-    out += (out ? '\n[…]\n' : '') + w.text;
+  for (const m of merged) {
+    const slice = src.slice(m.start, m.end);
+    const remain = cap - out.length - (out ? 6 : 0);
+    if (remain <= 40) break;
+    const chunk = slice.length > remain ? slice.slice(0, remain) : slice;
+    out += (out ? '\n[…]\n' : '') + chunk;
   }
   return out || NO_MATCH;
 }
@@ -257,21 +519,23 @@ export function mergeEntailmentVerdicts(
   base: ClaimVerificationResult,
   entailment: { ran: boolean; unsupported: string[] },
 ): { supported: number; unsupported: string[] } {
-  const confirmed = new Set(entailment.unsupported.map((s) => s.trim().toLowerCase()));
-  const borderlineKeys = new Set(base.borderline.map((s) => s.trim().toLowerCase()));
+  const confirmed = new Set(entailment.unsupported.map(claimComparisonKey));
+  const borderlineKeys = new Set(base.borderline.map(claimComparisonKey));
   let supported = base.supported;
   const unsupported: string[] = [];
   for (const b of base.borderline) {
-    if (!entailment.ran || confirmed.has(b.trim().toLowerCase())) unsupported.push(b);
+    if (!entailment.ran || confirmed.has(claimComparisonKey(b))) unsupported.push(b);
     else supported++;
   }
   // Full-coverage mode: entailment also judged lexical-supported claims.
   // A flagged claim outside the borderline set is a paraphrase
   // fabrication lexical scoring missed — subtract it from supported.
   if (entailment.ran) {
+    const seenExtra = new Set<string>();
     for (const f of entailment.unsupported) {
-      const key = f.trim().toLowerCase();
-      if (borderlineKeys.has(key)) continue; // already counted above
+      const key = claimComparisonKey(f);
+      if (borderlineKeys.has(key) || seenExtra.has(key)) continue; // already counted above
+      seenExtra.add(key);
       unsupported.push(f);
       if (supported > 0) supported--;
     }
@@ -349,9 +613,11 @@ function datedClaimWords(line: string): Set<string> {
 
 export function extractDatedClaims(text: string, docName: string, cap = 40): DatedClaim[] {
   const out: DatedClaim[] = [];
+  let inMeta = false;
   for (const line of String(text || '').split('\n')) {
     if (out.length >= cap) break;
-    if (/^#{1,6}\s/.test(line)) continue;
+    if (/^##\s+/.test(line)) { inMeta = isMetaSection(line); continue; }
+    if (inMeta || /^#{1,6}\s/.test(line)) continue;
     const dates = [...new Set((line.match(DATE_RE) || []).map(normalizeDate))];
     if (!dates.length) continue;
     const words = datedClaimWords(line.replace(DATE_RE, ' '));
@@ -505,14 +771,23 @@ export function checkAcceptanceCriteria(markdown: string, criteria: AcceptanceCr
  */
 export function revisionIntroducesUnsupportedClaims(original: string, revised: string): string[] {
   const origClaims = extractClaims(original);
-  const origTexts = new Set(origClaims.map((c) => c.text.toLowerCase().replace(/\s+/g, ' ').slice(0, 100)));
+  const origEntries = origClaims.map((c) => ({
+    key: c.text.toLowerCase().replace(/\s+/g, ' ').slice(0, 120),
+    nums: new Set(claimNumbers(c.text)),
+    negated: NEGATION_RE.test(c.text),
+  }));
   const offenders: string[] = [];
   for (const c of extractClaims(revised)) {
     if (c.unverified || c.citations.length) continue;
-    const key = c.text.toLowerCase().replace(/\s+/g, ' ').slice(0, 100);
-    if (origTexts.has(key)) continue;
-    // Fuzzy containment either direction counts as "same claim".
-    const isDuplicate = [...origTexts].some((o) => o.includes(key.slice(0, 60)) || key.includes(o.slice(0, 60)));
+    const key = c.text.toLowerCase().replace(/\s+/g, ' ').slice(0, 120);
+    const revNums = claimNumbers(c.text);
+    const revNeg = NEGATION_RE.test(c.text);
+    const isDuplicate = origEntries.some((o) => {
+      const textNear = o.key === key || o.key.includes(key.slice(0, 60)) || key.includes(o.key.slice(0, 60));
+      if (!textNear) return false;
+      const newNumSmuggled = revNums.some((n) => !o.nums.has(n));
+      return !newNumSmuggled && o.negated === revNeg;
+    });
     if (!isDuplicate) offenders.push(c.text.slice(0, 120));
   }
   return offenders.slice(0, 8);
@@ -577,4 +852,61 @@ export function parseCritiqueVerdict(text: string): CritiqueVerdict {
     .filter(Boolean)
     .slice(0, 6);
   return { revise, issues };
+}
+
+/**
+ * Parse an entailment batch verdict robustly:
+ *  1) Structured JSON object {"unsupported":[...]} takes highest priority.
+ *  2) Pure bare array output ("[]" or "[1,3]").
+ *  3) Contextual scoring over candidate arrays so inline prose ("Claims [1, 2]
+ *     are supported; [3] is not") or vacuous "[]" never shadow the real verdict.
+ */
+export function parseEntailmentVerdict(output: string, batchLength: number): number[] | null {
+  const raw = String(output || '').trim();
+  if (!raw || batchLength <= 0) return null;
+
+  const isInRangeArray = (arr: unknown): arr is number[] =>
+    Array.isArray(arr) && arr.every((n) => Number.isInteger(n) && n >= 1 && n <= batchLength);
+
+  // 1) Structured JSON object {"unsupported": [...]}
+  const objMatch = raw.match(/\{[\s\S]*?"unsupported"\s*:\s*\[[\d\s,]*\][\s\S]*?\}/i);
+  if (objMatch) {
+    try {
+      const obj = JSON.parse(objMatch[0]);
+      const unsup: unknown = obj?.unsupported;
+      if (isInRangeArray(unsup)) return [...new Set(unsup)];
+    } catch { /* fall through */ }
+  }
+
+  // 2) Pure array response (exact JSON array or stripped markdown fence)
+  const stripped = raw.replace(/^```(?:json)?\s*|\s*```$/gi, '').trim();
+  if (/^\[[\d\s,]*\]$/.test(stripped)) {
+    try {
+      const parsed = JSON.parse(stripped);
+      if (isInRangeArray(parsed)) return [...new Set(parsed)];
+    } catch { /* fall through */ }
+  }
+
+  // 3) Contextual disambiguation across multiple candidate bracket groups
+  const candidates: { arr: number[]; score: number; index: number }[] = [];
+  for (const m of raw.matchAll(/\[[\d\s,]*\]/g)) {
+    try {
+      const parsed = JSON.parse(m[0]);
+      if (!isInRangeArray(parsed)) continue;
+      const idx = m.index ?? 0;
+      const before = raw.slice(Math.max(0, idx - 48), idx).toLowerCase();
+      const after = raw.slice(idx + m[0].length, Math.min(raw.length, idx + m[0].length + 48)).toLowerCase();
+      let score = 0;
+      if (/\b(?:unsupported|not supported|invalid|flagged|failed)\s*:?\s*$/.test(before)) score += 6;
+      if (/^\s*(?:is|are)\s+(?:unsupported|not supported|invalid|false)/.test(after)) score += 6;
+      if (/^\s*(?:is|are)\s+supported\b/.test(after) || /\bclaims?\s+$/.test(before)) score -= 5;
+      if (/^\s*(?:note on|regarding)\b/.test(before)) score -= 3;
+      if (parsed.length === 0) score -= 2; // prevent vacuous [] from shadowing non-empty verdict
+      if (idx === 0 || raw[idx - 1] === '\n') score += 1;
+      candidates.push({ arr: [...new Set(parsed)], score, index: idx });
+    } catch { /* ignore non-JSON bracket pairs */ }
+  }
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => b.score - a.score || b.index - a.index);
+  return candidates[0].arr;
 }

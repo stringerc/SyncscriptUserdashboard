@@ -45,7 +45,7 @@ import { runCounselPosition } from './counsel-position';
 import { getCortexProactiveInitiative } from '../cortex-proactive-initiative';
 import { relevantRules, rulesBlock } from './rules';
 import { recallCortexMemory } from '../cortex-memory';
-import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, readStepLockKeys, effectiveTaskLockPriority, isDeepWorkTask, taskLockPriority, type TaskSpec } from './workers-shared';
+import { BASE, toolExecute, str, retryNote, expandTaskSpec, designBlock, specBlock, ENGINEERING_DISCIPLINE, verifyArtifactOnDisk, verifyArtifactContent, writeStepLockKeys, readStepLockKeys, effectiveTaskLockPriority, isDeepWorkTask, taskLockPriority, ArtifactVerificationError, resolveArtifactPath, extractShellWriteTargets, collectExpectedArtifacts, verifyExpectedArtifacts, type TaskSpec, type ArtifactCheckEntry, type ArtifactVerificationSummary } from './workers-shared';
 import { acquireResourceLocks, acquireSharedResourceLocks, releaseResourceLock, releaseSharedResourceLock, startLockHeartbeat } from './resource-locks';
 import { devinWorker, antigravityWorker, claudecodeWorker, openclawWorker, hermesWorker } from './workers-bridges';
 import { blastLane, TIER2_RE, type BlastLane } from './blast-lane';
@@ -54,6 +54,7 @@ import { registerFleetIntent, noteFleetIntentPaths, clearFleetIntent, startFleet
 import { trainerEvalWorker, idleReflectWorker } from './workers-trainer';
 import { sentinelWorker, scoutWorker, librarianWorker, verifyGateWorker } from './workers-research';
 import { docAssemblyWorker } from './workers-doc';
+import { custodySynthesizeWorker } from './custody-synthesizer';
 import { exhibitPacketWorker } from './exhibit-packet';
 import {
   formatNumberedMaterial,
@@ -78,6 +79,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
   // verify. Builder's one-shot plan can't carry document-sized write_file
   // args, so document tasks route to the scribe pipeline instead.
   if (ctx.task.kind === 'doc' || ctx.task.kind === 'assemble') return docAssemblyWorker(ctx);
+  if (ctx.task.kind === 'custody_synthesize' || ctx.task.kind === 'trial_brief') return custodySynthesizeWorker(ctx);
   if (ctx.task.kind === 'exhibit_packet') return exhibitPacketWorker(ctx);
   const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
   if (!instruction) throw new Error('builder requires input.instruction');
@@ -114,7 +116,7 @@ const builderWorker: WorkerHandler = async (ctx) => {
   const planMessages = [
     {
       role: 'system',
-      content: `You are BUILDER, Cortex's engineering operative. Given a coding task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, mcp_list, mcp_call, computer_exec, computer_screenshot, computer_status. Prefer read/search before write. If the task needs anything destructive or external (deploy, push, rm -rf, purchases, messages to people), output {"veto": true, "reason": "..."} instead — those become user proposals, never silent execution. Output ONLY the JSON array.${mcpPromptBlock()}${computerPromptBlock()}${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with governance):\n${distilledRules}` : ''}${memoryCtx ? `\n\n${memoryCtx}` : ''}${ENGINEERING_DISCIPLINE}`,
+      content: `You are BUILDER, Cortex's engineering operative. Given a coding task, output a JSON array of steps, each {"tool": "<name>", "args": {...}, "why": "..."}. Allowed tools: read_file, write_file, edit_file, list_dir, run_command, search_code, mcp_list, mcp_call, computer_exec, computer_screenshot, computer_status, runtime_wire, formal_math, harness2. Prefer read/search before write. For service endpoint/port/LaunchAgent wiring (e.g. HERMES_EXECUTOR_URL, CORTEX_LORA_SERVE_URL, com.syncscript.*), use runtime_wire (inspect -> set -> kickstart_launchagent -> run_hermes_ping) instead of mutating encrypted .env.local directly. For Lean 4 proof checks, Proof-DAG search, Lemma RAG, or SymPy/Z3 falsification, use formal_math. For recursive prompt/skill/harness Propose–Probe–Compose optimization, use harness2. If the task needs anything destructive or external (deploy, push, rm -rf, purchases, messages to people), output {"veto": true, "reason": "..."} instead — those become user proposals, never silent execution. Output ONLY the JSON array.${mcpPromptBlock()}${computerPromptBlock()}${distilledRules ? `\n\nDISTILLED RULES (constraints learned from accepted agent outcomes — follow unless they conflict with governance):\n${distilledRules}` : ''}${memoryCtx ? `\n\n${memoryCtx}` : ''}${ENGINEERING_DISCIPLINE}`,
     },
     { role: 'user', content: instruction + specBlock(spec) + designBlock() + retryNote(ctx.task.input) + memoryBlock(priorMissions) + fleetMemoryBlock(fleetFindings) + fleetIntentPulseBlock({ taskId: ctx.task.id, keywords: intentKw }) },
   ];
@@ -134,8 +136,8 @@ const builderWorker: WorkerHandler = async (ctx) => {
     planText = await ctx.llm({
       tier: 'reason', maxTokens: 700,
       messages: [...planMessages,
-        { role: 'assistant', content: planText.slice(0, 1500) },
-        { role: 'user', content: 'That was not a valid JSON array of steps. Output ONLY the JSON array now — no prose, no markdown fences.' }],
+      { role: 'assistant', content: planText.slice(0, 1500) },
+      { role: 'user', content: 'That was not a valid JSON array of steps. Output ONLY the JSON array now — no prose, no markdown fences.' }],
     });
     steps = tryParse(planText);
   }
@@ -157,12 +159,9 @@ const builderWorker: WorkerHandler = async (ctx) => {
 
   const results: any[] = [];
   const lanes: Record<BlastLane, number> = { contained: 0, reversible: 0, hard: 0 };
-  const executedWrites: { tool: string; path: string }[] = [];
+  const attemptedWrites: Array<{ path: string; via: string }> = [];
   const wsRoot = str(ctx.task.input.workspace) || process.cwd();
-  const resolveOut = (p: string) => {
-    const expanded = p.startsWith('~/') ? path.join(process.env.HOME || wsRoot, p.slice(2)) : p;
-    return path.isAbsolute(expanded) ? expanded : path.resolve(wsRoot, expanded);
-  };
+  const resolveOut = (p: string) => resolveArtifactPath(p, wsRoot);
   let i = 0;
   const lockRetried = new Set<number>();
   for (let si = 0; si < Math.min(steps.length, 8); si++) {
@@ -235,9 +234,13 @@ const builderWorker: WorkerHandler = async (ctx) => {
     try {
       const out = await toolExecute(tool, args, 45_000, ctx.telemetry);
       results.push({ step: i, tool, lane, ok: out.ok !== false, output: JSON.stringify(out).slice(0, 800) });
-      if (out.ok !== false && (tool === 'write_file' || tool === 'edit_file')) {
+      if (tool === 'write_file' || tool === 'edit_file' || tool === 'patch_file') {
         const p = String((args as any).path || (args as any).file || '');
-        if (p) executedWrites.push({ tool, path: p });
+        if (p) attemptedWrites.push({ path: p, via: `step:${tool}` });
+      } else if (tool === 'run_command') {
+        for (const target of extractShellWriteTargets(String((args as any).command || (args as any).cmd || ''), wsRoot)) {
+          attemptedWrites.push({ path: target, via: 'step:run_command' });
+        }
       }
     } finally {
       stopHeartbeat?.();
@@ -250,54 +253,13 @@ const builderWorker: WorkerHandler = async (ctx) => {
 
   // ── Artifact self-verification ──
   // "completed" must mean "the artifact exists and is valid", not "the
-  // model said so" — the pretrial-checklist failure was exactly this gap:
-  // steps ran, task reported done, file never landed. Verify every path
-  // the plan claimed to write, plus outputs the instruction names, plus
-  // structured outputPath/files inputs. Deterministic fs checks only.
-  const expectedOutputs: { path: string; via: string }[] = [];
-  const seenOut = new Set<string>();
-  const addExpected = (raw: string, via: string) => {
-    const p = resolveOut(raw);
-    if (!seenOut.has(p)) { seenOut.add(p); expectedOutputs.push({ path: p, via }); }
-  };
-  for (const w of executedWrites) addExpected(w.path, `step:${w.tool}`);
-  for (const key of ['outputPath', 'output', 'file', 'path'] as const) {
-    const v = str(ctx.task.input[key]);
-    if (v && /\.(md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|csv|html)$/i.test(v)) addExpected(v, `input.${key}`);
-  }
-  if (Array.isArray(ctx.task.input.files)) {
-    for (const f of ctx.task.input.files.map(String).slice(0, 8)) {
-      if (/\.(md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|csv|html)$/i.test(f)) addExpected(f, 'input.files');
-    }
-  }
-  // Instruction-declared outputs: a write-verb near a filename means the
-  // task promised an artifact. If no write step produced it, that's the
-  // silent-failure mode — flag it even though nothing claimed to write.
-  const DECLARE_RE = /\b(?:write|create|save|produce|generate|output|deliver|update|modify|append|edit)\b[^.\n]{0,100}?((?:~?\/)?(?:[\w.\-]+\/)*[\w.\-]+\.(?:md|markdown|txt|json|ya?ml|ts|tsx|js|jsx|py|sh|csv|html))\b/gi;
-  let dm: RegExpExecArray | null;
-  while ((dm = DECLARE_RE.exec(instruction)) !== null) {
-    addExpected(dm[1], 'instruction');
-    if (expectedOutputs.length >= 12) break;
-  }
-
-  const artifactChecks: { path: string; via: string; verdict: string; bytes: number; note?: string }[] = [];
-  for (const exp of expectedOutputs.slice(0, 12)) {
-    const { verdict, bytes } = verifyArtifactOnDisk(exp.path, exp.via, taskStartMs);
-    artifactChecks.push({ path: exp.path, via: exp.via, verdict, bytes });
-  }
-  // Content pass — a file that exists can still be a placeholder, a
-  // repeated-line stub, or syntax-broken code. Only structurally verified
-  // artifacts get this deep; failures here are real failures.
-  for (const c of artifactChecks) {
-    if (c.verdict !== 'verified') continue;
-    const cc = verifyArtifactContent(c.path, instruction);
-    if (cc.verdict !== 'verified') {
-      c.verdict = cc.verdict;
-      c.note = cc.note;
-    } else if (cc.note) {
-      c.note = cc.note;
-    }
-  }
+  // model said so" — verify every attempted write, structured input output,
+  // shell redirect target, and instruction-declared deliverable on disk.
+  const expectedOutputs = collectExpectedArtifacts(
+    { kind: ctx.task.kind, title: ctx.task.title, input: ctx.task.input },
+    attemptedWrites,
+  );
+  const { checks: artifactChecks } = verifyExpectedArtifacts(expectedOutputs, taskStartMs, instruction);
   // Semantic pass — deterministic checks can't judge whether the artifact
   // actually satisfies the instruction. One bounded fast-tier judgment per
   // text artifact (cap 4); fail-open: LLM/parse errors degrade to a note,
@@ -331,24 +293,34 @@ const builderWorker: WorkerHandler = async (ctx) => {
       c.note = c.note ? `${c.note}; semantic-check-unavailable` : 'semantic-check-unavailable';
     }
   }
-  const artifactFailures = artifactChecks.filter((c) => c.verdict !== 'verified');
+  const artifactFailures: ArtifactCheckEntry[] = artifactChecks.filter((c) => c.verdict !== 'verified');
   const failed = results.filter((r) => r.vetoed || r.ok === false);
+  const requireArtifact = ctx.task.input.requireArtifact === true;
+  const missingRequiredArtifact = requireArtifact && artifactChecks.length === 0;
   // Record the outcome — own journal + fleet findings — so the next task
   // (any agent) inherits what this one learned instead of starting cold.
   const avSummary = artifactChecks.length
     ? `${artifactChecks.length - artifactFailures.length}/${artifactChecks.length} artifacts verified`
-    : 'no artifacts declared';
+    : (missingRequiredArtifact ? 'required artifact missing (0 written)' : 'no artifacts declared');
   const outcomeNote = [
     avSummary,
     artifactFailures[0] ? `first failure: ${path.basename(artifactFailures[0].path)}=${artifactFailures[0].verdict}` : '',
     failed.length ? `${failed.length} step failure(s)` : '',
   ].filter(Boolean).join('; ').slice(0, 300);
-  const missionSatisfied = failed.length === 0 && artifactFailures.length === 0;
+  const missionSatisfied = failed.length === 0 && artifactFailures.length === 0 && !missingRequiredArtifact;
+  const artifactVerification: ArtifactVerificationSummary = {
+    declared: artifactChecks.length,
+    verified: artifactChecks.length - artifactFailures.length,
+    failures: artifactFailures,
+    allVerified: !missingRequiredArtifact && artifactChecks.length > 0 && artifactFailures.length === 0,
+    semanticJudged,
+    checkedAt: Date.now(),
+  };
   appendAgentMemory('builder', {
     ts: Date.now(),
     instruction: instruction.slice(0, 300),
     satisfied: missionSatisfied,
-    failedSteps: failed.length + artifactFailures.length,
+    failedSteps: failed.length + artifactFailures.length + (missingRequiredArtifact ? 1 : 0),
     note: outcomeNote || undefined,
   });
   appendFleetMemory({
@@ -357,30 +329,34 @@ const builderWorker: WorkerHandler = async (ctx) => {
     kind: ctx.task.kind || 'build',
     instruction: instruction.slice(0, 300),
     satisfied: missionSatisfied,
-    failedSteps: failed.length + artifactFailures.length,
+    failedSteps: failed.length + artifactFailures.length + (missingRequiredArtifact ? 1 : 0),
     note: outcomeNote || undefined,
   });
   ctx.progress(1);
   endIntent();
-  return {
+  const payload = {
     instruction,
     spec: spec ?? undefined,
     stepsExecuted: results.length,
     lanes,
     results,
-    partial: failed.length > 0 || artifactFailures.length > 0,
+    partial: failed.length > 0 || artifactFailures.length > 0 || missingRequiredArtifact,
     failedSteps: failed.length,
     // Honest verification status: the spec names the check; whether it ran
     // is reported, never assumed.
     verification: spec?.verification ? { required: spec.verification, ran: results.some((r) => /test|typecheck|lint|verify|check/i.test(String(r.tool))) } : undefined,
-    artifactVerification: {
-      declared: artifactChecks.length,
-      verified: artifactChecks.length - artifactFailures.length,
-      failures: artifactFailures,
-      allVerified: artifactChecks.length > 0 && artifactFailures.length === 0,
-      semanticJudged,
-    },
+    artifactVerification,
   };
+  // Fail-closed gate: never allow builder to report 'completed' when any
+  // declared/written artifact fails verification or requireArtifact has 0 outputs.
+  if (artifactFailures.length > 0 || missingRequiredArtifact) {
+    const first = artifactFailures[0];
+    const reason = missingRequiredArtifact
+      ? 'artifact_verification_failed: requireArtifact=true but 0 artifacts declared or written'
+      : `artifact_verification_failed: ${artifactFailures.length}/${artifactChecks.length} failed (${path.basename(first.path)}=${first.verdict})`;
+    throw new ArtifactVerificationError(reason, artifactVerification, payload);
+  }
+  return payload;
 };
 
 // ── Reviewer: read-only code critic ───────────────────────────────
@@ -511,7 +487,7 @@ const runnerWorker: WorkerHandler = async (ctx) => {
     ctx.progress(0.8);
     const stdout = String((out as any)?.stdout || '');
     let parsed: any = null;
-    try { parsed = JSON.parse(stdout.slice(stdout.indexOf('CALENDAR_CREATE:') + 17).trim()); } catch {}
+    try { parsed = JSON.parse(stdout.slice(stdout.indexOf('CALENDAR_CREATE:') + 17).trim()); } catch { }
     const ok = parsed ? Object.values(parsed).every((r: any) => r?.ok) : out?.ok === true;
     ctx.progress(1);
 
@@ -533,7 +509,7 @@ const runnerWorker: WorkerHandler = async (ctx) => {
           });
           fs.writeFileSync(feedPath, JSON.stringify({ events: events.slice(-100) }));
         }
-      } catch {}
+      } catch { }
       try {
         const lifeId = String(ctx.task.input.lifeEventId || '');
         if (lifeId) {
@@ -542,7 +518,7 @@ const runnerWorker: WorkerHandler = async (ctx) => {
           const le = (ledger.events || []).find((e: any) => e.id === lifeId);
           if (le) { le.status = 'added'; le.updatedAt = Date.now(); fs.writeFileSync(lf, JSON.stringify(ledger, null, 1)); }
         }
-      } catch {}
+      } catch { }
     }
 
     return {
@@ -592,8 +568,89 @@ const runnerWorker: WorkerHandler = async (ctx) => {
         mkdirSync(dir, { recursive: true });
         appendFileSync(join(dir, 'commitment-nudges.jsonl'), JSON.stringify({ ts: Date.now(), commitmentId: cid, to, text: text.slice(0, 200), taskId: ctx.task.id }) + '\n');
       }
-    } catch {}
+    } catch { }
     return { sent: true, to, chat: chat.name || chat.identifier || String(chat.id), text: text.slice(0, 200) };
+  }
+
+  // formal_dag / falsify_conjecture — persistent Proof-DAG MCTS with SymPy/Z3 falsifier + Lemma RAG + Lean LSP.
+  if (kind === 'formal_dag' || kind === 'falsify_conjecture') {
+    const { runProofDagSearch, falsifyConjecture } = await import('../cortex-agent/proof-dag');
+    if (kind === 'falsify_conjecture') {
+      ctx.progress(0.3);
+      const fal = await falsifyConjecture({
+        statement: str(ctx.task.input.statement || ctx.task.input.instruction || ctx.task.title) || undefined,
+        z3Smtlib: str(ctx.task.input.z3Smtlib) || undefined,
+        sympyPredicate: str(ctx.task.input.sympyPredicate) || undefined,
+        vars: Array.isArray(ctx.task.input.vars) ? ctx.task.input.vars.map(String) : undefined,
+        minInt: ctx.task.input.minInt != null ? Number(ctx.task.input.minInt) : undefined,
+        maxInt: ctx.task.input.maxInt != null ? Number(ctx.task.input.maxInt) : undefined,
+      });
+      ctx.progress(1);
+      return fal;
+    }
+    const statement = str(ctx.task.input.statement || ctx.task.input.instruction || ctx.task.title);
+    if (!statement && !ctx.task.input.dagId) throw new Error('formal_dag requires input.statement or input.dagId');
+    ctx.progress(0.2);
+    const dagRes = await runProofDagSearch({
+      statement,
+      theoremName: str(ctx.task.input.theoremName) || `cortex_dag_${ctx.task.id.slice(-6)}`,
+      dagId: str(ctx.task.input.dagId) || undefined,
+      imports: Array.isArray(ctx.task.input.imports) ? ctx.task.input.imports.map(String) : undefined,
+      helpers: str(ctx.task.input.helpers) || undefined,
+      subgoals: Array.isArray(ctx.task.input.subgoals) ? (ctx.task.input.subgoals as any) : undefined,
+      skeletonProof: str(ctx.task.input.skeletonProof) || undefined,
+      maxIterations: Math.max(2, Math.min(30, Number(ctx.task.input.maxIterations) || 12)),
+      z3Smtlib: str(ctx.task.input.z3Smtlib) || undefined,
+      sympyPredicate: str(ctx.task.input.sympyPredicate) || undefined,
+      sympyVars: Array.isArray(ctx.task.input.sympyVars) ? ctx.task.input.sympyVars.map(String) : undefined,
+      useLlm: ctx.task.input.useLlm !== false,
+      saveOnSuccess: ctx.task.input.saveOnSuccess !== false,
+      secondaryKernelCheck: ctx.task.input.secondaryKernelCheck !== false,
+      llmComplete: (messages, maxTokens) => ctx.llm({ tier: 'reason', maxTokens, messages }),
+    });
+    ctx.progress(1);
+    return dagRes;
+  }
+
+  // formal_prove / lean_search / z3_check — iterative machine-checked math & formal proof search.
+  if (kind === 'formal_prove' || kind === 'lean_search' || kind === 'z3_check') {
+    const { createProverLlmStep, proveLeanTheorem, verifyWithZ3 } = await import('../cortex-agent/formal-math');
+    if (kind === 'z3_check') {
+      const smtlib = str(ctx.task.input.smtlib || ctx.task.input.instruction || ctx.task.title);
+      ctx.progress(0.3);
+      const z3Res = await verifyWithZ3({
+        smtlib,
+        timeoutMs: Number(ctx.task.input.timeoutMs) || 20_000,
+      });
+      ctx.progress(1);
+      return z3Res;
+    }
+    const statement = str(ctx.task.input.statement || ctx.task.input.instruction || ctx.task.title);
+    if (!statement) throw new Error(`${kind} requires input.statement or input.instruction`);
+    const theoremName = str(ctx.task.input.theoremName) || `cortex_thm_${ctx.task.id.slice(-6)}`;
+    const maxIterations = Math.max(2, Math.min(16, Number(ctx.task.input.maxIterations) || 10));
+    const imports = Array.isArray(ctx.task.input.imports) ? ctx.task.input.imports.map(String) : undefined;
+    const helpers = str(ctx.task.input.helpers) || undefined;
+    const seedProofs = Array.isArray(ctx.task.input.seedProofs) ? ctx.task.input.seedProofs.map(String) : undefined;
+    ctx.progress(0.15);
+
+    const searchRes = await proveLeanTheorem({
+      statement,
+      theoremName,
+      imports,
+      helpers,
+      seedProofs,
+      maxIterations,
+      saveOnSuccess: ctx.task.input.saveOnSuccess !== false,
+      secondaryKernelCheck: ctx.task.input.secondaryKernelCheck !== false,
+      llmStep: createProverLlmStep({
+        helpers,
+        onIteration: (iteration) => ctx.progress(Math.min(0.9, 0.15 + 0.75 * (iteration / maxIterations))),
+        complete: (messages, maxTokens) => ctx.llm({ tier: 'reason', maxTokens, messages }),
+      }),
+    });
+    ctx.progress(1);
+    return searchRes;
   }
 
   const command = str(ctx.task.input.command || ctx.task.input.cmd);
@@ -970,7 +1027,7 @@ const forecasterWorker = (runtime: AgentRuntime): WorkerHandler => async (ctx) =
           const wf = path.join(process.cwd(), '.cortex-runtime', 'watch-zones.json');
           const w = JSON.parse(fs.readFileSync(wf, 'utf8'));
           if (Array.isArray(w?.zones)) zones = w.zones.map(String).filter(Boolean);
-        } catch {}
+        } catch { }
       }
       if (!zones.length) return null;
       try {
@@ -999,7 +1056,7 @@ const forecasterWorker = (runtime: AgentRuntime): WorkerHandler => async (ctx) =
           const geom = h?.geometry;
           const rings = geom?.type === 'Polygon' ? [geom.coordinates?.[0]]
             : geom?.type === 'MultiPolygon' ? (geom.coordinates || []).map((p: any) => p?.[0])
-            : [];
+              : [];
           const ring = rings.find((r: any) => Array.isArray(r) && r.length > 2);
           if (!ring) continue;
           let sx = 0, sy = 0, n = 0;
@@ -1091,22 +1148,22 @@ const forecasterWorker = (runtime: AgentRuntime): WorkerHandler => async (ctx) =
     try {
       const passport = (sharedCtxBundle || sharedFldBundle)
         ? (incomingPassport.fresh && incomingPassport.passport
-            ? forwardContextPassport({
-                parent: incomingPassport.passport,
-                toAgent: r.handoff.agent,
-                contextBundle: sharedCtxBundle,
-                fieldBundle: sharedFldBundle,
-                needs: passportNeeds,
-                fieldNeeds: passportFieldNeeds,
-              })
-            : createContextPassport({
-                fromAgent: 'forecaster',
-                toAgent: r.handoff.agent,
-                contextBundle: sharedCtxBundle,
-                fieldBundle: sharedFldBundle,
-                needs: passportNeeds,
-                fieldNeeds: passportFieldNeeds,
-              }))
+          ? forwardContextPassport({
+            parent: incomingPassport.passport,
+            toAgent: r.handoff.agent,
+            contextBundle: sharedCtxBundle,
+            fieldBundle: sharedFldBundle,
+            needs: passportNeeds,
+            fieldNeeds: passportFieldNeeds,
+          })
+          : createContextPassport({
+            fromAgent: 'forecaster',
+            toAgent: r.handoff.agent,
+            contextBundle: sharedCtxBundle,
+            fieldBundle: sharedFldBundle,
+            needs: passportNeeds,
+            fieldNeeds: passportFieldNeeds,
+          }))
         : null;
       const payload = passport ? attachContextPassport(r.handoff.input, passport) : r.handoff.input;
       const sub = runtime.submitTask(r.handoff.agent as AgentId, r.handoff.kind, r.handoff.title, payload);
@@ -1231,8 +1288,10 @@ export function registerAgentWorkers(runtime: AgentRuntime) {
     { agentId: 'scout', kind: 'repo_scan', title: 'Scout: repo drift scan (120m)', everyMinutes: 120 },
     { agentId: 'scout', kind: 'github_trend_scan', title: 'Scout: GitHub rising-repo scan (12h)', everyMinutes: 720 },
     { agentId: 'strategist', kind: 'cluster', title: 'Strategist: fleet state clustering (120m)', everyMinutes: 120 },
-    { agentId: 'reviewer', kind: 'review', title: 'Reviewer: diff critic pass (180m)', everyMinutes: 180,
-      input: { instruction: 'Review the most recent committed diff (git show HEAD) for correctness, honesty violations, and dead code. Report findings only — do not modify files.' } },
+    {
+      agentId: 'reviewer', kind: 'review', title: 'Reviewer: diff critic pass (180m)', everyMinutes: 180,
+      input: { instruction: 'Review the most recent committed diff (git show HEAD) for correctness, honesty violations, and dead code. Report findings only — do not modify files.' }
+    },
     { agentId: 'librarian', kind: 'distill', title: 'Librarian: distill recurring learnings (240m)', everyMinutes: 240 },
     // Deferred-capability orders: self-improvement proposals. These file
     // into the strategy-proposal/INBOX lane — the Crew approves, agents

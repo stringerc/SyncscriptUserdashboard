@@ -23,8 +23,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const RUNTIME_DIR = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
-const LEDGER_PATH = path.join(RUNTIME_DIR, 'initiative-ledger.json');
+const IS_NODE = typeof process !== 'undefined' && !!process.versions?.node;
+const RUNTIME_DIR = IS_NODE
+  ? (process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime'))
+  : '.cortex-runtime';
+const LEDGER_PATH = IS_NODE ? path.join(RUNTIME_DIR, 'initiative-ledger.json') : '.cortex-runtime/initiative-ledger.json';
 const MAX_RECORDS = 500;
 const EXECUTED_COOLDOWN_MS = 72 * 3600_000;
 const DISMISSED_COOLDOWN_MS = 24 * 3600_000;
@@ -69,6 +72,7 @@ interface LedgerFile {
 }
 
 function readLedger(): LedgerFile {
+  if (!IS_NODE) return { version: 1, proposals: [], cooldowns: {} };
   try {
     const raw = fs.readFileSync(LEDGER_PATH, 'utf8');
     const parsed = JSON.parse(raw);
@@ -125,14 +129,24 @@ export const SAFE_AUTO_TOOLS = new Set([
 ]);
 
 export function isSafeAutoProposal(p: Pick<LedgerProposal, 'autonomyTier' | 'requiresApproval' | 'suggestedTool'>): boolean {
-  return p.autonomyTier <= 1 && !p.requiresApproval && SAFE_AUTO_TOOLS.has(p.suggestedTool);
+  return Number.isFinite(p.autonomyTier) && p.autonomyTier >= 0 && p.autonomyTier <= 1 && !p.requiresApproval && SAFE_AUTO_TOOLS.has(p.suggestedTool);
+}
+
+/** Fail closed: null, booleans, empty/whitespace strings, or non-finite values default to tier 2. */
+export function parseAutonomyTier(raw: unknown, fallback = 2): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : fallback;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : fallback;
+  }
+  return fallback;
 }
 
 function normalize(input: any): LedgerProposal | null {
   if (!input || typeof input !== 'object') return null;
   const id = String(input.id || input.dedupeKey || '').trim();
   if (!id) return null;
-  const tier = Number.isFinite(Number(input.autonomyTier)) ? Number(input.autonomyTier) : 2;
+  const tier = parseAutonomyTier(input.autonomyTier, 2);
   const tool = String(input.suggestedTool || '');
   return {
     id,

@@ -61,17 +61,12 @@ import { getAutonomousVigilance } from '../../lib/cortex-autonomous-vigilance';
 import { getCortexProactiveInitiative } from '../../lib/cortex-proactive-initiative';
 import { cortexProactiveVoice } from '../../lib/cortex-proactive-voice';
 import { cortexSpeak, emotionToVoice } from '../../lib/cortex-speech';
-import { isPartialEntityTail, isBackchannelText } from '../../lib/voice-endpointing';
 
 const LLM_URL = '/api/ai/nexus-guest';
 const TOOLS_URL = '/api/cortex/tools/execute';
 const MAX_TOOL_HOPS = 3;
 const MAX_TOOLS_PER_ROUND = 2;
 const MAX_QUEUE = 4;
-// Eager end-of-turn speculation (Flux/Pipecat pattern): on a medium-confidence
-// VAD pause, prefetch the LLM stream for the pending utterance; abort on
-// TurnResumed, join on EOT confirm. Set false to disable.
-const EAGER_EOT_ENABLED = true;
 const REVERB_WINDOW_MS = 1400;
 // Wake-word gate ("hey cortex"): opt-in via localStorage cortex.wakeWord=1.
 // Matching utterances arm an 8s window; interrupt/barge-in always bypass.
@@ -141,14 +136,18 @@ Available tools:
 - cortex_map {action: "open"|"close"|"fly_to", place?: "city or location"} — Open or close the live 3D God's Eye View globe/map. MANDATORY when the user asks to open/show the map or close the map.
 - cortex_vigilance {} — Check Karl Friston Variational Free Energy (F), equilibrium status, host allostatic load, and browser/git entropy.
 - cortex_goals {action: "list"|"declare"|"pause"|"resume"|"achieve"|"abandon"|"record_signal"|"forecast"|"review", title?: "...", horizon?: "week"|"month"|"quarter"|"year"|"life", id?: "goal-id", signals?: ["metric"], values?: {...}, key?: "pattern-key"} — Life-goal model: what the user is becoming. Use "declare" when the user states a goal ("my goal this quarter is X"), "list" for "what are my goals / am I drifting", "forecast" for pattern predictions like gym attendance.
-- cortex_proactive_initiative {action: "list"|"evaluate"|"accept"|"snooze"|"dismiss", id?: "proposal-id", index?: 1, minutes?: 60} — Manage the Initiative Inbox: proactive proposals Cortex generated from live sensors. Use "list" for "what needs my attention / what have you found", "accept"/"approve" to execute a proposal (by id or index), "snooze"/"dismiss" to defer or kill one. Proposals also appear as cards in the initiative surface panel.
+- cortex_proactive_initiative {action: "list"|"history"|"evaluate"|"accept"|"snooze"|"dismiss", id?: "proposal-id", index?: 1, minutes?: 60} — Manage the Initiative Inbox: proactive proposals Cortex generated from live sensors. Use "list"/"history" for "what needs my attention / what did I accept or execute", "accept"/"approve" to execute a proposal (by id or index), "snooze"/"dismiss" to defer or kill one. Proposals also appear as cards in the initiative surface panel.
 - cortex_inner_voice {action: "say"|"state"|"feel"} — Direct line to Cortex's own self-expression. "say" asks her to speak RIGHT NOW in first person from her real inner state (dreams, drives, motivations) and returns her utterance — use when the user asks what she wants to say, wants to hear from her unprompted, or says "say something". "state"/"feel" reports her live inner state (circadian phase, drives, pending dream insights, motivations) — use for "how are you feeling", "what's on your mind", "are you still you".
-- cortex_agents {action: "status"|"task"|"open", agentId?: "antigravity"|"sentinel"|"scout"|"librarian"|"builder"|"devin"|"reviewer"|"runner"|"warden", kind?: "orchestrate"|"comm"|"research"|"summarize"|"code_patch"|"review"|"run"|"test", title?: "...", input?: {...}} — The Nexus Foundry agent fleet. "status" reports what each agent is doing and model health. "task" submits bounded work to an agent: antigravity=quantum hyper-orchestration and cross-agent synthesis (input.instruction/input.message/input.targetAgent), scout=research, librarian=memory, builder=code changes, devin=principal architect, reviewer=read-only code review, runner=execute a command/test, warden=system patrol. "open" shows the Agents visualizer face. Use when the user asks what the agents are doing or wants to delegate work. COMMITMENTS: when you tell the user you will monitor something and report back, dispatch the task with input.notifyOnFinish=true — the runtime speaks the resolution (passed/failed/vetoed) the moment it lands. Gate/patrol/invariant/launch tasks notify automatically even without the flag.
+- cortex_agents {action: "status"|"ledger"|"task"|"open", agentId?: "antigravity"|"sentinel"|"scout"|"librarian"|"builder"|"devin"|"reviewer"|"runner"|"warden", kind?: "orchestrate"|"comm"|"research"|"summarize"|"code_patch"|"review"|"run"|"test", title?: "...", input?: {...}} — The Nexus Foundry agent fleet. "status"/"ledger" reports agent health, recent non-idle tasks across Devin/Antigravity/Builder/Reviewer, recent git commits/dirty files, and on-disk workspace deliverable status. "task" submits bounded work to an agent: antigravity=quantum hyper-orchestration and cross-agent synthesis (input.instruction/input.message/input.targetAgent), scout=research, librarian=memory, builder=code changes, devin=principal architect, reviewer=read-only code review, runner=execute a command/test, warden=system patrol. "open" shows the Agents visualizer face. Use when the user asks what the agents are doing, what Devin/Antigravity changed, or wants to delegate work. COMMITMENTS: when you tell the user you will monitor something and report back, dispatch the task with input.notifyOnFinish=true — the runtime speaks the resolution (passed/failed/vetoed) the moment it lands. Gate/patrol/invariant/launch tasks notify automatically even without the flag.
+- runtime_wire {action: "inspect"|"set"|"unset"|"kickstart_launchagent"|"run_hermes_ping", key?: "...", value?: "...", label?: "...", reason?: "..."} — Inspect live service wiring/ports/.env key names, bind non-secret URL/port env vars persistently without editing encrypted .env.local, kickstart com.syncscript.*/com.cortex.* LaunchAgents, and test Hermes end-to-end.
+- formal_math {action: "status"|"verify_lean"|"prove_lean"|"prove_dag"|"dag_status"|"search_lemmas"|"falsify_conjecture"|"repl_probe"|"z3_check"|"audit_repo", ...} — Real machine-checked formal math via Lean 4 + Batteries + Proof-DAG MCTS + Lean LSP REPL + Lemma RAG + SymPy/Z3 falsifier + lean4lean kernel replay. NEVER bluff or emit unverified proof steps in prose.
+- harness2 {action: "status"|"inspect_harness"|"run_ppc"|"list_library"|"search_library"|"apply_patch"|"reset_harness"|"list_runs", task?: "...", domain?: "...", mode?: "parallel"|"sequential", k?: 1, oracle?: "contrastive"|"lean4"|"z3", query?: "..."} — Recursive Propose–Probe–Compose harness optimization across the 8 harness layers and Improvement Library.
 
 ${getUnifiedCortexDirective('voice')}
 
 RULES:
 - Use tools only when the user asks for an action or information you don't have. Never for chit-chat.
+- SERVICE WIRING (EXECUTE, NEVER DEFER): Never ask "Which way?" when wiring a local service like HERMES_EXECUTOR_URL, and never trust stale *_PLAN.md files over live probes. Call runtime_wire {action:"inspect"}, bind the healthy local endpoint via runtime_wire {action:"set"}, kickstart the LaunchAgent if needed, and verify with runtime_wire {action:"run_hermes_ping"} before reporting.
 - FILE SEARCHES: For "find a file" requests, ALWAYS try Spotlight first — run_command {command: "mdfind -name 'filename'"} or mdfind 'search terms'. Only fall back to find inside specific folders if Spotlight returns nothing. NEVER walk the whole home directory or disk with find.
 - TOOL RETRY LIMIT: If a tool fails or returns nothing twice, STOP retrying variations. Report what you tried and ask the user for more context (exact filename, source, which app created it). Do not spiral through near-identical searches.
 - MEMORY LOOKUPS: When the user says a key/credential/file is "in memory" or "listed", use cortex_memory action:"search" AND action:"vault_query" with the relevant terms before concluding it isn't there.
@@ -436,6 +435,9 @@ function friendlyToolDescription(tool: string, args: Record<string, any>): strin
   if (tool === 'search_code') return `Searching code: "${String(args?.query || '').slice(0, 26)}"…`;
   if (tool === 'cortex_lights') return `Configuring lighting ambiance…`;
   if (tool === 'cortex_self_heal') return `Self-healing: ${String(args?.problem || '').slice(0, 28)}…`;
+  if (tool === 'runtime_wire') return `Wiring ${String(args?.key || args?.label || 'service runtime')}…`;
+  if (tool === 'formal_math') return `Running Lean 4 / Proof-DAG formal math (${String(args?.action || 'verify')})…`;
+  if (tool === 'harness2') return `Running Harness2 recursive optimization (${String(args?.action || 'status')})…`;
   return `Running ${tool}…`;
 }
 
@@ -450,7 +452,7 @@ function parseToolCalls(text: string): { tool: string; args: Record<string, any>
     try {
       const j = JSON.parse(json);
       if (j && typeof j.tool === 'string') calls.push({ tool: j.tool, args: j.args || {} });
-    } catch {}
+    } catch { }
   }
   // Function-call dialect: {"type":"function","name":"X","parameters":{...}}
   if (!calls.length) {
@@ -467,7 +469,7 @@ function parseToolCalls(text: string): { tool: string; args: Record<string, any>
             if (typeof name === 'string' && name) {
               calls.push({ tool: name, args: typeof args === 'object' && args ? args : {} });
             }
-          } catch {}
+          } catch { }
         }
       }
     }
@@ -483,7 +485,7 @@ function parseToolCalls(text: string): { tool: string; args: Record<string, any>
         try {
           const j = JSON.parse(json);
           if (j && typeof j.tool === 'string') calls.push({ tool: j.tool, args: j.args || {} });
-        } catch {}
+        } catch { }
       }
     }
   }
@@ -518,7 +520,7 @@ export function stripResidualToolCalls(text: string): string {
   if (/(?:\."\s*,|",\s*")/.test(out) && /[:{}]/.test(out)) {
     return '';
   }
-  for (;;) {
+  for (; ;) {
     let idx = out.search(/tool_call|```tool|```json|"type"\s*:\s*"function"|\{\s*"tool"\s*:/i);
     if (idx < 0) break;
     // Function-dialect objects start at the '{' before the "type" marker.
@@ -621,7 +623,7 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
         const emailMatch = target.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
         const targetAccount = emailMatch ? emailMatch[1] : (args?.account || 'stringer.c.a@gmail.com');
         const displayTitle = `Inbox — ${targetAccount}`;
-        
+
         let liveInboxData: any = null;
         try {
           const res = await fetch('/api/cortex/gmail/live-inbox');
@@ -629,7 +631,7 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
             const data = await res.json();
             if (data?.threads?.length) liveInboxData = data;
           }
-        } catch {}
+        } catch { }
 
         openSurfacePanel({
           kind: 'inbox',
@@ -717,9 +719,11 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
           body: JSON.stringify({ spec: args?.spec || {}, evidence: args?.evidence || [], proposedBy: 'voice' }),
         });
         const j: any = await res.json().catch(() => null);
-        return { text: j?.ok
-          ? `Spawn proposal ${j.proposal?.id} is pending human approval — it appears in the Initiative Inbox.`
-          : `Spawn rejected by the gate: ${j?.error || 'unknown reason'}.`, artifacts: [] };
+        return {
+          text: j?.ok
+            ? `Spawn proposal ${j.proposal?.id} is pending human approval — it appears in the Initiative Inbox.`
+            : `Spawn rejected by the gate: ${j?.error || 'unknown reason'}.`, artifacts: []
+        };
       }
       if (action === 'approve_spawn' || action === 'reject_spawn') {
         const proposalId = String(args?.proposalId || '');
@@ -729,9 +733,11 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
           body: JSON.stringify({ proposalId, decidedBy: 'voice', reason: args?.reason || 'rejected via voice' }),
         });
         const j: any = await res.json().catch(() => null);
-        return { text: j?.ok
-          ? (action === 'approve_spawn' ? `Spawn approved — ${j.agentId} is now live on the Foundry.` : 'Spawn proposal rejected.')
-          : `Spawn decision failed: ${j?.reason || j?.error || 'unknown'}.`, artifacts: [] };
+        return {
+          text: j?.ok
+            ? (action === 'approve_spawn' ? `Spawn approved — ${j.agentId} is now live on the Foundry.` : 'Spawn proposal rejected.')
+            : `Spawn decision failed: ${j?.reason || j?.error || 'unknown'}.`, artifacts: []
+        };
       }
       if (action === 'task') {
         const res = await fetch('/api/cortex/agents/task', {
@@ -752,13 +758,36 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
         }
         return { text: `Task dispatched to ${agent}. Telemetry is streaming live on the Foundry deck.`, artifacts: [] };
       }
+      if (action === 'ledger') {
+        const res = await fetch('/api/cortex/tools/execute', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cortex-key': 'sovereign-local' },
+          body: JSON.stringify({ tool: 'cortex_agents', args: { action: 'ledger' } }),
+        });
+        const j: any = await res.json().catch(() => null);
+        if (!j?.ok) return { text: 'Could not read cross-session fleet ledger from server.', artifacts: [] };
+        const commits = (j.git?.recentCommits || []).slice(0, 5).map((c: any) => `${c.hash}[${c.authorTag}] ${c.subject}`).join('; ');
+        const artifacts = (j.workspaceArtifacts || []).map((a: any) => `${a.outputPath || a.ruleId}: ${a.exists ? `${a.bytes}B${a.stale ? ' (stale)' : ' (fresh)'}` : 'MISSING'}`).join('; ');
+        const tasks = (j.recentTasks || []).slice(0, 5).map((t: any) => `${t.agentId}/${t.kind} "${t.title}"=${t.status}${t.fileExistsOnDisk !== undefined ? ` (disk:${t.fileExistsOnDisk ? `${t.fileBytes}B` : 'MISSING'})` : ''}`).join('; ');
+        return {
+          text: `Cross-session ledger: branch ${j.git?.branch} (${j.git?.dirtyFiles ?? 0} dirty). Recent commits: ${commits || 'none'}. Recent non-idle tasks: ${tasks || 'none'}. Workspace deliverables: ${artifacts || 'none'}.`,
+          artifacts: [],
+        };
+      }
       // status
-      const res = await fetch('/api/cortex/agents/state', { cache: 'no-store' });
-      const j: any = await res.json().catch(() => null);
+      const [stateRes, toolRes] = await Promise.all([
+        fetch('/api/cortex/agents/state', { cache: 'no-store' }),
+        fetch('/api/cortex/tools/execute', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-cortex-key': 'sovereign-local' },
+          body: JSON.stringify({ tool: 'cortex_agents', args: { action: 'status' } }),
+        }).catch(() => null),
+      ]);
+      const j: any = await stateRes.json().catch(() => null);
+      const tj: any = toolRes ? await toolRes.json().catch(() => null) : null;
       if (!j?.ok) return { text: 'The agent runtime is not reporting — the dev server may need a restart.', artifacts: [] };
       const parts = (j.agents || []).map((a: any) => `${a.name} is ${a.status}${a.currentTaskId ? ' on a task' : ''}`);
       const healthy = (j.models || []).filter((m: any) => m.status === 'healthy').length;
-      return { text: `Fleet status: ${parts.join('; ')}. ${healthy}/${(j.models || []).length} models healthy.`, artifacts: [] };
+      const extra = tj?.message && String(tj.message).includes('Recent commits:') ? ` ${tj.message.split('Recent commits:')[1] ? 'Recent commits:' + tj.message.split('Recent commits:')[1] : ''}` : '';
+      return { text: `Fleet status: ${parts.join('; ')}. ${healthy}/${(j.models || []).length} models healthy.${extra}`, artifacts: [] };
     }
 
     if (tool === 'cortex_map') {
@@ -897,10 +926,21 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
         };
       }
       const pending = init.getPendingProposals();
+      let historyLine = '';
+      try {
+        const lr = await fetch('/api/cortex/initiative/ledger?limit=8', { cache: 'no-store' });
+        const lj: any = await lr.json().catch(() => null);
+        const hist = Array.isArray(lj?.proposals) ? lj.proposals.slice(0, 6) : [];
+        if (hist.length) {
+          historyLine = `\nRecent inbox history (${hist.length}):\n` + hist.map((p: any, i: number) =>
+            `${i + 1}. "${p.title}" — ${p.status}${p.acceptedVia ? ` via ${p.acceptedVia}` : ''}${p.executionResult ? ` (${p.executionResult.ok ? 'OK' : 'FAIL'}: ${String(p.executionResult.summary || '').slice(0, 80)})` : ''}`
+          ).join('\n');
+        }
+      } catch { /* non-fatal */ }
       return {
-        text: pending.length
+        text: (pending.length
           ? `Pending initiatives (${pending.length}):\n${fmtPending().join('\n')}`
-          : 'No pending initiatives. The proactive engine is standing by.',
+          : 'No pending initiatives.') + historyLine,
         artifacts: [],
       };
     }
@@ -1004,7 +1044,7 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
     // Generative tools get a visible "matter incoming" swirl in the 3D
     // scene while they compile — the spawn's materialize burst lands it.
     if (tool === 'generate_splat' || tool === 'compose_dashboard') {
-      try { window.dispatchEvent(new CustomEvent('cortex-matter-incoming', { detail: { tool } })); } catch {}
+      try { window.dispatchEvent(new CustomEvent('cortex-matter-incoming', { detail: { tool } })); } catch { }
     }
     const res = await fetch(TOOLS_URL, {
       method: 'POST',
@@ -1050,9 +1090,9 @@ async function execTool(tool: string, args: Record<string, any>, turnSignal?: Ab
     const r = (data as any)?.result ?? data;
     const s = r?.stdout ? String(r.stdout)
       : r?.content ? String(r.content)
-      : r?.summary
-        ? String(r.summary) + (r?.stats ? ` Verified stats: ${JSON.stringify(r.stats)}` : '') + (r?.report_path ? ` Report: ${r.report_path}` : '')
-        : r?.message || (r?.ok ? 'Success' : JSON.stringify(data).slice(0, 400));
+        : r?.summary
+          ? String(r.summary) + (r?.stats ? ` Verified stats: ${JSON.stringify(r.stats)}` : '') + (r?.report_path ? ` Report: ${r.report_path}` : '')
+          : r?.message || (r?.ok ? 'Success' : JSON.stringify(data).slice(0, 400));
     return { text: String(s).slice(0, 700), artifacts };
   } catch (e: any) {
     return { text: `tool error: ${e?.message || e}`, artifacts: [] };
@@ -1276,7 +1316,7 @@ async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<str
       console.info('[speech] suppressed after clean:', JSON.stringify(sentence.slice(0, 60)), '→', JSON.stringify(clean.slice(0, 60)));
     }
   };
-  for (;;) {
+  for (; ;) {
     // 12s chunk-silence watchdog + 50s token deadline: SSE heartbeat comments
     // (`: cortex-routing`) resolve read() every 8s, so chunk silence alone
     // never accumulates on a heartbeat-only stream — a provider that sent
@@ -1288,7 +1328,7 @@ async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<str
     const waitMs = Math.min(12000, Math.max(500, TOKEN_DEADLINE_MS - (Date.now() - lastTokenAt)));
     const timeoutPromise = new Promise<{ done: true; value: undefined }>((resolve) => {
       silenceTimer = setTimeout(() => {
-        try { reader.cancel(); } catch {}
+        try { reader.cancel(); } catch { }
         resolve({ done: true, value: undefined });
       }, waitMs);
     });
@@ -1320,7 +1360,7 @@ async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<str
         // token-cap 'length' or mid-flight 'drop'.
         if (parsed.truncated) opts.onTruncated?.(String(parsed.truncated));
       } catch {
-        try { token = JSON.parse(`"${payload}"`); } catch {}
+        try { token = JSON.parse(`"${payload}"`); } catch { }
       }
       if (!token) continue;
       content += token;
@@ -1334,7 +1374,7 @@ async function streamLLM(history: ChatMsg[], opts: StreamOpts = {}): Promise<str
 
       voiceBuf += token;
       // Drain every complete sentence currently in the buffer.
-      for (;;) {
+      for (; ;) {
         const s = takeSentence(voiceBuf);
         if (!s) break;
         voiceBuf = s.rest;
@@ -1387,8 +1427,6 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
   const apiRef = useRef<{
     onTranscript: (r: STTResult) => void;
     onSpeechPause: (text: string) => void;
-    onSpeechPauseSpeculative: (text: string) => void;
-    onSpeechResumed: () => void;
     interrupt: () => void;
     debug: () => { history: ChatMsg[]; queue: number; priority: string | null; turnInFlight?: boolean; speaking?: boolean };
   } | null>(null);
@@ -1400,8 +1438,6 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     ttsVoice: 'cortana',
     onTranscript: (r) => apiRef.current?.onTranscript(r),
     onSpeechPause: (t) => apiRef.current?.onSpeechPause(t),
-    onSpeechPauseSpeculative: (t) => apiRef.current?.onSpeechPauseSpeculative(t),
-    onSpeechResumed: () => apiRef.current?.onSpeechResumed(),
     onError: (e) => console.warn('[viz-voice]', e),
   });
   const vsRef = useRef(voiceStream);
@@ -1481,7 +1517,7 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
           .filter(m => (m.role === 'ai' || m.role === 'cortex') && m.content && now - (m.timestamp || 0) < 120000)
           .slice(-8)
           .map(m => m.content);
-      } catch {}
+      } catch { }
       return [...speechHistoryRef.current, ...remote];
     };
     const turnAbortRef = { current: null as AbortController | null };
@@ -1491,10 +1527,12 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     // Spec-confirmation gate: agent work with real blast radius (builder /
     // spawned agents) is intercepted, expanded into a contract, spoken, and
     // held here until the user's next utterance confirms or cancels it.
-    const pendingSpecRef = { current: null as null | {
-      tool: string; args: Record<string, any>; spec: any;
-      agentId: string; kind: string; title: string; at: number;
-    } };
+    const pendingSpecRef = {
+      current: null as null | {
+        tool: string; args: Record<string, any>; spec: any;
+        agentId: string; kind: string; title: string; at: number;
+      }
+    };
     // Barge-in grace: the first ~1.2s of Cortex's speech is the most
     // echo-prone (loudest phonemes, mic AGC settling). A mis-transcribed
     // fragment of her own opening must clear a much stricter bar to
@@ -1514,14 +1552,11 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
     const logBargeDecision = (text: string, echo: { isEcho: boolean; matchRatio: number }, wordCount: number, interrupt: boolean, allowed: boolean) => {
       try {
         console.info(`[barge] ${allowed ? 'ALLOWED' : 'denied'} words=${wordCount} echo=${echo.isEcho} ratio=${echo.matchRatio.toFixed(2)} interrupt=${interrupt} "${text.slice(0, 60).replace(/\s+/g, ' ')}"`);
-      } catch {}
+      } catch { }
     };
     // Two-tier speech finish window (instant control commands vs 850ms conversational buffer)
     const speechFinishTimerRef = { current: null as any };
     const speechAccumulatorRef = { current: '' };
-    // Entity-aware endpointing for the Chrome-final finish window: one
-    // ~400ms hold per accumulated utterance when the tail looks partial.
-    const finishEntityHoldRef = { current: false };
     const FINISH_WINDOW_MS = 850;
     const isImmediateControlWord = (t: string) =>
       /^(?:stop|pause|cancel|wait|hold on|quiet|mute|shut up|nevermind|never mind|clear|close panels?|reset)\b/i.test(t.trim());
@@ -1684,7 +1719,7 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
           },
         }),
         signal: AbortSignal.timeout(5000),
-      }).catch(() => {});
+      }).catch(() => { });
     };
 
     /** LLM turn with bounded tool execution — the visualizer runs real tasks.
@@ -1723,152 +1758,6 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
       if (!EMPTY_RESPONSE_RE.test(s)) speakSentence(s, isFinal);
       else console.info('[speech] suppressed EMPTY_RESPONSE marker:', s.slice(0, 60));
     };
-
-    // ── Eager end-of-turn speculation (Flux/Pipecat pattern) ──
-    // useVoiceStream fires onSpeechPauseSpeculative ~500ms into a pause —
-    // medium confidence, pre-commit. We prefetch the LLM stream for that
-    // text with sentences BUFFERED (never spoken). Three outcomes:
-    //   TurnResumed (VAD speech onset)  → AbortController kills the fetch.
-    //   EOT confirms same text          → agenticReply joins the stream.
-    //   EOT confirms different text /   → spec aborted, normal path runs.
-    //   deterministic turn takes over
-    // Concurrency is capped at 1 (a new spec supersedes the old) and each
-    // normalized utterance is only ever speculated once per pause episode
-    // (eagerTriedRef) — a resume→re-pause on the same words does not
-    // double-fetch.
-    const EAGER_SPEC_TTL_MS = 8000;
-    const eagerSpecRef = { current: null as null | {
-      key: string;
-      raw: string;
-      abort: AbortController;
-      promise: Promise<string | null>;
-      buffered: { text: string; isFinal: boolean }[];
-      confirmed: boolean;
-      truncatedKind: string | null;
-      at: number;
-    } };
-    const eagerTriedRef = { current: new Set<string>() };
-    const eagerKeyMatches = (specKey: string, text: string): boolean => {
-      const a = normForDedupe(text);
-      const b = specKey;
-      if (!a || !b) return false;
-      return a === b || (Math.min(a.length, b.length) >= 8 && (a.includes(b) || b.includes(a)));
-    };
-    const abortEagerSpec = (reason: string) => {
-      const spec = eagerSpecRef.current;
-      if (!spec) return;
-      eagerSpecRef.current = null;
-      try { spec.abort.abort(); } catch {}
-      // The spec promise self-catches (resolves null on abort) so no
-      // unhandled rejection escapes.
-      if (reason === 'resumed') {
-        console.debug('[eager-eot] resumed-abort', JSON.stringify(spec.raw.slice(0, 60)));
-      } else {
-        console.debug('[eager-eot] abort', reason, JSON.stringify(spec.raw.slice(0, 60)));
-      }
-    };
-    const startEagerSpec = (text: string) => {
-      if (!EAGER_EOT_ENABLED || cancelled || !enabled) return;
-      const clean = text.trim();
-      if (clean.length < 3) return;
-      if (state.turnInFlight || vsRef.current.isSpeaking) return;
-      if (isImmediateControlWord(clean) || isBackchannelText(clean)) return;
-      const key = normForDedupe(clean);
-      if (!key) return;
-      const prev = eagerSpecRef.current;
-      if (prev) {
-        // Same turn already in flight → never speculate twice.
-        if (!prev.confirmed && eagerKeyMatches(prev.key, clean)) return;
-        abortEagerSpec(Date.now() - prev.at > EAGER_SPEC_TTL_MS ? 'expired' : 'superseded');
-      }
-      if (eagerTriedRef.current.has(key)) return;
-      eagerTriedRef.current.add(key);
-      if (eagerTriedRef.current.size > 50) {
-        // Bound the dedupe set — oldest entries are the least likely to recur.
-        const first = eagerTriedRef.current.values().next().value;
-        if (first !== undefined) eagerTriedRef.current.delete(first);
-      }
-      const abort = new AbortController();
-      const entry = {
-        key,
-        raw: clean,
-        abort,
-        promise: null as unknown as Promise<string | null>,
-        buffered: [] as { text: string; isFinal: boolean }[],
-        confirmed: false,
-        truncatedKind: null as string | null,
-        at: Date.now(),
-      };
-      // Mirror agenticReply's first-hop context: same history snapshot +
-      // system suffix the confirmed turn would use (emotion + memory +
-      // surface manifest + deictic), minus turn-only state-of-being
-      // telemetry which is rare and read-only.
-      const histSnapshot: ChatMsg[] = [...historyRef.current, { role: 'user' as const, content: clean }].slice(-12);
-      entry.promise = (async () => {
-        // Memory recall overlaps the pause window exactly like runTurn's
-        // memPromise — by join time it has usually already resolved, so
-        // the speculative stream loses almost nothing vs the real path.
-        const memSuffix = SOCIAL_SKIP.test(clean) ? '' : await recallMemories(clean);
-        if (abort.signal.aborted) return null;
-        const deictic = typeof window !== 'undefined' ? (window as any).__cortexDeicticTarget : null;
-        const deicticSuffix =
-          deictic && deictic.id && Date.now() - Number(deictic.at || 0) < 5000
-            ? `SPATIAL_DEICTIC_TARGET: The user's hand/gaze is currently pointing at ${deictic.kind} "${deictic.id}". If they say "this", "that", or "here", resolve it to ${deictic.id}.`
-            : '';
-        let emo: EmotionState | null = null;
-        try { emo = emotionApi.detectFromText(clean); } catch {}
-        const sysSuffix = [emotionGuidanceSuffix(emo), memSuffix, surfaceManifestSuffix(), deicticSuffix]
-          .filter(Boolean).join('\n\n') || undefined;
-        return streamLLM(histSnapshot, {
-          signal: abort.signal,
-          systemSuffix: sysSuffix,
-          onSentence: (s, isFinal) => {
-            // Pre-confirm: buffer only — speculative sentences must NEVER
-            // reach the speaker. Post-confirm: live path, order preserved
-            // because the buffer is flushed synchronously at join.
-            if (entry.confirmed) { speakUnlessEmpty(s, isFinal); return; }
-            if (entry.buffered.length < 30) entry.buffered.push({ text: s, isFinal });
-          },
-          onTruncated: (kind) => { entry.truncatedKind = kind; },
-          // No onReasoning pre-confirm — thinking publishes would flicker
-          // the orb before the turn is even committed.
-        }).catch((err) => {
-          if (abort.signal.aborted) return null;
-          console.warn('[eager-eot] spec stream failed', err);
-          return null;
-        });
-      })().catch((err) => {
-        // Pre-stream failures (memory recall, suffix build) must not
-        // produce an unhandled rejection on an abandoned spec.
-        console.warn('[eager-eot] spec setup failed', err);
-        return null;
-      });
-      eagerSpecRef.current = entry;
-      console.debug('[eager-eot] speculate-start', JSON.stringify(clean.slice(0, 60)));
-    };
-    /** Consume the pending spec for `text` (normalized match + TTL).
-     *  Returns the live entry for joining, or null after aborting it. */
-    const takeEagerSpec = (text: string, turnSignal?: AbortSignal) => {
-      const spec = eagerSpecRef.current;
-      eagerSpecRef.current = null;
-      if (!spec) return null;
-      const usable = !spec.confirmed
-        && Date.now() - spec.at <= EAGER_SPEC_TTL_MS
-        && eagerKeyMatches(spec.key, text);
-      if (!usable) {
-        try { spec.abort.abort(); } catch {}
-        return null;
-      }
-      // The spec stream was fetched under its OWN AbortController — link
-      // the turn's abort (barge-in, interrupt, deadline) into it so a
-      // joined stream still dies with the turn.
-      if (turnSignal) {
-        if (turnSignal.aborted) { try { spec.abort.abort(); } catch {} }
-        else turnSignal.addEventListener('abort', () => { try { spec.abort.abort(); } catch {} }, { once: true });
-      }
-      return spec;
-    };
-
     const agenticReply = async (): Promise<string | null> => {
       const signal = turnAbortRef.current?.signal;
 
@@ -1909,7 +1798,7 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
           try {
             const t = getCortexProactiveInitiative().getRestraintMetrics().today;
             restraint = `Restraint today: proposed=${t.proposed} admitted=${t.admitted} suppressed=${t.suppressedDedupe + t.suppressedBudget} dismissed=${t.dismissed} snoozed=${t.snoozed} accepted=${t.accepted} autoExecuted=${t.autoExecuted ?? 0}`;
-          } catch {}
+          } catch { }
           const telemetry = `STATE OF BEING TELEMETRY (verified live tool results — ground truth). Only claim mechanisms that correspond to real tools/subsystems — never invent capabilities like throttling or self-repair.
 - Episodic memory recall: ${clip(mem?.matches ?? mem?.result ?? mem)}
 - Fleet resonance: R=${res?.coherence?.R ?? '—'} aggregate=${res?.coherence?.aggregateScore ?? '—'} sigmaTheta=${res?.coherence?.sigmaTheta ?? '—'} entropy=${res?.coherence?.spectralEntropy ?? '—'} (${res?.coherence?.entropyState ?? '—'}) tailHealth=${res?.coherence?.tailHealthScore ?? 'warming'} couplingK=${res?.coherence?.couplingK ?? '—'} nodes=${res?.fleet?.up ?? '—'}/${res?.fleet?.total ?? '—'} up
@@ -1917,7 +1806,7 @@ export function useVisualizerVoice(enabled: boolean, onState: (speaking: boolean
 ${restraint}
 MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least one concrete number from EACH section. No generic substrate-speak.`;
           sysSuffix = [sysSuffix, telemetry].filter(Boolean).join('\n\n');
-        } catch {}
+        } catch { }
       }
       let accumulatedThought = '';
       const onReasoning = (chunk: string) => {
@@ -1938,38 +1827,14 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         text: 'Analyzing directive & planning execution…',
       });
       streamTruncated = null;
-      // Eager-EOT join: a speculative stream for THIS turn may already be
-      // in flight — adopt it instead of paying a second TTFA. Buffered
-      // sentences flush synchronously BEFORE live ones resume, preserving
-      // order; the tool-hop loop below runs identically on the reply.
-      const eager = takeEagerSpec(lastUserText, signal ?? undefined);
-      let reply: string;
-      if (eager) {
-        console.debug('[eager-eot] confirmed-join', JSON.stringify(lastUserText.slice(0, 60)));
-        eager.confirmed = true;
-        for (const b of eager.buffered.splice(0)) speakUnlessEmpty(b.text, b.isFinal);
-        const specReply = await eager.promise;
-        // The spec stream reported truncation through its own callback —
-        // carry it into the shared flag the continuation loop reads.
-        if (eager.truncatedKind) streamTruncated = eager.truncatedKind;
-        reply = specReply ?? await streamLLM(historyRef.current, {
-          signal,
-          systemSuffix: sysSuffix,
-          onSentence: speakUnlessEmpty,
-          onReasoning,
-          onTruncated: onStreamTruncated,
-          onActivity: touchProgress,
-        });
-      } else {
-        reply = await streamLLM(historyRef.current, {
-          signal,
-          systemSuffix: sysSuffix,
-          onSentence: speakUnlessEmpty,
-          onReasoning,
-          onTruncated: onStreamTruncated,
-          onActivity: touchProgress,
-        });
-      }
+      let reply = await streamLLM(historyRef.current, {
+        signal,
+        systemSuffix: sysSuffix,
+        onSentence: speakUnlessEmpty,
+        onReasoning,
+        onTruncated: onStreamTruncated,
+        onActivity: touchProgress,
+      });
       for (let hop = 0; hop < MAX_TOOL_HOPS; hop++) {
         if (state.interruptRequested || cancelled) break;
         const calls = parseToolCalls(reply);
@@ -2202,7 +2067,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         return;
       }
       if (cmd.type === 'layers' || cmd.type === 'zoom' || cmd.type === 'follow' ||
-          cmd.type === 'unfollow' || cmd.type === 'pin') {
+        cmd.type === 'unfollow' || cmd.type === 'pin') {
         if (!isGlobeAvailable()) {
           await speakWhole('The live globe isn\'t running — start gods-eye-view on port fifty-one eighty first.');
           return;
@@ -2658,7 +2523,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       }
       // User turn = barge-in: steal the cross-surface speech lock so this
       // reply speaks now and any other tab/surface yields on next heartbeat.
-      try { vsRef.current?.bargeSpeech?.(); } catch {}
+      try { vsRef.current?.bargeSpeech?.(); } catch { }
       const myGen = ++state.turnGen;
       const stale = () => state.turnGen !== myGen;
       state.turnInFlight = true;
@@ -2667,7 +2532,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       if (historyRef.current.length > 12) historyRef.current = historyRef.current.slice(-12);
       // Affective read of the user's utterance — tunes reply tone, TTS rate,
       // and rides the signal bus so the core visuals can mirror the mood.
-      try { turnEmotionRef.current = emotionApi.detectFromText(text); } catch {}
+      try { turnEmotionRef.current = emotionApi.detectFromText(text); } catch { }
       const userMsgId = `viz-u-${Date.now()}`;
       liveTurnRef.userId = userMsgId;
       appendCortexChatMessage({
@@ -2715,46 +2580,46 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       const turnStartAt = Date.now();
       let turnDeadline: ReturnType<typeof setTimeout> | undefined;
       const armDeadline = () => {
-      turnDeadline = setTimeout(() => {
-        // Progress-aware deadline: if tokens are still flowing or tools are
-        // executing (degraded fleet = slow but ALIVE turns), extend instead
-        // of killing a working turn. Dead air — no progress for 20s — is the
-        // real failure the deadline exists to catch.
-        if (!state.turnTimedOut && Date.now() - lastProgressAt < 20000 && Date.now() - turnStartAt < MAX_TURN_MS) {
-          try { speakSentence('Still on it — almost there…', false); } catch {}
-          armDeadline();
-          return;
-        }
-        state.turnTimedOut = true;
-        try { turnAbortRef.current?.abort(); } catch {}
-        // Hard kill: turnAbortRef only reaches fetches that were given the
-        // signal — a bare await (e.g. save-artifact had no timeout) can pend
-        // forever, leaving turnInFlight=true and dead-locking the queue.
-        // If the turn still hasn't settled 8s after the abort, force it closed.
-        // stale() — a barge-in may have started a newer turn that now owns
-        // turnInFlight; this watchdog must not force-close it.
-        setTimeout(() => {
-          if (stale() || !state.turnInFlight) return;
-          state.turnInFlight = false;
-          state.interruptRequested = false;
-          turnAbortRef.current = null;
-          liveTurnRef.aiId = null;
-          liveTurnRef.buf = '';
-          liveTurnRef.artifacts = [];
-          publish({
-            state: enabled ? 'listening' : 'idle',
-            level: 0,
-            text: enabled ? 'Listening…' : '',
-            stage: undefined,
-            thought: undefined,
-            tool: undefined,
-            missionProgress: -1,
-            missionTitle: '',
-          });
-          speakSentence('Sorry, that took too long — try a simpler version or ask me to try again.', true);
-          drainQueue();
-        }, 8000);
-      }, TURN_DEADLINE_MS);
+        turnDeadline = setTimeout(() => {
+          // Progress-aware deadline: if tokens are still flowing or tools are
+          // executing (degraded fleet = slow but ALIVE turns), extend instead
+          // of killing a working turn. Dead air — no progress for 20s — is the
+          // real failure the deadline exists to catch.
+          if (!state.turnTimedOut && Date.now() - lastProgressAt < 20000 && Date.now() - turnStartAt < MAX_TURN_MS) {
+            try { speakSentence('Still on it — almost there…', false); } catch { }
+            armDeadline();
+            return;
+          }
+          state.turnTimedOut = true;
+          try { turnAbortRef.current?.abort(); } catch { }
+          // Hard kill: turnAbortRef only reaches fetches that were given the
+          // signal — a bare await (e.g. save-artifact had no timeout) can pend
+          // forever, leaving turnInFlight=true and dead-locking the queue.
+          // If the turn still hasn't settled 8s after the abort, force it closed.
+          // stale() — a barge-in may have started a newer turn that now owns
+          // turnInFlight; this watchdog must not force-close it.
+          setTimeout(() => {
+            if (stale() || !state.turnInFlight) return;
+            state.turnInFlight = false;
+            state.interruptRequested = false;
+            turnAbortRef.current = null;
+            liveTurnRef.aiId = null;
+            liveTurnRef.buf = '';
+            liveTurnRef.artifacts = [];
+            publish({
+              state: enabled ? 'listening' : 'idle',
+              level: 0,
+              text: enabled ? 'Listening…' : '',
+              stage: undefined,
+              thought: undefined,
+              tool: undefined,
+              missionProgress: -1,
+              missionTitle: '',
+            });
+            speakSentence('Sorry, that took too long — try a simpler version or ask me to try again.', true);
+            drainQueue();
+          }, 8000);
+        }, TURN_DEADLINE_MS);
       };
       armDeadline();
       try {
@@ -2770,7 +2635,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           // STT fed Cortex's own spoken reply back as a "command". Drop the
           // turn silently — do NOT speak, do NOT append a duplicate card.
           if (surfaceReply === lastSurfaceReplyRef.current &&
-              Date.now() - lastSurfaceReplyRef.at < 90_000) {
+            Date.now() - lastSurfaceReplyRef.at < 90_000) {
             console.info('[viz-voice] suppressed repeated surface reply (self-echo loop)');
             toListening();
             return;
@@ -2825,15 +2690,15 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           let reply = '';
           if (lightShowMatch) {
             reply = "Starting the RGBIC light show now — spectrum mode is live across your lights.";
-            void execTool('cortex_lights', { action: 'light_show', mode: 'spectrum' }).catch(() => {});
+            void execTool('cortex_lights', { action: 'light_show', mode: 'spectrum' }).catch(() => { });
           } else if (lightPowerMatch) {
             const pwr = (lightPowerMatch[1] || 'on').toLowerCase() === 'off' ? 'off' : 'on';
             reply = `Turned the room lights ${pwr}.`;
-            void execTool('cortex_lights', { action: 'power', power: pwr }).catch(() => {});
+            void execTool('cortex_lights', { action: 'power', power: pwr }).catch(() => { });
           } else if (lightColorMatch) {
             const color = (lightColorMatch[1] || 'cyan').toLowerCase();
             reply = `Set the room lights to ${color}.`;
-            void execTool('cortex_lights', { action: 'set_color', color }).catch(() => {});
+            void execTool('cortex_lights', { action: 'set_color', color }).catch(() => { });
           }
 
           historyRef.current.push({ role: 'assistant', content: reply });
@@ -2888,7 +2753,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // after a camera lock re-selects the last camera instead of hitting
         // the LLM (which would hallucinate file/browser actions).
         if (!mapCmd && isShortCommand && getLastCctvName() &&
-            /\b(?:open|show|watch|focus|bring up|try|retry|select)\b[^.?!]{0,30}\b(?:it|that|again|camera|cam|cctv|feed|stream)\b/i.test(text)) {
+          /\b(?:open|show|watch|focus|bring up|try|retry|select)\b[^.?!]{0,30}\b(?:it|that|again|camera|cam|cctv|feed|stream)\b/i.test(text)) {
           mapCmd = { type: 'cctv', action: 'select', query: getLastCctvName()! };
         }
         // Annotation commands only make sense against a live globe — when GEV
@@ -2919,9 +2784,9 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         const stripped = barePlace !== rawText;
         const placeCandidate = stripped ? barePlace : barePlace;
         if (globeCtx && placeCandidate.length >= 2 && placeCandidate.length <= 80 &&
-            (stripped || !isQuestionLike(placeCandidate)) &&
-            !isNonGeoPlace(placeCandidate) &&
-            !/\b(map|globe|close|never mind|nevermind|stop|thanks|cancel)\b/i.test(placeCandidate)) {
+          (stripped || !isQuestionLike(placeCandidate)) &&
+          !isNonGeoPlace(placeCandidate) &&
+          !/\b(map|globe|close|never mind|nevermind|stop|thanks|cancel)\b/i.test(placeCandidate)) {
           const geo = await geocodePlace(placeCandidate);
           if (cancelled) return;
           if (geo) {
@@ -2956,7 +2821,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
                   { id: `viz-ai-${Date.now()}`, role: 'ai', content: spoken, timestamp: Date.now() },
                 ],
               }),
-            }).catch(() => {});
+            }).catch(() => { });
             await speakSentence(spoken, true);
             if (!cancelled) toListening();
             return;
@@ -2994,8 +2859,8 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           ? liveTurnRef.artifacts
           : sessionArtifactsRef.current;
         if (candidateArtifacts.length &&
-            /\b(?:pin|dock|keep)\b/i.test(text) &&
-            !/\b(?:close|clear|unpin|move|where|open panels|save|download)\b/i.test(text)) {
+          /\b(?:pin|dock|keep)\b/i.test(text) &&
+          !/\b(?:close|clear|unpin|move|where|open panels|save|download)\b/i.test(text)) {
           for (const a of candidateArtifacts.slice(0, 3)) {
             openSurfacePanel({
               kind: a.kind === 'map' ? 'map' : a.kind === 'document' ? 'document' : 'artifact',
@@ -3035,12 +2900,12 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
               { id: liveTurnRef.aiId || `viz-ai-${Date.now()}`, role: 'ai', content: finalText, timestamp: Date.now() },
             ],
           }),
-        }).catch(() => {});
+        }).catch(() => { });
         // Soft pin hint — once per session when artifacts were emitted and the
         // user didn't already handle panels this turn. Informational, not a
         // question, so it never creates a dangling conversational turn.
         if (liveTurnRef.artifacts.length && !pinHintOffered &&
-            !/\b(pin|panel|surface|close|dismiss|save)\b/i.test(text)) {
+          !/\b(pin|panel|surface|close|dismiss|save)\b/i.test(text)) {
           pinHintOffered = true;
           await speakWholeMeta('Say "pin that" if you want it docked on the surface.');
         }
@@ -3085,7 +2950,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
                 dryRun: false,
                 autoDeploy: false,
               }),
-            }).catch(() => {});
+            }).catch(() => { });
           }
           // Distinguish the failure class before speaking: total provider
           // exhaustion deserves an honest "my models are out" message, not
@@ -3118,10 +2983,6 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // A newer turn already owns turnInFlight/liveTurnRef — a stale
         // finally must not clear them or drain the queue early.
         if (stale()) return;
-        // Deterministic turns (map/surface/local grammar) never reach
-        // agenticReply — drop any speculative prefetch they didn't consume.
-        // Joined specs already cleared eagerSpecRef in takeEagerSpec.
-        abortEagerSpec('turn-end');
         if (!vsRef.current.isSpeaking) {
           publish({
             state: enabled ? 'listening' : 'idle',
@@ -3221,12 +3082,6 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // as the VAD path: 1-2 word finals are usually speaker bleed.
         const fw = text.split(/\s+/).filter(Boolean);
         const fInterrupt = fw.some((w) => INTERRUPT_COMMANDS.has(w.toLowerCase()));
-        // Back-channel gate: "mm hmm"/"right"/"got it" while she speaks is
-        // listener feedback, not an interruption — drop it like bleed.
-        if (!fInterrupt && isBackchannelText(text)) {
-          console.info(`[barge] backchannel-ignored "${text.slice(0, 40).replace(/\s+/g, ' ')}"`);
-          return;
-        }
         // Non-interrupt barge-in also requires LOW token overlap with what
         // Cortex is saying — mis-transcribed TTS (names, numbers, accents)
         // produces ≥3 "novel" words and was cutting replies off mid-sentence.
@@ -3234,10 +3089,10 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         const fAllowed = bargeInAllowed(echo.matchRatio, fw.length, fInterrupt);
         logBargeDecision(text, echo, fw.length, fInterrupt, fAllowed);
         if (aiSpeaking && fAllowed) {
-          vsRef.current.stopSpeaking({ reason: 'barge-in-final' });
+          vsRef.current.stopSpeaking();
           state.interruptRequested = true;
           state.wakeBypassUntil = Date.now() + WAKE_BYPASS_MS;
-          try { turnAbortRef.current?.abort(); } catch {}
+          try { turnAbortRef.current?.abort(); } catch { }
           activeSpeechRef.current = '';
           publish({ state: 'listening', level: 0.3, text: 'Interrupted — listening…' });
         } else if (aiSpeaking || inReverb) {
@@ -3281,7 +3136,6 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
           speechFinishTimerRef.current = null;
         }
         speechAccumulatorRef.current = '';
-        finishEntityHoldRef.current = false;
         commitTurn(cleanText);
         return;
       }
@@ -3307,25 +3161,13 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
 
       publish({ state: 'listening', level: 0.15, text: speechAccumulatorRef.current });
 
-      const flushFinishWindow = () => {
+      speechFinishTimerRef.current = setTimeout(() => {
         speechFinishTimerRef.current = null;
         const finalUtterance = speechAccumulatorRef.current.trim();
         speechAccumulatorRef.current = '';
-        finishEntityHoldRef.current = false;
         if (finalUtterance) {
           commitTurn(finalUtterance);
         }
-      };
-      speechFinishTimerRef.current = setTimeout(() => {
-        const pendingTail = speechAccumulatorRef.current.trim();
-        // Partial entity tail (mid digit run, dangling "@", trailing
-        // "and/um") — hold ~400ms once instead of committing a fragment.
-        if (pendingTail && !finishEntityHoldRef.current && isPartialEntityTail(pendingTail)) {
-          finishEntityHoldRef.current = true;
-          speechFinishTimerRef.current = setTimeout(flushFinishWindow, 400);
-          return;
-        }
-        flushFinishWindow();
       }, FINISH_WINDOW_MS);
     };
 
@@ -3445,19 +3287,13 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // cut Cortex off mid-sentence.
         const words = text.split(/\s+/).filter(Boolean);
         const hasInterrupt = words.some((w) => INTERRUPT_COMMANDS.has(w.toLowerCase()));
-        // Back-channel gate (VAD-commit path): listener feedback like
-        // "mm hmm" must not cut Cortex off mid-sentence.
-        if (!hasInterrupt && isBackchannelText(text)) {
-          console.info(`[barge] backchannel-ignored "${text.slice(0, 40).replace(/\s+/g, ' ')}"`);
-          return;
-        }
         const allowed = bargeInAllowed(echo.matchRatio, words.length, hasInterrupt);
         logBargeDecision(text, echo, words.length, hasInterrupt, allowed);
         if (aiSpeaking && allowed) {
-          vsRef.current.stopSpeaking({ reason: 'barge-in-commit' });
+          vsRef.current.stopSpeaking();
           state.interruptRequested = true;
           state.wakeBypassUntil = Date.now() + WAKE_BYPASS_MS;
-          try { turnAbortRef.current?.abort(); } catch {}
+          try { turnAbortRef.current?.abort(); } catch { }
           activeSpeechRef.current = '';
           publish({ state: 'listening', level: 0.3, text: 'Interrupted — listening…' });
         } else if (aiSpeaking || inReverb) {
@@ -3517,7 +3353,6 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         clearTimeout(speechFinishTimerRef.current);
         speechFinishTimerRef.current = null;
       }
-      finishEntityHoldRef.current = false;
 
       const pending = speechAccumulatorRef.current.trim();
       speechAccumulatorRef.current = '';
@@ -3539,43 +3374,20 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       commitTurn(toCommit);
     };
 
-    // Eager-EOT speculative pause (~500ms silence, pre-commit): prefetch
-    // the LLM stream for the pending utterance. Same echo pre-check as
-    // onSpeechPause — a pause on Cortex's own voice must never spawn a
-    // speculative fetch. TurnResumed (VAD speech onset) aborts it cheaply.
-    const onSpeechPauseSpeculative = (interimText: string) => {
-      if (cancelled || !enabled || !EAGER_EOT_ENABLED) return;
-      const text = interimText.trim();
-      if (text.length < 3) return;
-      const aiSpeaking = vsRef.current.isSpeaking;
-      const inReverb = performance.now() - state.lastSpeechEndAt < REVERB_WINDOW_MS;
-      if ((aiSpeaking || inReverb)
-        && isAcousticEcho(text, activeSpeechRef.current, speechHistoryRef.current).isEcho) {
-        return;
-      }
-      startEagerSpec(text);
-    };
-
     apiRef.current = {
       onTranscript,
       onSpeechPause,
-      onSpeechPauseSpeculative,
-      onSpeechResumed: () => abortEagerSpec('resumed'),
       interrupt: () => {
         if (speechFinishTimerRef.current) {
           clearTimeout(speechFinishTimerRef.current);
           speechFinishTimerRef.current = null;
         }
         speechAccumulatorRef.current = '';
-        finishEntityHoldRef.current = false;
-        // Interrupt kills a pending speculative prefetch even when no turn
-        // is in flight — "stop" must mean stop.
-        abortEagerSpec('interrupt');
         if (!state.turnInFlight && !vsRef.current.isSpeaking) return;
         state.interruptRequested = true;
         state.wakeBypassUntil = Date.now() + WAKE_BYPASS_MS;
-        try { turnAbortRef.current?.abort(); } catch {}
-        vsRef.current.stopSpeaking({ reason: 'manual-interrupt' });
+        try { turnAbortRef.current?.abort(); } catch { }
+        vsRef.current.stopSpeaking();
         publish({ state: 'listening', level: 0.2, text: 'Interrupted — listening…' });
         // If the turn ignores the abort (unbounded await), free the queue
         // anyway after a short grace period — "stop" must always work.
@@ -3626,7 +3438,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         // uninterrupted "speech" is beyond any legit reply — cut it.
         if (performance.now() - state.speakingSince > 90000) {
           console.warn('[viz-voice] stuck speech watchdog — forcing stopSpeaking');
-          vsRef.current.stopSpeaking({ reason: 'stuck-speech-watchdog' });
+          vsRef.current.stopSpeaking();
           state.speakingSince = 0;
           sigPublish({ state: enabled ? 'listening' : 'idle', level: 0, text: enabled ? 'Listening…' : '' });
           return;
@@ -3686,7 +3498,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
             const now = Date.now();
             appendCortexChatMessage({ id: `viz-lu-${now}`, role: 'user', content: cleanText, timestamp: now });
             appendCortexChatMessage({ id: `viz-la-${now}`, role: 'cortex', content: exec.reply, timestamp: now + 1 });
-            try { vsRef.current?.speakStreamSentence(exec.reply, true, { voice: 'cortana', speed: 1.0 }); } catch {}
+            try { vsRef.current?.speakStreamSentence(exec.reply, true, { voice: 'cortana', speed: 1.0 }); } catch { }
             return;
           }
         }
@@ -3754,25 +3566,23 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ voice: true }),
-      }).catch(() => {});
+      }).catch(() => { });
       vsRef.current.startListening();
       publish({ state: 'listening', level: 0.08, text: 'Listening…' });
     } else {
       vsRef.current.stopListening();
-      vsRef.current.stopSpeaking({ reason: 'voice-disabled' });
+      vsRef.current.stopSpeaking();
       publish({ state: 'idle', level: 0, text: '' });
     }
 
     return () => {
       cancelled = true;
-      try { turnAbortRef.current?.abort(); } catch {}
+      try { turnAbortRef.current?.abort(); } catch { }
       if (speechFinishTimerRef.current) {
         clearTimeout(speechFinishTimerRef.current);
         speechFinishTimerRef.current = null;
       }
       speechAccumulatorRef.current = '';
-      finishEntityHoldRef.current = false;
-      abortEagerSpec('unmount');
       if (busTimer) clearInterval(busTimer);
       // Honesty: mic off / unmount must not leave the orb claiming
       // listening/speaking — publish idle so HUD + captions reset.
@@ -3784,7 +3594,7 @@ MANDATORY: weave a 3-4 sentence spoken "state of being" answer citing at least o
       apiRef.current = null;
       pendingQueue.length = 0;
       publishQueue();
-      try { vsRef.current.stopListening(); vsRef.current.stopSpeaking(); } catch {}
+      try { vsRef.current.stopListening(); vsRef.current.stopSpeaking(); } catch { }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);

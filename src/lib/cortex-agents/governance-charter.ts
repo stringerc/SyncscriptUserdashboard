@@ -21,7 +21,7 @@ const ROLE_TOOLS: Record<string, string[]> = {
   builder: [
     'run_command', 'read_file', 'write_file', 'edit_file', 'list_dir',
     'search_code', 'propose_agent_spawn', 'execute_task', 'memory_retain',
-    'memory_recall', 'read_event_log',
+    'memory_recall', 'read_event_log', 'runtime_wire', 'formal_math', 'harness2',
   ],
   ephemeral_agent: [
     'read_file', 'write_file', 'edit_file', 'list_dir', 'search_code',
@@ -30,7 +30,7 @@ const ROLE_TOOLS: Record<string, string[]> = {
   cortex_core: [
     'run_command', 'read_file', 'write_file', 'edit_file', 'list_dir',
     'search_code', 'propose_agent_spawn', 'execute_task', 'memory_retain',
-    'memory_recall', 'read_event_log',
+    'memory_recall', 'read_event_log', 'runtime_wire', 'formal_math', 'harness2',
   ],
 };
 
@@ -41,6 +41,9 @@ const ROLE_TOOL_NAMES: Record<string, string> = {
   edit_file: 'Edit File',
   list_dir: 'List Directory',
   search_code: 'Search Code',
+  runtime_wire: 'Runtime Wire',
+  formal_math: 'Formal Math & Lean 4 Prover',
+  harness2: 'Harness2 Recursive PPC Optimizer',
   propose_agent_spawn: 'Propose Agent Spawn',
   execute_task: 'Execute Task',
   memory_retain: 'Memory Retain',

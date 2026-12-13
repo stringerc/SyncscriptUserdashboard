@@ -17,6 +17,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fleetIntentEffectivePriority, activeFleetIntents } from './fleet-intents';
+import { recordFleetTrace } from '../cortex-agent/fleet-trace';
 
 export interface ResourceLock {
   taskId: string;
@@ -169,6 +170,24 @@ export function recordLockEvent(e: LockEvent) {
     if (Date.now() - lastContentionPersist > 60_000) persistContention();
   }
   adaptLockTTLs();
+  if (e.type !== 'renew') {
+    const severity = (e.type === 'deadlock' || e.type === 'renewfail') ? 'error'
+      : ['waitfail', 'yield', 'heal', 'ordergate', 'intentgate', 'reclaim'].includes(e.type) ? 'warn'
+      : 'info';
+    const holder = locks.get(e.resource);
+    recordFleetTrace({
+      ts: e.ts,
+      domain: 'lock',
+      kind: `lock.${e.type}`,
+      severity,
+      taskId: e.taskId,
+      agentId: holder?.agentId,
+      resource: e.resource,
+      durationMs: e.durationMs,
+      summary: `lock.${e.type} on ${e.resource} by ${e.taskId}${e.durationMs != null ? ` (${e.durationMs}ms)` : ''}${holder && holder.taskId !== e.taskId ? ` [held by ${holder.agentId}:${holder.taskId}]` : ''}`,
+      detail: { lockType: e.type, heldByTask: holder?.taskId, heldByAgent: holder?.agentId },
+    });
+  }
 }
 
 function percentile(sorted: number[], p: number): number {

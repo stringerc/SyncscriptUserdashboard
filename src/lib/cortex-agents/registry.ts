@@ -79,7 +79,7 @@ const key = (c: ModelCandidate) => `${c.provider}:${c.model}`;
  *  lanes and then serve garbage (a translate model once "answered" a
  *  synthesis call by echoing the prompt). Filtered at ordered(), the
  *  single routing chokepoint — pins cannot override this either. */
-const NON_CHAT_RE = /guard|safety|reward|translate|rerank|embed|moderation|whisper|tts|speech|image|video|ocr|caption|detect|segment|sentiment|classifier|nsfw|content.?filter/i;
+const NON_CHAT_RE = /:batch\b|guard|safety|reward|translate|rerank|embed|moderation|whisper|tts|speech|image|video|ocr|caption|detect|detector|synthetic|segment|sentiment|classifier|calibration|ising|gliner|\bpii\b|nsfw|content.?filter/i;
 export function isChatModel(modelId: string): boolean {
   return !NON_CHAT_RE.test(modelId);
 }
@@ -140,14 +140,27 @@ export class ModelMatrix {
 
   /** Register a catalog-discovered model; returns true if it was new.
    *  Discovered models enter PROBATION — tracked in health, visible to the
-   *  sentinel's probe rotation, but NOT routable. Promotion into a lane
-   *  happens only after a successful probe (see recordProbe). This is the
-   *  gate that keeps failover from ever wandering into unvetted models. */
+   *  sentinel's probe rotation, but NOT routable. Non-chat utilities are
+   *  immediately retired so they never pollute 'unknown' or consume probes. */
   discover(provider: string, modelId: string): boolean {
     const c = { provider, model: modelId };
     if (this.health.has(key(c))) return false;
-    this.ensureHealth(c, 'catalog');
+    const h = this.ensureHealth(c, 'catalog');
+    if (!isChatModel(modelId)) {
+      const now = Date.now();
+      h.status = 'retired';
+      h.retiredAt = now;
+      h.retireReason = 'non-chat capability filter';
+      h.lastCheckAt = now;
+    }
     return true;
+  }
+
+  private evictFromLanes(c: ModelCandidate): void {
+    const k = key(c);
+    for (const t of ['fast', 'reason', 'deep'] as RouteTier[]) {
+      this.lanes[t] = this.lanes[t].filter((x) => key(x) !== k);
+    }
   }
 
   private inLane(c: ModelCandidate): boolean {
@@ -171,19 +184,135 @@ export class ModelMatrix {
 
   isUsable(h: ModelHealth | undefined, now = Date.now()): boolean {
     if (!h) return true; // unprobed config candidates are allowed once
-    if (h.status === 'down') return false;
+    if (h.status === 'down' || h.status === 'retired') return false;
     if (h.cooldownUntil && h.cooldownUntil > now) return false;
     return true;
   }
 
-  recordProbe(provider: string, model: string, ok: boolean, latencyMs?: number, permanent = false): ModelHealth {
+  /** Retire a non-seed model from routing and active probing. Matrix seed
+   *  entries stay eligible for rehabilitation (cooled down, never evicted). */
+  retireModel(provider: string, model: string, reason: string, now = Date.now(), cooldownMs = 6 * 3600_000): ModelHealth | undefined {
+    const k = `${provider}:${model}`;
+    const h = this.health.get(k);
+    if (!h) return undefined;
+    h.lastCheckAt = h.lastCheckAt ?? now;
+    h.cooldownUntil = Math.max(h.cooldownUntil ?? 0, now + cooldownMs);
+    if (h.source === 'matrix') {
+      h.status = 'down';
+      return h;
+    }
+    h.status = 'retired';
+    h.retiredAt = now;
+    h.retireReason = reason;
+    this.evictFromLanes({ provider, model });
+    return h;
+  }
+
+  /** Batch-quarantine catalog entries for a provider (e.g., OpenRouter 402
+   *  billing exhausted on non-:free models) without touching matrix seeds. */
+  quarantineProviderCatalog(
+    provider: string,
+    predicate: (h: ModelHealth) => boolean,
+    reason: string,
+    now = Date.now(),
+    cooldownMs = 6 * 3600_000,
+  ): number {
+    let count = 0;
+    for (const h of this.health.values()) {
+      if (h.provider !== provider || h.source !== 'catalog' || h.status === 'retired') continue;
+      if (!predicate(h)) continue;
+      h.status = 'retired';
+      h.retiredAt = now;
+      h.retireReason = reason;
+      h.lastCheckAt = h.lastCheckAt ?? now;
+      h.cooldownUntil = Math.max(h.cooldownUntil ?? 0, now + cooldownMs);
+      this.evictFromLanes({ provider: h.provider, model: h.id });
+      count++;
+    }
+    return count;
+  }
+
+  /** Retire/evict any entry failing isChatModel() (e.g. after NON_CHAT_RE updates). */
+  pruneNonChat(now = Date.now()): number {
+    let pruned = 0;
+    for (const h of this.health.values()) {
+      if (isChatModel(h.id)) continue;
+      this.evictFromLanes({ provider: h.provider, model: h.id });
+      if (h.source !== 'matrix' && h.status !== 'retired') {
+        h.status = 'retired';
+        h.retiredAt = now;
+        h.retireReason = 'non-chat capability filter';
+        h.lastCheckAt = h.lastCheckAt ?? now;
+        pruned++;
+      }
+    }
+    return pruned;
+  }
+
+  /** Restore persisted registry entries (keeping seeds intact and retiring non-chat). */
+  restoreSnapshot(savedAt: number, entries: ModelHealth[], maxAgeMs = 12 * 3600_000, now = Date.now()): number {
+    if (!Number.isFinite(savedAt) || now - savedAt > maxAgeMs || !Array.isArray(entries)) return 0;
+    let restored = 0;
+    for (const raw of entries) {
+      if (!raw || typeof raw.provider !== 'string' || typeof raw.id !== 'string') continue;
+      const k = `${raw.provider}:${raw.id}`;
+      const existing = this.health.get(k);
+      if (existing?.source === 'matrix') {
+        existing.latencyMsP50 = typeof raw.latencyMsP50 === 'number' ? raw.latencyMsP50 : existing.latencyMsP50;
+        existing.lastCheckAt = typeof raw.lastCheckAt === 'number' ? raw.lastCheckAt : existing.lastCheckAt;
+        existing.consecutiveFailures = typeof raw.consecutiveFailures === 'number' ? raw.consecutiveFailures : 0;
+        existing.consecutiveSuccesses = typeof raw.consecutiveSuccesses === 'number' ? raw.consecutiveSuccesses : 0;
+        existing.status = raw.status === 'retired' ? 'down' : (raw.status || existing.status);
+        existing.cooldownUntil = typeof raw.cooldownUntil === 'number' && raw.cooldownUntil > now
+          ? Math.min(raw.cooldownUntil, now + 5 * 60_000)
+          : null;
+        restored++;
+      } else if (!existing && raw.source === 'catalog') {
+        const tierFit = Array.isArray(raw.tierFit) && raw.tierFit.length ? raw.tierFit : inferTierFit(raw.id);
+        const h: ModelHealth = {
+          id: raw.id,
+          provider: raw.provider,
+          tierFit,
+          status: raw.status || 'unknown',
+          latencyMsP50: typeof raw.latencyMsP50 === 'number' ? raw.latencyMsP50 : null,
+          lastCheckAt: typeof raw.lastCheckAt === 'number' ? raw.lastCheckAt : null,
+          consecutiveFailures: typeof raw.consecutiveFailures === 'number' ? raw.consecutiveFailures : 0,
+          consecutiveSuccesses: typeof raw.consecutiveSuccesses === 'number' ? raw.consecutiveSuccesses : 0,
+          cooldownUntil: typeof raw.cooldownUntil === 'number' ? raw.cooldownUntil : null,
+          retiredAt: raw.retiredAt,
+          retireReason: raw.retireReason,
+          source: 'catalog',
+        };
+        this.health.set(k, h);
+        const c = { provider: h.provider, model: h.id };
+        if (h.status === 'healthy' && isChatModel(h.id) && !this.inLane(c)) {
+          this.lanes[this.laneFor(c)].push(c);
+        }
+        restored++;
+      }
+    }
+    this.pruneNonChat(now);
+    return restored;
+  }
+
+  recordProbe(
+    provider: string,
+    model: string,
+    ok: boolean,
+    latencyMs?: number,
+    permanent = false,
+    reason?: string,
+  ): ModelHealth {
     const h = this.ensureHealth({ provider, model }, 'probe');
-    h.lastCheckAt = Date.now();
+    const now = Date.now();
+    h.lastCheckAt = now;
     if (ok) {
       h.consecutiveFailures = 0;
       h.consecutiveSuccesses = (h.consecutiveSuccesses || 0) + 1;
       h.cooldownUntil = null;
       h.status = 'healthy';
+      delete h.retiredAt;
+      delete h.retireReason;
       if (typeof latencyMs === 'number' && latencyMs >= 0) {
         h.latencyMsP50 = h.latencyMsP50 == null
           ? latencyMs
@@ -198,21 +327,26 @@ export class ModelMatrix {
     } else {
       h.consecutiveFailures += 1;
       h.consecutiveSuccesses = 0;
-      // Hysteresis: one transient failure keeps the prior label — the
-      // cooldown already sidelines the model; demoting on a single miss
-      // made healthy↔degraded flap every probe cycle and churned lane
-      // ordering (the "fleet status inconsistency" Cortex reported).
-      // Second consecutive failure earns 'degraded'; third 'down'.
-      h.status = h.consecutiveFailures >= 3 ? 'down'
-        : h.consecutiveFailures >= 2 ? 'degraded'
-        : (h.status === 'down' ? 'degraded' : h.status);
-      // Permanent failures (auth/billing: 401/402/403) can't self-heal in
-      // seconds — cool down hard so the lane stops hammering a dead key.
-      // Transient failures (429/5xx/timeouts) keep the short backoff.
       const backoff = permanent
         ? Math.min(60 * 60_000, 15 * 60_000)
         : Math.min(10 * 60_000, 30_000 * 2 ** Math.min(h.consecutiveFailures - 1, 4));
-      h.cooldownUntil = Date.now() + backoff;
+      h.cooldownUntil = now + backoff;
+
+      const neverSucceeded = !(h.consecutiveSuccesses && h.consecutiveSuccesses > 0) && h.latencyMsP50 == null;
+      if (h.source === 'catalog' && (!isChatModel(model) || permanent || (h.consecutiveFailures >= 3 && neverSucceeded) || h.consecutiveFailures >= 5)) {
+        h.status = 'retired';
+        h.retiredAt = now;
+        h.retireReason = reason || (!isChatModel(model) ? 'non-chat capability filter' : permanent ? 'permanent probe failure' : 'repeated probe failures');
+        h.cooldownUntil = now + Math.max(backoff, 6 * 3600_000);
+        this.evictFromLanes({ provider, model });
+      } else {
+        // Hysteresis: one transient failure keeps the prior label — the
+        // cooldown already sidelines the model; demoting on a single miss
+        // made healthy↔degraded flap every probe cycle.
+        h.status = h.consecutiveFailures >= 3 ? 'down'
+          : h.consecutiveFailures >= 2 ? 'degraded'
+          : (h.status === 'down' ? 'degraded' : h.status);
+      }
     }
     return h;
   }
@@ -247,11 +381,10 @@ export class ModelMatrix {
     };
     const latency = (c: ModelCandidate) => this.healthOf(c.provider, c.model)?.latencyMsP50 ?? 60_000;
     const weight = (c: ModelCandidate) => c.weight ?? inferWeight(c.model);
-    if (tier === 'deep') {
-      // Deep lane = quality lane: healthy beats degraded, then strongest
-      // model wins, latency only breaks ties. A fast 30B reasoner must
-      // never outrank a healthy 500B+ on analysis work — that was the
-      // consult-truncation bug (nano-omni serving deep-tier replies).
+    if (tier === 'deep' || tier === 'reason') {
+      // Quality/tool-capable lanes: healthy beats degraded, then stronger
+      // capability weight (550B/120B) wins over small catalog curiosities,
+      // with latency breaking ties within equal weight classes.
       return usable.sort((a, b) =>
         statusPenalty(a) - statusPenalty(b) ||
         weight(b) - weight(a) ||
@@ -271,17 +404,111 @@ export class ModelMatrix {
     return [...this.lanes[tier]];
   }
 
-  /** Probation candidates: discovered, tier-matched, never yet probe-verified. */
-  probationCandidates(tier: RouteTier): ModelCandidate[] {
-    const out: ModelCandidate[] = [];
+  /** Probation candidates: discovered, chat-capable, not retired, off cooldown.
+   *  Sorted with never-probed (lastCheckAt == null) first so probation cannot starve. */
+  probationCandidates(tier: RouteTier, now = Date.now()): ModelCandidate[] {
+    const out: ModelHealth[] = [];
     const seen = new Set(this.lanes[tier].map(key));
     for (const h of this.health.values()) {
-      if (h.source === 'catalog' && h.tierFit.includes(tier) && !seen.has(`${h.provider}:${h.id}`)) {
-        out.push({ provider: h.provider, model: h.id });
-        seen.add(`${h.provider}:${h.id}`);
+      const k = `${h.provider}:${h.id}`;
+      if (
+        h.source === 'catalog' &&
+        h.status !== 'retired' &&
+        isChatModel(h.id) &&
+        h.tierFit.includes(tier) &&
+        !seen.has(k) &&
+        (!h.cooldownUntil || h.cooldownUntil <= now)
+      ) {
+        out.push(h);
+        seen.add(k);
       }
     }
+    out.sort((a, b) => {
+      const aUnprobed = a.lastCheckAt == null ? 0 : 1;
+      const bUnprobed = b.lastCheckAt == null ? 0 : 1;
+      if (aUnprobed !== bUnprobed) return aUnprobed - bUnprobed;
+      const aFree = a.id.endsWith(':free') ? 0 : 1;
+      const bFree = b.id.endsWith(':free') ? 0 : 1;
+      if (aFree !== bFree) return aFree - bFree;
+      return inferWeight(b.id) - inferWeight(a.id);
+    });
+    return out.map((h) => ({ provider: h.provider, model: h.id }));
+  }
+
+  /** Interleaved catalog probation queue across all providers so large catalogs
+   *  (OpenRouter) never starve smaller catalogs (NVIDIA NIM). */
+  allProbationTargets(now = Date.now()): ModelCandidate[] {
+    const byProvider = new Map<string, ModelHealth[]>();
+    const laneKeys = new Set<string>();
+    for (const t of ['fast', 'reason', 'deep'] as RouteTier[]) {
+      for (const c of this.lanes[t]) laneKeys.add(key(c));
+    }
+    for (const h of this.health.values()) {
+      const k = `${h.provider}:${h.id}`;
+      if (
+        h.source !== 'catalog' ||
+        h.status === 'retired' ||
+        !isChatModel(h.id) ||
+        laneKeys.has(k) ||
+        (h.cooldownUntil && h.cooldownUntil > now)
+      ) continue;
+      let bucket = byProvider.get(h.provider);
+      if (!bucket) { bucket = []; byProvider.set(h.provider, bucket); }
+      bucket.push(h);
+    }
+    const queues: ModelHealth[][] = [];
+    for (const list of byProvider.values()) {
+      list.sort((a, b) => {
+        const aUnprobed = a.lastCheckAt == null ? 0 : 1;
+        const bUnprobed = b.lastCheckAt == null ? 0 : 1;
+        if (aUnprobed !== bUnprobed) return aUnprobed - bUnprobed;
+        const aFree = a.id.endsWith(':free') ? 0 : 1;
+        const bFree = b.id.endsWith(':free') ? 0 : 1;
+        if (aFree !== bFree) return aFree - bFree;
+        return inferWeight(b.id) - inferWeight(a.id);
+      });
+      queues.push(list);
+    }
+    const out: ModelCandidate[] = [];
+    let idx = 0;
+    while (true) {
+      let pushed = false;
+      for (const q of queues) {
+        if (idx < q.length) {
+          out.push({ provider: q[idx].provider, model: q[idx].id });
+          pushed = true;
+        }
+      }
+      if (!pushed) break;
+      idx++;
+    }
     return out;
+  }
+
+  /** Routable lane members due for probe/rehabilitation (respects cooldowns
+   *  and avoids hammering recently-healthy free-tier providers). */
+  rehabilitationTargets(now = Date.now(), healthyRecheckMs = 3 * 60_000): ModelCandidate[] {
+    const seen = new Set<string>();
+    const items: { c: ModelCandidate; priority: number }[] = [];
+    for (const tier of ['fast', 'reason', 'deep'] as const) {
+      for (const c of this.lanes[tier]) {
+        const k = key(c);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        const h = this.healthOf(c.provider, c.model);
+        if (h?.status === 'retired') continue;
+        if (h?.cooldownUntil && h.cooldownUntil > now) continue;
+        if (h?.status === 'healthy' && h.lastCheckAt && now - h.lastCheckAt < healthyRecheckMs) continue;
+        const priority =
+          !h || h.status === 'unknown' ? 0
+            : h.status === 'down' ? 1
+            : h.status === 'degraded' ? 2
+            : 3;
+        items.push({ c, priority });
+      }
+    }
+    items.sort((a, b) => a.priority - b.priority);
+    return items.map((x) => x.c);
   }
 
   /** Lane members PLUS probation candidates — what the sentinel should probe. */

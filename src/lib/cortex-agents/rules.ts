@@ -12,10 +12,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { cortexObsidianMemory } from '../cortex-obsidian-memory';
 
+const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
+
 export const RULES_DIR = '04 - Rules';
-export const LOCAL_RULES_DIR = path.join(process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime'), 'rules');
+export const LOCAL_RULES_DIR = IS_NODE
+  ? path.join(process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime'), 'rules')
+  : '.cortex-runtime/rules';
 
 export function vaultFolder(folder: string): string | null {
+  if (!IS_NODE) return null;
   try {
     const p = path.join(cortexObsidianMemory.getVaultPath(), folder);
     return fs.existsSync(p) ? p : null;
@@ -23,7 +28,7 @@ export function vaultFolder(folder: string): string | null {
 }
 
 export function listMd(dir: string | null): string[] {
-  if (!dir) return [];
+  if (!IS_NODE || !dir) return [];
   try { return fs.readdirSync(dir).filter((f) => f.endsWith('.md')); }
   catch { return []; }
 }
@@ -45,6 +50,7 @@ function tokenScore(text: string, tokens: Set<string>): number {
 
 /** Add a synthesized rule to local runtime rules (Pillar 2: Recursive Learning). */
 export function addDistilledRule(id: string, text: string, evidence: string[] = []): boolean {
+  if (!IS_NODE) return false;
   try {
     fs.mkdirSync(LOCAL_RULES_DIR, { recursive: true });
     const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -59,6 +65,7 @@ export function addDistilledRule(id: string, text: string, evidence: string[] = 
 
 /** Rules relevant to a task instruction, formatted for a system prompt. */
 export function relevantRules(instruction: string, limit = 4): string {
+  if (!IS_NODE) return '';
   const dirs = [vaultFolder(RULES_DIR), LOCAL_RULES_DIR].filter(Boolean) as string[];
   const allScored: { file: string; text: string; score: number }[] = [];
   const tokens = new Set(instruction.toLowerCase().split(/[^a-z0-9]+/).filter((t) => t.length > 3));

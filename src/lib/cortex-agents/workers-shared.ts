@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fleetIntentBoost } from './fleet-intents';
+import { extractTaskResources } from './resource-conflicts';
 
 // ── Per-agent memory (spawned agents only) ────────────────────────
 // JSONL journal at .cortex-runtime/agent-memory/<agentId>.jsonl — the
@@ -222,6 +223,142 @@ export function readStepLockKeys(
     if (s) raws.push(s);
   }
   return [...new Set(raws)].map((p) => `file:${resolve(p)}`);
+}
+
+export interface ArtifactCheckEntry {
+  path: string;
+  via: string;
+  verdict: string;
+  bytes: number;
+  note?: string;
+}
+
+export interface ArtifactVerificationSummary {
+  declared: number;
+  verified: number;
+  failures: ArtifactCheckEntry[];
+  allVerified: boolean;
+  semanticJudged?: number;
+  checkedAt?: number;
+}
+
+/**
+ * Thrown by self-verifying workers when promised or written artifacts fail
+ * deterministic disk/content/semantic verification so the runtime transitions
+ * the task to `failed` instead of incrementing `tasksCompleted`.
+ */
+export class ArtifactVerificationError extends Error {
+  readonly artifactVerification: ArtifactVerificationSummary;
+  readonly details?: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    artifactVerification: ArtifactVerificationSummary,
+    details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = 'ArtifactVerificationError';
+    this.artifactVerification = artifactVerification;
+    this.details = details;
+  }
+}
+
+export function resolveArtifactPath(raw: string, wsRoot?: string): string {
+  const s = String(raw || '').trim();
+  const base = wsRoot || process.cwd();
+  const expanded = s.startsWith('~/') ? path.join(process.env.HOME || base, s.slice(2)) : s;
+  return path.isAbsolute(expanded) ? path.normalize(expanded) : path.resolve(base, expanded);
+}
+
+const ARTIFACT_FILE_EXT_RE = /\.(md|markdown|txt|json|jsonl|ya?ml|ts|tsx|js|jsx|mjs|cjs|py|sh|csv|html|pdf|svg|png)$/i;
+const SHELL_REDIRECT_RE = /(?:>>?|\|\s*tee(?:\s+-a)?)\s+["']?((?:~\/|\/|\.\.?\/)?[\w./\-]+\.(?:md|markdown|txt|json|jsonl|ya?ml|ts|tsx|js|jsx|mjs|cjs|py|sh|csv|html))["']?/gi;
+
+export function extractShellWriteTargets(command: string, wsRoot?: string): string[] {
+  const out: string[] = [];
+  SHELL_REDIRECT_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = SHELL_REDIRECT_RE.exec(String(command || ''))) !== null) {
+    out.push(resolveArtifactPath(m[1], wsRoot));
+    if (out.length >= 8) break;
+  }
+  return [...new Set(out)];
+}
+
+export function collectExpectedArtifacts(
+  task: { kind?: string; title?: string; input?: Record<string, unknown> },
+  extraWrites: Array<{ path: string; via: string }> = [],
+): Array<{ path: string; via: string }> {
+  const expected: Array<{ path: string; via: string }> = [];
+  const seen = new Set<string>();
+  const input = (task.input || {}) as Record<string, unknown>;
+  const wsRoot = typeof input.workspace === 'string' && input.workspace ? input.workspace : process.cwd();
+
+  const add = (raw: string, via: string) => {
+    const clean = String(raw || '').trim();
+    if (!clean) return;
+    const abs = resolveArtifactPath(clean, wsRoot);
+    if (!seen.has(abs)) {
+      seen.add(abs);
+      expected.push({ path: abs, via });
+    }
+  };
+
+  for (const w of extraWrites) add(w.path, w.via);
+
+  for (const key of ['outputPath', 'output', 'file', 'path'] as const) {
+    const v = str(input[key]);
+    if (v && (key === 'outputPath' || ARTIFACT_FILE_EXT_RE.test(v))) add(v, `input.${key}`);
+  }
+  for (const arrKey of ['expectedArtifacts', 'files'] as const) {
+    const arr = input[arrKey];
+    if (!Array.isArray(arr)) continue;
+    for (const item of arr.slice(0, 12)) {
+      const p = typeof item === 'string' ? item : str((item as any)?.path);
+      if (p && (arrKey === 'expectedArtifacts' || ARTIFACT_FILE_EXT_RE.test(p))) add(p, `input.${arrKey}`);
+    }
+  }
+
+  // Reuse resource-conflicts extraction for write targets declared in instructions.
+  const resources = extractTaskResources({
+    kind: task.kind || 'build',
+    title: task.title,
+    input: task.input,
+  });
+  for (const wPath of resources.writes) {
+    if (expected.length >= 12) break;
+    add(wPath, 'instruction');
+  }
+  return expected.slice(0, 12);
+}
+
+/**
+ * Shared deterministic structural + content verification pass for any
+ * declared or written artifact paths.
+ */
+export function verifyExpectedArtifacts(
+  expected: Array<{ path: string; via: string }>,
+  taskStartMs: number,
+  instruction: string,
+  opts?: { checkContent?: boolean },
+): { checks: ArtifactCheckEntry[]; failures: ArtifactCheckEntry[] } {
+  const checks: ArtifactCheckEntry[] = [];
+  for (const exp of expected.slice(0, 12)) {
+    const { verdict, bytes } = verifyArtifactOnDisk(exp.path, exp.via, taskStartMs);
+    checks.push({ path: exp.path, via: exp.via, verdict, bytes });
+  }
+  if (opts?.checkContent !== false) {
+    for (const c of checks) {
+      if (c.verdict !== 'verified') continue;
+      const cc = verifyArtifactContent(c.path, instruction);
+      if (cc.verdict !== 'verified') {
+        c.verdict = cc.verdict;
+        c.note = cc.note;
+      } else if (cc.note) {
+        c.note = cc.note;
+      }
+    }
+  }
+  return { checks, failures: checks.filter((c) => c.verdict !== 'verified') };
 }
 
 /**

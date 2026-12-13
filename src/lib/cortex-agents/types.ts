@@ -126,7 +126,7 @@ export interface AgentState {
   recentTaskIds: string[];
 }
 
-export type ModelHealthStatus = 'healthy' | 'degraded' | 'down' | 'unknown';
+export type ModelHealthStatus = 'healthy' | 'degraded' | 'down' | 'unknown' | 'retired';
 
 export interface ModelHealth {
   /** Provider-native model id, e.g. 'nvidia/nemotron-3-ultra-550b-a55b'. */
@@ -143,6 +143,10 @@ export interface ModelHealth {
    *  model shouldn't lose its label on a single transient failure. */
   consecutiveSuccesses?: number;
   cooldownUntil: number | null;
+  /** When this catalog model was auto-retired/quarantined from routing & probes. */
+  retiredAt?: number;
+  /** Human-readable reason for retirement or provider quarantine. */
+  retireReason?: string;
   /** Where this entry came from: seed matrix, NIM catalog, or probe discovery. */
   source: 'matrix' | 'catalog' | 'probe';
 }

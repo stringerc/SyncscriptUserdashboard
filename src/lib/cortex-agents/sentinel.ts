@@ -72,8 +72,20 @@ export function tailModelHealthHistory(limit = 100): Record<string, unknown>[] {
 
 const CATALOG_INTERVAL_MS = 5 * 60_000;
 const PROBE_INTERVAL_MS = 60_000;
-const PROBE_TIMEOUT_MS = 8_000;
-const MAX_PROBE_MODELS = 24; // bound spend: only matrix-relevant + sample
+const PROBE_TIMEOUT_MS = 15_000;
+const MAX_LANE_PROBES_PER_CYCLE = 14;
+const MAX_PROBATION_PER_CYCLE = 16;
+const PROBE_CONCURRENCY = 4;
+
+export interface ProbeSweepSummary {
+  probed: number;
+  ok: number;
+  failed: number;
+  promoted: number;
+  retired: number;
+  quarantined: Record<string, number>;
+  remainingUnprobed: number;
+}
 
 export class ModelSentinel {
   private timerCatalog: ReturnType<typeof setInterval> | null = null;
@@ -82,6 +94,7 @@ export class ModelSentinel {
   private knownCatalogIds = new Set<string>();
   private lastLoggedStatus = new Map<string, string>();
   lastCatalogScan: { at: number; perProvider: Record<string, { ids: number; discovered: number }> } | null = null;
+  lastSweep: (ProbeSweepSummary & { at: number }) | null = null;
 
   constructor(
     private matrix: ModelMatrix,
@@ -92,8 +105,10 @@ export class ModelSentinel {
 
   start() {
     if (this.timerCatalog || this.timerProbe) return;
-    void this.catalogScan();
-    void this.probeCycle();
+    void (async () => {
+      await this.catalogScan();
+      await this.drainProbation(6, 20);
+    })();
     this.timerCatalog = setInterval(() => void this.catalogScan(), CATALOG_INTERVAL_MS);
     this.timerProbe = setInterval(() => void this.probeCycle(), PROBE_INTERVAL_MS);
     this.timerCatalog.unref?.();
@@ -132,43 +147,59 @@ export class ModelSentinel {
         // the actual routing signal. Sentinel must not die with its sources.
       }
     }
+    this.matrix.pruneNonChat();
     this.lastCatalogScan = { at: Date.now(), perProvider };
     return discovered;
   }
 
-  /** One health-probe cycle over matrix-relevant models. */
-  async probeCycle(): Promise<void> {
-    if (this.probing || !this.probeFactory) return;
-    this.probing = true;
-    try {
-      // Probe every candidate the matrix could route to, capped for spend.
-      const targets: { provider: string; model: string }[] = [];
-      const seen = new Set<string>();
-      for (const tier of ['fast', 'reason', 'deep'] as const) {
-        for (const c of this.matrix.laneMembers(tier)) {
-          const k = `${c.provider}:${c.model}`;
-          if (!seen.has(k)) { seen.add(k); targets.push(c); }
+  private remainingUnprobedCount(): number {
+    return this.matrix.allHealth().filter(
+      (h) => h.source === 'catalog' && h.status === 'unknown' && h.lastCheckAt == null,
+    ).length;
+  }
+
+  private async runProbeBatch(targets: { provider: string; model: string }[]): Promise<ProbeSweepSummary> {
+    const summary: ProbeSweepSummary = {
+      probed: 0,
+      ok: 0,
+      failed: 0,
+      promoted: 0,
+      retired: 0,
+      quarantined: {},
+      remainingUnprobed: 0,
+    };
+    if (!this.probeFactory || targets.length === 0) {
+      summary.remainingUnprobed = this.remainingUnprobedCount();
+      return summary;
+    }
+
+    const retiredBefore = new Set(
+      this.matrix.allHealth().filter((h) => h.status === 'retired').map((h) => `${h.provider}:${h.id}`),
+    );
+    const healthyCatalogBefore = new Set(
+      this.matrix.allHealth().filter((h) => h.source === 'catalog' && h.status === 'healthy').map((h) => `${h.provider}:${h.id}`),
+    );
+    const billing402Hits = new Map<string, number>();
+    const quarantinedProviders = new Set<string>();
+    let cursor = 0;
+
+    const worker = async () => {
+      while (cursor < targets.length) {
+        const t = targets[cursor++];
+        if (!t) break;
+        const before = this.matrix.healthOf(t.provider, t.model);
+        if (
+          before?.source === 'catalog' &&
+          !t.model.endsWith(':free') &&
+          quarantinedProviders.has(t.provider)
+        ) {
+          continue;
         }
-      }
-      // Probation: catalog-discovered models get a rotating random sample
-      // each cycle so the whole catalog is eventually vetted without ever
-      // letting an unprobed model route.
-      const probation = (['fast', 'reason', 'deep'] as const)
-        .flatMap((t) => this.matrix.probationCandidates(t));
-      for (let i = probation.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [probation[i], probation[j]] = [probation[j], probation[i]];
-      }
-      for (const c of probation.slice(0, 8)) {
-        const k = `${c.provider}:${c.model}`;
-        if (!seen.has(k)) { seen.add(k); targets.push(c); }
-      }
-      const batch = targets.slice(0, MAX_PROBE_MODELS);
-      // Serial probes: gentle on rate limits, and each result lands fast.
-      for (const t of batch) {
-        const probe = this.probeFactory(t.provider, t.model);
+        const isCatalog = before?.source === 'catalog';
+        const probe = this.probeFactory!(t.provider, t.model);
         const started = Date.now();
         const key = `${t.provider}:${t.model}`;
+        summary.probed++;
         try {
           const res = await Promise.race([
             probe(),
@@ -177,6 +208,7 @@ export class ModelSentinel {
           ]);
           const latencyMs = res?.latencyMs ?? Date.now() - started;
           const h = this.matrix.recordProbe(t.provider, t.model, true, latencyMs);
+          summary.ok++;
           this.emit({ type: 'model.health', model: h, at: Date.now() });
           const prev = this.lastLoggedStatus.get(key);
           if (prev !== h.status) {
@@ -188,13 +220,15 @@ export class ModelSentinel {
             });
           }
         } catch (e: any) {
-          // Auth/billing failures (401/402/403) and retired upstream models
-          // (410 Gone, e.g. deepseek-v4.1-flash pulled from NIM) can't
-          // self-heal — mark permanent so the matrix cools the model down
-          // hard instead of retrying every minute against a dead endpoint.
           const httpStatus = typeof e?.status === 'number' ? e.status : undefined;
-          const permanent = httpStatus != null && [401, 402, 403, 410].includes(httpStatus);
-          const h = this.matrix.recordProbe(t.provider, t.model, false, undefined, permanent);
+          const reason = httpStatus ? `http ${httpStatus}` : String(e?.message || e).slice(0, 80);
+          const permanent = httpStatus != null && (
+            isCatalog
+              ? [401, 402, 403, 404, 410].includes(httpStatus)
+              : [401, 402, 403, 410].includes(httpStatus)
+          );
+          const h = this.matrix.recordProbe(t.provider, t.model, false, undefined, permanent, reason);
+          summary.failed++;
           this.emit({ type: 'model.health', model: h, at: Date.now() });
           this.lastLoggedStatus.set(key, h.status);
           appendHealthHistory({
@@ -203,8 +237,113 @@ export class ModelSentinel {
             health: h.status, consecutiveFailures: h.consecutiveFailures,
             cooldownUntil: h.cooldownUntil,
           });
+
+          if (isCatalog && httpStatus === 402 && !t.model.endsWith(':free') && !quarantinedProviders.has(t.provider)) {
+            const hits = (billing402Hits.get(t.provider) ?? 0) + 1;
+            billing402Hits.set(t.provider, hits);
+            if (hits >= 3) {
+              quarantinedProviders.add(t.provider);
+              const qCount = this.matrix.quarantineProviderCatalog(
+                t.provider,
+                (entry) => entry.status !== 'healthy' && !entry.id.endsWith(':free'),
+                'provider billing exhausted (http 402)',
+              );
+              if (qCount > 0) {
+                summary.quarantined[t.provider] = (summary.quarantined[t.provider] ?? 0) + qCount;
+                appendHealthHistory({
+                  provider: t.provider,
+                  model: '*catalog-paid*',
+                  ok: false,
+                  httpStatus: 402,
+                  permanent: true,
+                  error: `Auto-quarantined ${qCount} unprobed paid catalog model(s) on 402 billing exhaustion`,
+                  health: 'retired',
+                });
+              }
+            }
+          }
         }
       }
+    };
+
+    const workers = Array.from({ length: Math.min(PROBE_CONCURRENCY, targets.length) }, () => worker());
+    await Promise.all(workers);
+    for (const h of this.matrix.allHealth()) {
+      const k = `${h.provider}:${h.id}`;
+      if (h.status === 'retired' && !retiredBefore.has(k)) summary.retired++;
+      if (h.source === 'catalog' && h.status === 'healthy' && !healthyCatalogBefore.has(k)) summary.promoted++;
+    }
+    summary.remainingUnprobed = this.remainingUnprobedCount();
+    this.lastSweep = { ...summary, at: Date.now() };
+    return summary;
+  }
+
+  /** Autonomous periodic cycle: rehabilitates due lane members (skipping
+   *  models still in cooldown) AND drains a dedicated catalog probation slice
+   *  so probation never starves behind matrix routes. */
+  async probeCycle(): Promise<ProbeSweepSummary | null> {
+    if (this.probing || !this.probeFactory) return null;
+    this.probing = true;
+    try {
+      const now = Date.now();
+      const targets: { provider: string; model: string }[] = [];
+      const seen = new Set<string>();
+      for (const c of this.matrix.rehabilitationTargets(now).slice(0, MAX_LANE_PROBES_PER_CYCLE)) {
+        const k = `${c.provider}:${c.model}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        targets.push(c);
+      }
+      for (const c of this.matrix.allProbationTargets(now).slice(0, MAX_PROBATION_PER_CYCLE)) {
+        const k = `${c.provider}:${c.model}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        targets.push(c);
+      }
+      return await this.runProbeBatch(targets);
+    } finally {
+      this.probing = false;
+    }
+  }
+
+  private mergeSweepSummary(totals: ProbeSweepSummary, part: ProbeSweepSummary): void {
+    totals.probed += part.probed;
+    totals.ok += part.ok;
+    totals.failed += part.failed;
+    totals.promoted += part.promoted;
+    totals.retired += part.retired;
+    totals.remainingUnprobed = part.remainingUnprobed;
+    for (const [p, n] of Object.entries(part.quarantined)) {
+      totals.quarantined[p] = (totals.quarantined[p] ?? 0) + n;
+    }
+  }
+
+  /** Rapid backlog drain used on boot and manual /api/cortex/models/refresh. */
+  async drainProbation(maxBatches = 6, batchSize = 20): Promise<ProbeSweepSummary> {
+    const totals: ProbeSweepSummary = {
+      probed: 0,
+      ok: 0,
+      failed: 0,
+      promoted: 0,
+      retired: 0,
+      quarantined: {},
+      remainingUnprobed: this.remainingUnprobedCount(),
+    };
+    if (this.probing || !this.probeFactory) return totals;
+    this.probing = true;
+    try {
+      const laneDue = this.matrix.rehabilitationTargets(Date.now()).slice(0, MAX_LANE_PROBES_PER_CYCLE);
+      if (laneDue.length) this.mergeSweepSummary(totals, await this.runProbeBatch(laneDue));
+      for (let b = 0; b < maxBatches; b++) {
+        const batch = this.matrix.allProbationTargets(Date.now()).slice(0, batchSize);
+        if (!batch.length) break;
+        const r = await this.runProbeBatch(batch);
+        this.mergeSweepSummary(totals, r);
+        if (r.probed === 0) break;
+      }
+      totals.remainingUnprobed = this.remainingUnprobedCount();
+      this.lastSweep = { ...totals, at: Date.now() };
+      return totals;
     } finally {
       this.probing = false;
     }

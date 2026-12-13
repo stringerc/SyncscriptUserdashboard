@@ -32,8 +32,8 @@ function postVaultAction(action: string, args: Record<string, any>): void {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ tool: 'cortex_memory', args: { action, ...args } }),
-    }).catch(() => {});
-  } catch {}
+    }).catch(() => { });
+  } catch { }
 }
 
 export interface ObsidianNote {
@@ -56,6 +56,7 @@ export interface DailyNoteEntry {
 export class CortexObsidianMemory {
   private vaultPath: string;
   private initialized = false;
+  private graphCache: { at: number; vaultPath: string; result: ReturnType<CortexObsidianMemory['buildVaultGraph']> } | null = null;
 
   constructor(customVaultPath?: string) {
     this.vaultPath =
@@ -341,7 +342,7 @@ tags: [daily, cortex, session]
           if (ent.isDirectory()) {
             walkBounded(fullPath, depth + 1, 200);
           } else if (ent.isFile() && ent.name.endsWith('.md')) {
-            try { inspectFile(fullPath, ent.name); } catch {}
+            try { inspectFile(fullPath, ent.name); } catch { }
           }
         }
       };
@@ -353,7 +354,7 @@ tags: [daily, cortex, session]
         try { top = fs.readdirSync(searchRoot, { withFileTypes: true }); } catch { return []; }
         for (const ent of top) {
           if (ent.isFile() && ent.name.endsWith('.md')) {
-            try { inspectFile(path.join(searchRoot, ent.name), ent.name); } catch {}
+            try { inspectFile(path.join(searchRoot, ent.name), ent.name); } catch { }
           }
         }
         const byName = new Map(top.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => [e.name, e]));
@@ -492,29 +493,35 @@ tags: [daily, cortex, session]
     try {
       this.ensureVaultInitialized();
       const allNotes: ObsidianNote[] = [];
+      const MAX_ORGANIZE_PER_DIR = 80;
+      const BULK_DIRS = new Set(['03 - Learnings', '04 - Rules', 'documents']);
       const walk = (dir: string) => {
-        const items = fs.readdirSync(dir);
-        for (const item of items) {
-          const full = path.join(dir, item);
+        let items: any[] = [];
+        try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        const relDir = path.relative(this.vaultPath, dir);
+        const dirRoot = relDir.split(path.sep)[0] || '';
+        const cap = BULK_DIRS.has(dirRoot) ? MAX_ORGANIZE_PER_DIR : 250;
+        const dirs = items.filter((e) => e.isDirectory() && !e.name.startsWith('.'));
+        const mdFiles = items.filter((e) => e.isFile() && e.name.endsWith('.md') && !e.name.startsWith('.'));
+        const selected = mdFiles.length > cap ? mdFiles.slice(-cap) : mdFiles;
+        for (const d of dirs) walk(path.join(dir, d.name));
+        for (const f of selected) {
+          const full = path.join(dir, f.name);
           const stat = fs.statSync(full);
-          if (stat.isDirectory()) {
-            walk(full);
-          } else if (item.endsWith('.md')) {
-            const content = fs.readFileSync(full, 'utf-8');
-            const titleMatch = content.match(/^#\s+(.+)$/m);
-            const title = titleMatch ? titleMatch[1].trim() : path.basename(item, '.md');
-            const tags = Array.from(content.matchAll(/#([a-zA-Z0-9_-]+)/g)).map((m: any) => m[1]);
-            const links = Array.from(content.matchAll(/\[\[([^\]]+)\]\]/g)).map((m: any) => m[1]);
-            allNotes.push({
-              title,
-              path: full,
-              relativePath: path.relative(this.vaultPath, full),
-              content,
-              modifiedAt: stat.mtimeMs,
-              tags,
-              links,
-            });
-          }
+          const content = fs.readFileSync(full, 'utf-8');
+          const titleMatch = content.match(/^#\s+(.+)$/m);
+          const title = titleMatch ? titleMatch[1].trim() : path.basename(f.name, '.md');
+          const tags = Array.from(content.matchAll(/#([a-zA-Z0-9_-]+)/g)).map((m: any) => m[1]);
+          const links = Array.from(content.matchAll(/\[\[([^\]]+)\]\]/g)).map((m: any) => m[1]);
+          allNotes.push({
+            title,
+            path: full,
+            relativePath: path.relative(this.vaultPath, full),
+            content,
+            modifiedAt: stat.mtimeMs,
+            tags,
+            links,
+          });
         }
       };
       walk(this.vaultPath);
@@ -594,7 +601,7 @@ tags: [daily, cortex, session]
         };
         walk(this.vaultPath);
       }
-    } catch {}
+    } catch { }
 
     return {
       vaultPath: this.vaultPath,
@@ -612,6 +619,8 @@ tags: [daily, cortex, session]
   public getVaultGraph(): {
     ok: boolean;
     totalNotes: number;
+    totalDiskNotes?: number;
+    truncated?: boolean;
     totalLinks: number;
     folders: string[];
     nodes: Array<{
@@ -634,7 +643,39 @@ tags: [daily, cortex, session]
     if (!IS_NODE) {
       return { ok: true, totalNotes: 0, totalLinks: 0, folders: [], nodes: [], links: [], clusters: {} };
     }
+    const now = Date.now();
+    if (this.graphCache && this.graphCache.vaultPath === this.vaultPath && now - this.graphCache.at < 30_000) {
+      return this.graphCache.result;
+    }
+    const result = this.buildVaultGraph();
+    if (result.ok) this.graphCache = { at: now, vaultPath: this.vaultPath, result };
+    return result;
+  }
 
+  private buildVaultGraph(): {
+    ok: boolean;
+    totalNotes: number;
+    totalDiskNotes?: number;
+    truncated?: boolean;
+    totalLinks: number;
+    folders: string[];
+    nodes: Array<{
+      id: string;
+      title: string;
+      folder: string;
+      tags: string[];
+      linksCount: number;
+      wordCount: number;
+      modifiedAt: number;
+      snippet: string;
+      x: number;
+      y: number;
+      z: number;
+      cluster: string;
+    }>;
+    links: Array<{ source: string; target: string }>;
+    clusters: Record<string, number>;
+  } {
     try {
       this.ensureVaultInitialized();
       const rawNotes: Array<{
@@ -648,40 +689,73 @@ tags: [daily, cortex, session]
         snippet: string;
       }> = [];
 
-      const walk = (dir: string) => {
-        if (!fs.existsSync(dir)) return;
-        const items = fs.readdirSync(dir);
-        for (const item of items) {
-          const full = path.join(dir, item);
-          const stat = fs.statSync(full);
-          if (stat.isDirectory()) {
-            if (!item.startsWith('.')) walk(full);
-          } else if (item.endsWith('.md') && !item.startsWith('.')) {
-            const content = fs.readFileSync(full, 'utf-8');
-            const rel = path.relative(this.vaultPath, full);
-            const folder = path.dirname(rel) === '.' ? 'Root' : path.dirname(rel);
-            const titleMatch = content.match(/^#\s+(.+)$/m);
-            const title = titleMatch ? titleMatch[1].trim() : path.basename(item, '.md');
-            const tags = Array.from(content.matchAll(/#([a-zA-Z0-9_-]+)/g)).map((m: any) => m[1]);
-            const links = Array.from(content.matchAll(/\[\[([^\]]+)\]\]/g)).map((m: any) => m[1].split('|')[0].trim());
-            const words = content.trim().split(/\s+/).filter(Boolean).length;
-            const snippet = content.replace(/^#\s+.+$/m, '').slice(0, 240).replace(/\s+/g, ' ').trim();
+      const MAX_GRAPH_NODES = 480;
+      const MAX_BULK_PER_DIR = 35;
+      const MAX_CURATED_PER_DIR = 160;
+      const BULK_DIRS = new Set(['03 - Learnings', '04 - Rules', 'documents']);
+      const PRIORITY_DIRS = ['90 - Personal', '02 - Projects', '01 - Daily Notes', '03 - SyncScript', '05 - Strategy', '06 - Regressions', '00 - Inbox', '92 - Resources', '91 - Archive'];
+      let totalDiskNotes = 0;
 
-            rawNotes.push({
-              id: rel,
-              title,
-              folder,
-              tags,
-              links,
-              wordCount: words,
-              modifiedAt: stat.mtimeMs,
-              snippet,
-            });
-          }
+      const parseMdFile = (full: string, fileName: string) => {
+        if (rawNotes.length >= MAX_GRAPH_NODES) return;
+        const stat = fs.statSync(full);
+        if (!stat.isFile() || stat.size > 500_000) return;
+        const content = fs.readFileSync(full, 'utf-8');
+        const rel = path.relative(this.vaultPath, full);
+        const folder = path.dirname(rel) === '.' ? 'Root' : path.dirname(rel);
+        const titleMatch = content.match(/^#\s+(.+)$/m);
+        const title = titleMatch ? titleMatch[1].trim() : path.basename(fileName, '.md');
+        const tags = Array.from(content.matchAll(/#([a-zA-Z0-9_-]+)/g)).map((m: any) => m[1]);
+        const links = Array.from(content.matchAll(/\[\[([^\]]+)\]\]/g)).map((m: any) => m[1].split('|')[0].trim());
+        const words = content.trim().split(/\s+/).filter(Boolean).length;
+        const snippet = content.replace(/^#\s+.+$/m, '').slice(0, 240).replace(/\s+/g, ' ').trim();
+
+        rawNotes.push({
+          id: rel,
+          title,
+          folder,
+          tags,
+          links,
+          wordCount: words,
+          modifiedAt: stat.mtimeMs,
+          snippet,
+        });
+      };
+
+      const walk = (dir: string, depth: number, rootDirName: string) => {
+        if (depth > 4 || !fs.existsSync(dir)) return;
+        let entries: any[] = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+        const subdirs = entries.filter((e) => e.isDirectory() && !e.name.startsWith('.'));
+        const mdFiles = entries.filter((e) => e.isFile() && e.name.endsWith('.md') && !e.name.startsWith('.'));
+        totalDiskNotes += mdFiles.length;
+
+        const cap = BULK_DIRS.has(rootDirName) ? MAX_BULK_PER_DIR : MAX_CURATED_PER_DIR;
+        const toRead = mdFiles.length > cap ? mdFiles.slice(-cap) : mdFiles;
+        for (const f of toRead) {
+          if (rawNotes.length >= MAX_GRAPH_NODES) break;
+          try { parseMdFile(path.join(dir, f.name), f.name); } catch { }
+        }
+        for (const sub of subdirs) {
+          walk(path.join(dir, sub.name), depth + 1, rootDirName);
         }
       };
 
-      walk(this.vaultPath);
+      // Curated folders + root files first so large Learnings/Rules logs cannot starve them.
+      let topEntries: any[] = [];
+      try { topEntries = fs.readdirSync(this.vaultPath, { withFileTypes: true }); } catch { }
+      const topMd = topEntries.filter((e) => e.isFile() && e.name.endsWith('.md') && !e.name.startsWith('.'));
+      totalDiskNotes += topMd.length;
+      for (const f of topMd) {
+        try { parseMdFile(path.join(this.vaultPath, f.name), f.name); } catch { }
+      }
+      const dirMap = new Map(topEntries.filter((e) => e.isDirectory() && !e.name.startsWith('.')).map((e) => [e.name, e]));
+      for (const pName of PRIORITY_DIRS) {
+        if (dirMap.delete(pName)) walk(path.join(this.vaultPath, pName), 1, pName);
+      }
+      for (const remName of dirMap.keys()) {
+        walk(path.join(this.vaultPath, remName), 1, remName);
+      }
 
       // Distinct folders & cluster anchors in 3D galaxy plane
       const distinctFolders = Array.from(new Set(rawNotes.map((n) => n.folder)));
@@ -750,6 +824,8 @@ tags: [daily, cortex, session]
       return {
         ok: true,
         totalNotes: nodes.length,
+        totalDiskNotes,
+        truncated: totalDiskNotes > nodes.length,
         totalLinks: links.length,
         folders: distinctFolders,
         nodes,

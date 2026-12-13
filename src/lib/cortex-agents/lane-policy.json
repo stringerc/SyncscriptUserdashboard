@@ -35,7 +35,10 @@
     "run_command",
     "exec",
     "execute_command",
-    "render_video"
+    "render_video",
+    "runtime_wire",
+    "formal_math",
+    "harness2"
   ],
   "defaultLane": "reversible"
 }

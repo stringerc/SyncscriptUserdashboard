@@ -348,6 +348,7 @@ export class CortexProactiveInitiativeEngine {
       source: p.source || 'engine',
       dedupeKey: p.dedupeKey,
       status: p.status || 'pending',
+      acceptedVia: p.acceptedVia,
       createdAtMs: p.createdAt,
       snoozedUntilMs: p.snoozedUntil,
       executionResult: p.executionResult

@@ -772,8 +772,42 @@ export function makeStrategistWorker(runtime: AgentRuntime): WorkerHandler {
       case 'goal_plan': return goalPlanWorker(ctx);
       case 'goal_review': return goalReviewWorker(ctx);
       case 'tune_cycle': return tuneCycleWorker(ctx);
+      case 'harness2_ppc': {
+        const { runHarness2PPC } = await import('../cortex-agent/harness2');
+        const input = (ctx.task.input || {}) as Record<string, unknown>;
+        const task = String(input.task || ctx.task.title || '').trim();
+        if (!task) return { error: 'harness2_ppc requires input.task' };
+        const tier = (input.tier === 'reason' || input.tier === 'deep' ? input.tier : 'fast') as 'fast' | 'reason' | 'deep';
+        return runHarness2PPC({
+          task,
+          taskId: input.taskId ? String(input.taskId) : ctx.task.id,
+          domain: input.domain ? String(input.domain) : 'general',
+          mode: input.mode === 'sequential' ? 'sequential' : 'parallel',
+          k: input.k != null ? Number(input.k) : 1,
+          oracle: (['contrastive', 'lean4', 'z3', 'custom'].includes(String(input.oracle)) ? input.oracle : undefined) as any,
+          tier,
+          adoptIntoLibrary: input.adoptIntoLibrary !== false,
+          applyWinnerToActive: input.applyWinnerToActive !== false,
+          syncSkillsToCortex: Boolean(input.syncSkillsToCortex),
+          leanStatement: input.leanStatement ? String(input.leanStatement) : undefined,
+          leanImports: Array.isArray(input.leanImports) ? input.leanImports.map(String) : undefined,
+          z3Smtlib: input.z3Smtlib ? String(input.z3Smtlib) : undefined,
+          complete: async (messages, maxTokens = 1100) => {
+            try {
+              const res = await ctx.llm({ tier, maxTokens, messages });
+              return String(res || '');
+            } catch (err) {
+              if (tier !== 'fast') {
+                const res = await ctx.llm({ tier: 'fast', maxTokens, messages });
+                return String(res || '');
+              }
+              throw err;
+            }
+          },
+        });
+      }
       default:
-        return { error: `unknown strategist kind '${ctx.task.kind}'`, kinds: ['cluster', 'plan', 'manifest', 'regress', 'propose_skill', 'propose_agent', 'counsel_convene', 'counsel_synthesize', 'counsel_personas', 'counsel_persona_position', 'counsel_persona_positions', 'counsel_position', 'goal_plan', 'goal_review', 'tune_cycle'] };
+        return { error: `unknown strategist kind '${ctx.task.kind}'`, kinds: ['cluster', 'plan', 'manifest', 'regress', 'propose_skill', 'propose_agent', 'counsel_convene', 'counsel_synthesize', 'counsel_personas', 'counsel_persona_position', 'counsel_persona_positions', 'counsel_position', 'goal_plan', 'goal_review', 'tune_cycle', 'harness2_ppc'] };
     }
   };
 }

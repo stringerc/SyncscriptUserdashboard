@@ -757,15 +757,21 @@ export async function executeInProcessDirect(tool: string, args: Record<string, 
   // 12. cortex_proactive_initiative
   if (tool === 'cortex_proactive_initiative') {
     const { getCortexProactiveInitiative } = await import('./cortex-proactive-initiative');
+    const { listProposals } = await import('./cortex-initiative-ledger');
     const init = getCortexProactiveInitiative();
     const action = String(args?.action || 'evaluate').trim();
     const proposalId = String(args?.id || args?.proposalId || args?.proposal_id || '');
 
-    if (action === 'list' || action === 'pending' || action === 'status') {
+    if (action === 'list' || action === 'pending' || action === 'status' || action === 'history') {
       const pending = init.getPendingProposals().map((p: any) => ({
         id: p.id, title: p.title, category: p.category, urgency: p.urgency,
         status: p.status, requiresApproval: p.requiresApproval,
         autonomyTier: p.autonomyTier, why: p.why,
+      }));
+      const history = listProposals({ limit: 15 }).map((p) => ({
+        id: p.id, title: p.title, status: p.status, acceptedVia: p.acceptedVia,
+        approvedBy: p.approvedBy, updatedAtIso: new Date(p.updatedAtMs).toISOString(),
+        executionResult: p.executionResult,
       }));
       return {
         ok: true,
@@ -773,6 +779,8 @@ export async function executeInProcessDirect(tool: string, args: Record<string, 
         action,
         pending,
         count: pending.length,
+        history,
+        historyCount: history.length,
         inProcessDirectEffector: true,
         offlineExecution: true,
         durationMs: Date.now() - startMs,
