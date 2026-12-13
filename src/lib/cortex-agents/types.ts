@@ -85,6 +85,10 @@ export interface AgentTask {
   handoffFrom?: AgentId;
   /** Last computed dispatch plan, for audit/telemetry. */
   dispatchPlan?: { delayMs: number; reasons: string[] };
+  /** Resonance MPC actuation record captured at dispatch-plan time —
+   *  carries the A/B arm and shadow counterfactual so terminal outcomes
+   *  can be attributed to treatment vs control (WISH-012). */
+  resonanceActuation?: import('./fleet-scheduler').DispatchPlan['resonance'];
   telemetry?: TaskTelemetry;
   createdAt: number;
   startedAt?: number;

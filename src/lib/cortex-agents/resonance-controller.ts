@@ -37,6 +37,63 @@ const RESONANCE_LATEST = process.env.CORTEX_RESONANCE_SNAPSHOT_FILE
 const ACTUATIONS_LOG = process.env.CORTEX_RESONANCE_ACTUATIONS_FILE
   || path.join(RUNTIME_DIR, 'resonance', 'actuations.jsonl');
 const ACTUATIONS_CAP = 4000;
+const OUTCOMES_LOG = process.env.CORTEX_RESONANCE_OUTCOMES_FILE
+  || path.join(RUNTIME_DIR, 'resonance', 'outcomes.jsonl');
+const PARAMS_FILE = process.env.CORTEX_RESONANCE_PARAMS_FILE
+  || path.join(RUNTIME_DIR, 'resonance', 'params.json');
+const OUTCOMES_CAP = 6000;
+const RETUNE_INTERVAL_MS = 10 * 60_000;
+const MIN_OUTCOMES_PER_ARM = 8;   // don't retune on noise
+
+/** Learned per-signal gain multipliers, bounded [0.5, 2.0]. Retuned from
+ *  treatment-vs-control outcome deltas; missing/invalid file = all 1.0. */
+interface ResonanceParams { tail: number; noisy: number; rigid: number; capacity: number; updatedAt?: string }
+const PARAM_BOUNDS: [number, number] = [0.5, 2.0];
+let paramsCache: { at: number; params: ResonanceParams } | null = null;
+
+function defaultParams(): ResonanceParams {
+  return { tail: 1, noisy: 1, rigid: 1, capacity: 1 };
+}
+
+function clampParam(v: number): number {
+  return Math.min(PARAM_BOUNDS[1], Math.max(PARAM_BOUNDS[0], v));
+}
+
+function loadResonanceParams(now = Date.now()): ResonanceParams {
+  if (paramsCache && now - paramsCache.at < CACHE_TTL_MS) return paramsCache.params;
+  let params = defaultParams();
+  try {
+    const raw = JSON.parse(fs.readFileSync(PARAMS_FILE, 'utf8'));
+    for (const k of ['tail', 'noisy', 'rigid', 'capacity'] as const) {
+      const v = Number(raw?.[k]);
+      if (Number.isFinite(v)) params[k] = clampParam(v);
+    }
+  } catch { /* absent/corrupt → defaults */ }
+  paramsCache = { at: now, params };
+  return params;
+}
+
+function saveResonanceParams(params: ResonanceParams): void {
+  try {
+    fs.mkdirSync(path.dirname(PARAMS_FILE), { recursive: true });
+    fs.writeFileSync(PARAMS_FILE, JSON.stringify({ ...params, updatedAt: new Date().toISOString() }, null, 2));
+    paramsCache = { at: Date.now(), params };
+  } catch { /* persistence is best-effort */ }
+}
+
+/** A/B arm assignment — stable per taskId so a task's arm never flips
+ *  between deferral and outcome. ~60% treatment keeps the control arm
+ *  large enough to measure against without starving the benefit. */
+export function resonanceABArm(taskId: string): 'treatment' | 'control' {
+  // Env override for hermetic tests / ops kill-switch: 'treatment' or
+  // 'control' forces every task into one arm (control = observe-only,
+  // zero actuation fleet-wide — the rollback path for the whole loop).
+  const mode = process.env.CORTEX_RESONANCE_AB;
+  if (mode === 'treatment' || mode === 'control') return mode;
+  let h = 0;
+  for (let i = 0; i < taskId.length; i++) h = (h * 31 + taskId.charCodeAt(i)) >>> 0;
+  return h % 10 < 6 ? 'treatment' : 'control';
+}
 
 const STALE_MS = 90_000;          // observer cadence is 10s; 90s = 9 missed cycles
 const CACHE_TTL_MS = 15_000;      // planner calls are frequent; cache the read
@@ -113,9 +170,11 @@ export function resonancePosture(now = Date.now()): ResonancePosture {
   return posture;
 }
 
-/** Test hook — drop the cached posture. */
+/** Test hook — drop cached posture/params and re-arm the retune timer. */
 export function resetResonanceControllerCache(): void {
   cache = null;
+  paramsCache = null;
+  lastRetuneAt = 0;
 }
 
 function logActuation(entry: Record<string, unknown>): void {
@@ -133,9 +192,118 @@ function logActuation(entry: Record<string, unknown>): void {
   } catch { /* observability must never break dispatch */ }
 }
 
+export interface ResonanceActuation {
+  arm: 'treatment' | 'control';
+  /** Delay actually added by the overlay (0 for control arm). */
+  appliedExtraMs: number;
+  /** Delay the overlay WOULD have added — the counterfactual, logged for
+   *  both arms so control outcomes are measurable. */
+  shadowExtraMs: number;
+  /** Reason strings for applied signals (treatment) — empty for control. */
+  reasons: string[];
+  /** Reason strings for would-be signals (control arm) — the signals
+   *  that would have fired, used for per-signal outcome bucketing. */
+  shadowReasons: string[];
+  posture: string;
+}
+
+let lastRetuneAt = 0;
+
+/** Periodic threshold retune — compares treatment vs control outcomes
+ *  per signal and nudges the learned gain multipliers. Throttled; safe
+ *  to call on every overlay (no-ops between intervals). */
+export function maybeRetuneResonanceParams(now = Date.now()): void {
+  if (now - lastRetuneAt < RETUNE_INTERVAL_MS) return;
+  lastRetuneAt = now;
+  try {
+    if (!fs.existsSync(OUTCOMES_LOG)) return;
+    const lines = fs.readFileSync(OUTCOMES_LOG, 'utf8').split('\n').filter(Boolean).slice(-4000);
+    const outcomes = lines.map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) as any[];
+    if (outcomes.length < MIN_OUTCOMES_PER_ARM * 2) return;
+
+    const params = loadResonanceParams(now);
+    const next = { ...params };
+    let changed = false;
+
+    // Per-signal A/B: for signal s, treatment outcomes are those whose
+    // applied reasons include it; control outcomes are those whose
+    // shadowReasons include it (would-have-fired). Compare failure rate
+    // and median completed duration.
+    for (const [key, prefix] of [['tail', 'resonance-tail'], ['noisy', 'resonance-noisy'], ['rigid', 'resonance-rigid'], ['capacity', 'resonance-capacity']] as const) {
+      const has = (o: any, applied: boolean) => {
+        const rs: string[] = applied ? (o.reasons || []) : (o.shadowReasons || []);
+        return rs.some((r: string) => r === prefix || r.startsWith(prefix + ':'));
+      };
+      const treat = outcomes.filter((o) => o.arm === 'treatment' && has(o, true));
+      const ctrl = outcomes.filter((o) => o.arm === 'control' && has(o, false));
+      if (treat.length < MIN_OUTCOMES_PER_ARM || ctrl.length < MIN_OUTCOMES_PER_ARM) continue;
+
+      const score = (bucket: any[]) => {
+        const fails = bucket.filter((o) => o.status !== 'completed').length / bucket.length;
+        const durs = bucket.filter((o) => o.status === 'completed' && typeof o.durationMs === 'number').map((o) => o.durationMs).sort((a, b) => a - b);
+        const med = durs.length ? durs[Math.floor(durs.length / 2)] : null;
+        return { fails, med };
+      };
+      const t = score(treat);
+      const c = score(ctrl);
+      // Treatment looks worse if it fails more OR runs meaningfully longer.
+      const worse = t.fails > c.fails + 0.10 || (t.med !== null && c.med !== null && c.med > 0 && t.med > c.med * 1.25);
+      const better = t.fails < c.fails - 0.10 || (t.med !== null && c.med !== null && c.med > 0 && t.med < c.med * 0.80);
+      if (worse) { next[key] = clampParam(params[key] * 0.85); changed = true; }
+      else if (better) { next[key] = clampParam(params[key] * 1.15); changed = true; }
+    }
+
+    if (changed) {
+      next.updatedAt = new Date(now).toISOString();
+      saveResonanceParams(next);
+      logActuation({ kind: 'retune', params: next });
+    }
+  } catch { /* retune must never break dispatch */ }
+}
+
+/** Record a terminal task outcome for the learning loop. Called from the
+ *  runtime's transition path; only tasks that reached the overlay carry
+ *  resonanceActuation, so this is a cheap field check. */
+export function recordResonanceOutcome(task: {
+  id: string; kind?: string; agentId?: string; status?: string;
+  error?: string; telemetry?: { durationMs?: number };
+  resonanceActuation?: ResonanceActuation | null;
+}): void {
+  const ra = task.resonanceActuation;
+  if (!ra) return;
+  try {
+    fs.mkdirSync(path.dirname(OUTCOMES_LOG), { recursive: true });
+    fs.appendFileSync(OUTCOMES_LOG, JSON.stringify({
+      ts: new Date().toISOString(),
+      taskId: task.id, kind: task.kind, agentId: task.agentId,
+      status: task.status, durationMs: task.telemetry?.durationMs ?? null,
+      error: task.error ? String(task.error).slice(0, 160) : null,
+      arm: ra.arm,
+      appliedExtraMs: ra.appliedExtraMs,
+      shadowExtraMs: ra.shadowExtraMs,
+      reasons: ra.reasons,
+      shadowReasons: ra.shadowReasons,
+      posture: ra.posture,
+    }) + '\n');
+    try {
+      const st = fs.statSync(OUTCOMES_LOG);
+      if (st.size > 3_000_000) {
+        const ls = fs.readFileSync(OUTCOMES_LOG, 'utf8').split('\n');
+        fs.writeFileSync(OUTCOMES_LOG, ls.slice(-OUTCOMES_CAP).join('\n'));
+      }
+    } catch { /* best effort */ }
+    maybeRetuneResonanceParams();
+  } catch { /* observability must never break dispatch */ }
+}
+
 /**
  * Resonance overlay for planTaskDispatch. Returns extra delayMs (≥0) and
  * reason strings. Called AFTER the base plan is computed — additive only.
+ *
+ * A/B contract: each eligible task is stably assigned an arm by id hash.
+ * Treatment applies the computed delay; control applies nothing but still
+ * reports what WOULD have fired (shadowExtraMs/shadowReasons), giving the
+ * retune loop a real counterfactual instead of observational vibes.
  *
  * @param task      the dispatch candidate (id/kind/input for logging)
  * @param baseDelay the delay the base scheduler already decided
@@ -145,12 +313,14 @@ export function resonanceDispatchOverlay(
   task: { id: string; kind?: string },
   baseDelay: number,
   priority: number,
-): { extraDelayMs: number; reasons: string[] } {
-  if (priority >= 2) return { extraDelayMs: 0, reasons: [] }; // urgent exempt
+): { extraDelayMs: number; reasons: string[]; actuation: ResonanceActuation | null } {
+  if (priority >= 2) return { extraDelayMs: 0, reasons: [], actuation: null }; // urgent exempt
   const p = resonancePosture();
-  if (!p.live) return { extraDelayMs: 0, reasons: [] };
+  if (!p.live) return { extraDelayMs: 0, reasons: [], actuation: null };
 
-  const scale = priority === 1 ? 0.5 : 1.0;
+  const arm = resonanceABArm(task.id);
+  const params = loadResonanceParams();
+  const scale = (priority === 1 ? 0.5 : 1.0);
   let extra = 0;
   const reasons: string[] = [];
 
@@ -158,7 +328,7 @@ export function resonanceDispatchOverlay(
   // are the substrate every agent task eventually hits; piling on while
   // Q999 is exploding just deepens the queue.
   if (p.tailRisk > 0) {
-    const add = Math.round(p.tailRisk * MAX_EXTRA_DELAY_MS * scale);
+    const add = Math.round(p.tailRisk * MAX_EXTRA_DELAY_MS * scale * params.tail);
     if (add > 0) {
       extra += add;
       reasons.push(`resonance-tail:${p.tailRisk.toFixed(2)}`);
@@ -167,38 +337,55 @@ export function resonanceDispatchOverlay(
 
   // Noisy rhythm → bounded stagger so we don't add to burst alignment.
   if (p.noisy) {
-    const add = Math.round(90_000 * scale);
+    const add = Math.round(90_000 * scale * params.noisy);
     extra += add;
     reasons.push('resonance-noisy');
   }
 
   // Rigid rhythm → possible synchronized stall; small extra caution.
   if (p.rigid) {
-    const add = Math.round(60_000 * scale);
+    const add = Math.round(60_000 * scale * params.rigid);
     extra += add;
     reasons.push('resonance-rigid');
   }
 
   // Capacity stress → strongest signal: most always-on infra is dark.
   if (p.capacityStress) {
-    const add = Math.round(MAX_EXTRA_DELAY_MS * 0.5 * scale);
+    const add = Math.round(MAX_EXTRA_DELAY_MS * 0.5 * scale * params.capacity);
     extra += add;
     reasons.push('resonance-capacity');
   }
 
-  extra = Math.min(extra, MAX_EXTRA_DELAY_MS);
-  if (extra > 0 && (baseDelay + extra) >= 60_000) {
+  const shadowExtraMs = Math.min(extra, MAX_EXTRA_DELAY_MS);
+  const applied = arm === 'treatment' ? shadowExtraMs : 0;
+  const appliedReasons = arm === 'treatment' ? reasons : [];
+  const shadowReasons = arm === 'control' ? reasons : [];
+
+  if (applied > 0 && (baseDelay + applied) >= 60_000) {
     logActuation({
-      taskId: task.id, kind: task.kind, priority,
-      baseDelayMs: baseDelay, extraDelayMs: extra, totalDelayMs: baseDelay + extra,
-      posture: p.summary, reasons,
+      taskId: task.id, kind: task.kind, priority, arm,
+      baseDelayMs: baseDelay, extraDelayMs: applied, totalDelayMs: baseDelay + applied,
+      posture: p.summary, reasons: appliedReasons,
+    });
+  } else if (arm === 'control' && shadowExtraMs > 0) {
+    logActuation({
+      taskId: task.id, kind: task.kind, priority, arm, shadow: true,
+      baseDelayMs: baseDelay, shadowExtraMs, posture: p.summary, reasons: shadowReasons,
     });
   }
-  return { extraDelayMs: extra, reasons };
+
+  return {
+    extraDelayMs: applied,
+    reasons: appliedReasons,
+    actuation: {
+      arm, appliedExtraMs: applied, shadowExtraMs,
+      reasons: appliedReasons, shadowReasons, posture: p.summary,
+    },
+  };
 }
 
 /** Snapshot for endpoints / fleetFocus — posture + freshness, no secrets. */
-export function resonanceControlStatus(): ResonancePosture & { actuationsLogged: boolean } {
+export function resonanceControlStatus(): ResonancePosture & { actuationsLogged: boolean; params: ResonanceParams } {
   const p = resonancePosture();
-  return { ...p, actuationsLogged: fs.existsSync(ACTUATIONS_LOG) };
+  return { ...p, actuationsLogged: fs.existsSync(ACTUATIONS_LOG), params: loadResonanceParams() };
 }

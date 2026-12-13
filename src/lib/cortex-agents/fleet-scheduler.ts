@@ -24,7 +24,7 @@ import { activeFleetIntents, fleetIntentEffectivePriority } from './fleet-intent
 import { fleetContentionProfile } from './resource-locks';
 import { isDeepWorkTask, taskLockPriority } from './workers-shared';
 import { adaptiveThresholds } from './fleet-outcomes';
-import { resonanceDispatchOverlay, resonancePosture } from './resonance-controller';
+import { resonanceDispatchOverlay, resonancePosture, type ResonanceActuation } from './resonance-controller';
 
 const INTENT_TTL_MS = 4 * 60_000;          // mirrors fleet-intents INTENT_TTL_MS
 const INTENT_MAX_DELAY_MS = 3 * 60_000;    // never park on one intent longer
@@ -56,6 +56,10 @@ const FORECAST_SHIFT_MAX_MS = 90 * 60_000;
 export interface DispatchPlan {
   delayMs: number;
   reasons: string[];
+  /** Resonance MPC actuation record — present whenever the task reached
+   *  the overlay (live posture, non-urgent), even when delayMs is 0.
+   *  Carries the A/B arm + shadow counterfactual for outcome learning. */
+  resonance?: ResonanceActuation | null;
 }
 
 /** Live fleet pressure snapshot — supplied by the runtime at pump time. */
@@ -375,10 +379,13 @@ export function planTaskDispatch(task: {
   // non-urgent work, never decrease it. See resonance-controller.ts.
   const overlay = resonanceDispatchOverlay(task, delayMs, priority);
   const totalDelay = delayMs + overlay.extraDelayMs;
-  if (totalDelay < MIN_APPLY_MS) return { delayMs: 0, reasons: [] };
+  if (totalDelay < MIN_APPLY_MS) {
+    return { delayMs: 0, reasons: [], resonance: overlay.actuation };
+  }
   const cap = forecastShift ? FORECAST_SHIFT_MAX_MS : MAX_TOTAL_DELAY_MS;
   return {
     delayMs: Math.min(delayMs, cap) + overlay.extraDelayMs,
     reasons: [...reasons, ...overlay.reasons],
+    resonance: overlay.actuation,
   };
 }

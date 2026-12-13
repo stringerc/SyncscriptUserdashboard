@@ -25,6 +25,7 @@ import { selectPolicy } from './learning';
 import { extractTaskResources, findTaskConflicts, conflictAdvisoryBlock, type TaskResources } from './resource-conflicts';
 import { recordLockEvent } from './resource-locks';
 import { fleetFocusSnapshot, planTaskDispatch } from './fleet-scheduler';
+import { recordResonanceOutcome } from './resonance-controller';
 import { isDeepWorkTask } from './workers-shared';
 import { noteHandoffOutcome, noteScheduleDeferral, noteTaskCompleted, noteTaskStarted, observeProtectCycle } from './fleet-outcomes';
 import { listHandoffProposals, markHandoffExecuted, recordHandoffOutcome, resolveHandoffProposal, scanHandoffOpportunities, type HandoffAgentView, type HandoffTaskView, type HandoffWorld } from './fleet-handoff';
@@ -996,6 +997,10 @@ export class AgentRuntime {
       this.lastActivityAt.set(task.agentId, task.finishedAt);
       if (task.telemetry && task.startedAt)
         task.telemetry.durationMs = task.finishedAt - task.startedAt;
+      // WISH-012 outcome learning: feed treatment/control results back to
+      // the resonance controller's retune loop. No-op unless the task
+      // passed through the dispatch overlay.
+      try { recordResonanceOutcome(task); } catch { /* never break transition */ }
     }
     const agent = this.agents.get(task.agentId);
     if (agent) {
@@ -1130,6 +1135,10 @@ export class AgentRuntime {
       }
       if ((peek.scheduleDeferrals || 0) < 3) {
         const plan = planTaskDispatch(peek, this.fleetPressure());
+        // Capture the resonance actuation record on the task itself — it
+        // survives deferral→dispatch and lets the terminal transition
+        // attribute the outcome to treatment vs control arm.
+        if (plan.resonance !== undefined) peek.resonanceActuation = plan.resonance;
         if (plan.delayMs > 0) {
           peek.notBefore = Date.now() + plan.delayMs;
           peek.dispatchPlan = plan;
