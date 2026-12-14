@@ -14,6 +14,7 @@ import childProcess from 'node:child_process';
 import { getCrossSessionChangelog, getFleetLedgerSnapshot } from './fleet-ledger';
 import { getActiveWiringDigest, loadRuntimeConfig } from './runtime-wiring';
 import { getSelfModel } from './self-model';
+import { getSelfState, selfStateDigest } from './self-state';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const runtimeDir = (): string =>
@@ -165,6 +166,7 @@ export function getSystemVitals(): Record<string, unknown> {
         ? { provider: m.provider, model: m.model, protocol: m.protocol ?? null, turnsServed: m.turns, lastUsedAt: new Date(m.at).toISOString(), ageSec: Math.round(m.ageMs / 1000) }
         : { note: 'no provider turn recorded yet this process — identity unknown until first LLM call' };
     })(),
+    selfState: getSelfState(),
     runtimeWiring: {
       hermesExecutorUrl: process.env.HERMES_BASE_URL_TARGET || process.env.HERMES_EXECUTOR_URL || null,
       hermesExecutorScriptExists: fs.existsSync(path.join(process.cwd(), 'integrations', 'hermes-executor-server.mjs')),
@@ -263,6 +265,9 @@ export function liveStateDigest(): string {
     if (wl && typeof wl.total === 'number') {
       parts.push(`wishlist=${wl.byStatus?.fulfilled ?? 0}/${wl.total} fulfilled (open:${Array.isArray(wl.activeWishes) ? wl.activeWishes.length : 0}, WISHLIST.md:${wl.existsOnDisk ? 'present' : 'missing'})`);
     }
+
+    const sd = selfStateDigest();
+    if (sd) parts.push(sd);
 
     const base = `[LIVE STATE — measured ${new Date().toISOString().slice(11, 19)}Z; cite these instead of memory]\n${parts.join(' · ')}`;
     liveDigestCache = { at: Date.now(), text: base };

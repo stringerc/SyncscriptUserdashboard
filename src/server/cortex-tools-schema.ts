@@ -1039,3 +1039,10 @@ export const CORTEX_TOOLS = [
     }
   }
 ];
+
+// Register the live tool count into the self-state census. Leaf module —
+// importing self-state here is safe (self-state has no server deps).
+try {
+  const { registerSelfToolCount } = await import('../lib/cortex-agent/self-state');
+  registerSelfToolCount(CORTEX_TOOLS.length);
+} catch { /* census is observability — never block module load */ }

@@ -273,6 +273,47 @@ export function registerCortexDispatchRoutes(server: any, deps: Deps): void {
         const channel = String(body?.channel || 'web').slice(0, 40);
         const sender = String(body?.sender || 'unknown').slice(0, 120);
         const sessionId = String(body?.sessionId || `inbound:${channel}:${sender}`).slice(0, 80);
+        // Optional image attachment: data URL, http(s) URL, or workspace path.
+        // Saved under .cortex-runtime/inbound-images/ and surfaced to the
+        // agent as a see_image hint — she chooses whether to look.
+        let imageNote = '';
+        const rawImage = String(body?.image || '').trim();
+        if (rawImage) {
+          try {
+            const imgDir = path.join(process.cwd(), '.cortex-runtime', 'inbound-images');
+            fsSync.mkdirSync(imgDir, { recursive: true });
+            const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+            let savedPath: string | null = null;
+            const dataMatch = rawImage.match(/^data:image\/(png|jpe?g|gif|webp);base64,(.+)$/is);
+            if (dataMatch) {
+              const ext = dataMatch[1].toLowerCase() === 'jpeg' ? 'jpg' : dataMatch[1].toLowerCase();
+              const buf = Buffer.from(dataMatch[2], 'base64');
+              if (buf.length > 10 * 1024 * 1024) throw new Error('image too large (>10MB)');
+              savedPath = path.join(imgDir, `${stamp}.${ext}`);
+              fsSync.writeFileSync(savedPath, buf);
+            } else if (/^https?:\/\//i.test(rawImage)) {
+              const resp = await fetch(rawImage, { signal: AbortSignal.timeout(20000) });
+              if (!resp.ok) throw new Error(`image fetch HTTP ${resp.status}`);
+              const ab = await resp.arrayBuffer();
+              if (ab.byteLength > 10 * 1024 * 1024) throw new Error('image too large (>10MB)');
+              const ct = String(resp.headers.get('content-type') || '');
+              const ext = /png/.test(ct) ? 'png' : /jpe?g/.test(ct) ? 'jpg' : /gif/.test(ct) ? 'gif' : /webp/.test(ct) ? 'webp' : 'img';
+              savedPath = path.join(imgDir, `${stamp}.${ext}`);
+              fsSync.writeFileSync(savedPath, Buffer.from(ab));
+            } else {
+              const resolved = path.resolve(process.cwd(), rawImage);
+              if (!resolved.startsWith(process.cwd()) || !fsSync.existsSync(resolved)) {
+                throw new Error('image path must be inside the workspace and exist');
+              }
+              savedPath = resolved;
+            }
+            if (savedPath) {
+              imageNote = `\n\n[ATTACHMENT] The sender attached an image saved at "${savedPath}". If the message refers to it, call see_image with image="${savedPath}" to analyze it before answering.`;
+            }
+          } catch (e: any) {
+            imageNote = `\n\n[ATTACHMENT] An image was attached but could not be saved (${String(e?.message || e).slice(0, 120)}). Tell the sender honestly if they ask about it.`;
+          }
+        }
         const audit = (rec: any) => {
           try {
             const file = path.join(process.cwd(), '.cortex-runtime', 'inbound-bridge.jsonl');
@@ -289,7 +330,7 @@ export function registerCortexDispatchRoutes(server: any, deps: Deps): void {
           // the thin-history branch) and record the exchange afterward.
           const inboundBrief = getContinuityBrief(sessionId, 0);
           const agentSysContent = `${NEXUS_SYSTEM_PROMPT}\n\nYou are Cortex, the governed cognitive core of SyncScript — deep, honest, and precise.${WORKSPACE_NOTE}${liveStateDigest() ? `\n\n${liveStateDigest()}` : ''}${selfReliabilityDigest() ? `\n\n${selfReliabilityDigest()}` : ''}${learnedSkillDigest(message)}${INBOUND_DIRECTIVE}${inboundBrief ? `\n\n${inboundBrief}` : ''}`;
-          const agentMessages: AgentMessage[] = [{ role: 'user', content: message }];
+          const agentMessages: AgentMessage[] = [{ role: 'user', content: message + imageNote }];
           const selfPort = process.env.PORT ? parseInt(process.env.PORT, 10) : 5173;
           const executeTool = async (name: string, args: Record<string, unknown>) => {
             const r = await fetch(`http://127.0.0.1:${selfPort}/api/cortex/tools/execute`, {
@@ -332,7 +373,7 @@ export function registerCortexDispatchRoutes(server: any, deps: Deps): void {
           // context-bound messages (anaphora, action intent) bypass both
           // lookup and store — "move it" can never replay a stale answer.
           const cacheScope = `inbound:${channel}:${sender}:${stateEpoch()}`;
-          const cacheable = isCacheableQuestion(message);
+          const cacheable = !imageNote && isCacheableQuestion(message);
           const started = Date.now();
           const cacheHit = cacheable ? lookupAnswer(message, cacheScope) : null;
           if (cacheHit) {
