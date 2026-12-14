@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import { execSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { getSelfModel } from './self-model';
 import { getKevStatus } from './kev';
 import { getScoutDigest } from './upgrade-scout';
@@ -42,7 +42,7 @@ function gitSha(): string | null {
   if (!IS_NODE) return null;
   if (gitShaCache && Date.now() - gitShaCache.at < 60_000) return gitShaCache.sha;
   let sha: string | null = null;
-  try { sha = execSync('git rev-parse --short HEAD', { cwd: process.cwd(), timeout: 3000 }).toString().trim() || null; } catch {}
+  try { sha = childProcess.execSync('git rev-parse --short HEAD', { cwd: process.cwd(), timeout: 3000 }).toString().trim() || null; } catch {}
   gitShaCache = { at: Date.now(), sha };
   return sha;
 }

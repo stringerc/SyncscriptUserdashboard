@@ -15,7 +15,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { execSync } from 'node:child_process';
+import childProcess from 'node:child_process';
 import { getSelfModel } from './self-model';
 import { getSelfToolCount } from './self-state';
 
@@ -62,7 +62,7 @@ function gitSha(): string | null {
   if (!IS_NODE) return null;
   if (Date.now() - shaCache.at < 60_000) return shaCache.value;
   try {
-    shaCache.value = execSync('git rev-parse --short HEAD', { cwd: process.cwd(), timeout: 3000 }).toString().trim() || null;
+    shaCache.value = childProcess.execSync('git rev-parse --short HEAD', { cwd: process.cwd(), timeout: 3000 }).toString().trim() || null;
   } catch { shaCache.value = null; }
   shaCache.at = Date.now();
   return shaCache.value;

@@ -20,7 +20,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import childProcess from 'node:child_process';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const DIR = () => process.env.CORTEX_SELF_IMPROVE_DIR
@@ -105,7 +105,7 @@ function runEval(): Promise<number | null> {
   return new Promise((resolve) => {
     const script = path.join(process.cwd(), 'tools', 'cortex-eval', 'run_eval.py');
     if (!fs.existsSync(script)) return resolve(null);
-    const child = spawn('python3', [script], { cwd: process.cwd(), stdio: 'ignore' });
+    const child = childProcess.spawn('python3', [script], { cwd: process.cwd(), stdio: 'ignore' });
     const timer = setTimeout(() => { try { child.kill(); } catch { } resolve(null); }, 120_000);
     child.on('exit', () => { clearTimeout(timer); resolve(readEvalComposite()); });
     child.on('error', () => { clearTimeout(timer); resolve(null); });
