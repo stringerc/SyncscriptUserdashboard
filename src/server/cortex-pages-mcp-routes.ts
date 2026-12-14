@@ -160,7 +160,7 @@ export function registerCortexPagesMcpRoutes(server: any, deps: Deps): void {
             const parsed = JSON.parse(body || '{}');
             const action = String(parsed.action || 'add');
             if (action === 'add') {
-              const r = addMcpServer({ name: parsed.name, url: parsed.url, headers: parsed.headers, trustWrites: parsed.trustWrites === true });
+              const r = addMcpServer({ name: parsed.name, url: parsed.url, command: parsed.command, args: parsed.args, env: parsed.env, headers: parsed.headers, trustWrites: parsed.trustWrites === true });
               res.writeHead(r.ok ? 201 : 400, { 'Content-Type': 'application/json' });
               return res.end(JSON.stringify(r.ok ? { ok: true, server: r.server } : { ok: false, error: r.error }));
             }

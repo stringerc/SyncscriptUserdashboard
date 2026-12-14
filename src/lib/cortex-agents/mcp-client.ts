@@ -6,14 +6,16 @@
  * the API) can list tools and invoke them through governed task kinds —
  * every call is a real task in the archive, never a silent side channel.
  *
- * v1 scope: streamable-HTTP transport only (the common remote case).
- * stdio/local servers are intentionally out — they need per-server
- * process supervision; HTTP covers Composio/Pipedream-style gateways and
- * self-hosted MCP endpoints.
+ * Transports: streamable-HTTP (remote endpoints) AND stdio (local
+ * servers from the official MCP servers repo — spawned per call,
+ * newline-delimited JSON-RPC, killed on completion). stdio commands
+ * are bare binaries/paths spawned WITHOUT a shell; args are string
+ * arrays only. Same governance applies regardless of transport.
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import type { AgentContext, WorkerHandler } from './runtime';
 import { DETERMINISTIC_TASKS } from './lights';
 
@@ -25,7 +27,10 @@ const CALL_TIMEOUT_MS = 30_000;
 export interface McpServerConfig {
   id: string;
   name: string;
-  url: string;                       // streamable-HTTP endpoint
+  url?: string;                      // streamable-HTTP endpoint (remote transport)
+  command?: string;                  // stdio transport: binary name or absolute path — spawned without shell
+  args?: string[];                   // stdio argv — string array only, no shell interpolation
+  env?: Record<string, string>;      // stdio env overlays (secrets — same local trust boundary as headers)
   headers?: Record<string, string>;  // e.g. Authorization — stored plaintext in state dir (local trust boundary, same as .env)
   enabled: boolean;
   /** Operator opt-in: allow this server's write-class tools to execute.
@@ -66,18 +71,40 @@ export function listMcpServers(): McpServerConfig[] {
     headers: s.headers
       ? Object.fromEntries(Object.entries(s.headers).map(([k, v]) => [k, /auth|key|token|secret/i.test(k) ? '•••' : v]))
       : undefined,
+    env: s.env
+      ? Object.fromEntries(Object.entries(s.env).map(([k, v]) => [k, /key|token|secret|pass/i.test(k) ? '•••' : v]))
+      : undefined,
   }));
 }
 
-export function addMcpServer(raw: { name?: string; url: string; headers?: Record<string, string>; trustWrites?: boolean }): { ok: boolean; server?: McpServerConfig; error?: string } {
+const CMD_RE = /^[A-Za-z0-9_./@-]+$/;
+
+export function addMcpServer(raw: { name?: string; url?: string; command?: string; args?: string[]; env?: Record<string, string>; headers?: Record<string, string>; trustWrites?: boolean }): { ok: boolean; server?: McpServerConfig; error?: string } {
   const url = String(raw.url || '').trim();
-  if (!/^https?:\/\//.test(url)) return { ok: false, error: 'url must be http(s)' };
+  const command = String(raw.command || '').trim();
+  const isHttp = /^https?:\/\//.test(url);
+  const isStdio = !!command;
+  if (!isHttp && !isStdio) return { ok: false, error: 'url must be http(s) or command must be set' };
+  if (isHttp && !isStdio && url && !/^https?:\/\//.test(url)) return { ok: false, error: 'url must be http(s)' };
+  if (isStdio) {
+    if (!CMD_RE.test(command) || command.includes('..')) return { ok: false, error: 'command must be a bare binary name or absolute path (no shell metacharacters)' };
+    if (raw.args !== undefined && (!Array.isArray(raw.args) || raw.args.length > 20 || raw.args.some((a) => typeof a !== 'string' || a.length > 500))) {
+      return { ok: false, error: 'args must be an array of ≤20 strings (≤500 chars each)' };
+    }
+  }
   const servers = loadServers();
-  if (servers.some((s) => s.url === url)) return { ok: false, error: 'server url already registered' };
+  const dup = isHttp
+    ? servers.some((s) => s.url === url)
+    : servers.some((s) => s.command === command && JSON.stringify(s.args || []) === JSON.stringify(raw.args || []));
+  if (dup) return { ok: false, error: 'server already registered' };
   const server: McpServerConfig = {
     id: `mcp-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-    name: String(raw.name || new URL(url).hostname).slice(0, 60),
-    url, headers: raw.headers && typeof raw.headers === 'object' ? raw.headers : undefined,
+    name: String(raw.name || (isHttp ? new URL(url).hostname : command.split('/').pop())).slice(0, 60),
+    url: isHttp ? url : undefined,
+    command: isStdio ? command : undefined,
+    args: isStdio && Array.isArray(raw.args) ? raw.args.map(String) : undefined,
+    env: isStdio && raw.env && typeof raw.env === 'object' ? Object.fromEntries(Object.entries(raw.env).map(([k, v]) => [String(k).slice(0, 60), String(v).slice(0, 500)])) : undefined,
+    headers: isHttp && raw.headers && typeof raw.headers === 'object' ? raw.headers : undefined,
     enabled: true, trustWrites: raw.trustWrites === true, addedAt: Date.now(),
   };
   servers.push(server);
@@ -143,6 +170,7 @@ function mcpToolRisk(serverId: string, toolName: string): McpRisk {
 interface RpcResponse { jsonrpc?: string; id?: number | string; result?: any; error?: { code: number; message: string } }
 
 async function rpc(server: McpServerConfig, method: string, params: any, sessionId: string | null, isNotification = false): Promise<{ result?: any; sessionId?: string | null; error?: string }> {
+  if (!server.url) return { sessionId, error: 'no url configured' };
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     'Accept': 'application/json, text/event-stream',
@@ -179,6 +207,94 @@ async function rpc(server: McpServerConfig, method: string, params: any, session
   return { result: r.result, sessionId: sid };
 }
 
+// ── JSON-RPC over stdio (newline-delimited, spawn-per-call) ────────
+// MCP stdio servers speak newline-delimited JSON-RPC on stdin/stdout.
+// Each operation spawns a fresh process: initialize → request → kill.
+// Stateless by design — no supervision, no leaks, no cross-call
+// session bleed. Startup cost (~100-300ms for npx servers) is the
+// honest price of not running a process manager.
+
+function stdioRpc(server: McpServerConfig, method: string, params: any, timeoutMs = CALL_TIMEOUT_MS): Promise<{ result?: any; error?: string }> {
+  return new Promise((resolve) => {
+    if (!server.command) return resolve({ error: 'no command configured' });
+    let child;
+    try {
+      child = spawn(server.command, server.args || [], {
+        env: { ...process.env, ...(server.env || {}) },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (e: any) {
+      return resolve({ error: `spawn failed: ${String(e?.message || e).slice(0, 120)}` });
+    }
+    let buf = '';
+    let nextId = 1;
+    const pending = new Map<number, (m: any) => void>();
+    let settled = false;
+    const finish = (out: { result?: any; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { child.kill('SIGTERM'); } catch {}
+      resolve(out);
+    };
+    const timer = setTimeout(() => finish({ error: 'stdio call timed out' }), timeoutMs);
+    const send = (msg: any) => { try { child.stdin.write(JSON.stringify(msg) + '\n'); } catch {} };
+    const request = (m: string, p: any) => new Promise<any>((res) => {
+      const id = nextId++;
+      pending.set(id, res);
+      send({ jsonrpc: '2.0', id, method: m, params: p });
+    });
+    child.stdout.on('data', (d: Buffer) => {
+      buf += d.toString('utf8');
+      let idx: number;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg && msg.id !== undefined && pending.has(msg.id)) {
+            pending.get(msg.id)!(msg);
+            pending.delete(msg.id);
+          }
+        } catch { /* non-JSON line — ignore */ }
+      }
+    });
+    child.stderr.on('data', () => { /* drain — server diagnostics are not protocol */ });
+    child.on('error', (e: any) => finish({ error: `spawn error: ${String(e?.message || e).slice(0, 120)}` }));
+    child.on('exit', () => {
+      for (const [, fn] of pending) fn({ error: { code: -1, message: 'server exited' } });
+      pending.clear();
+      if (!settled) finish({ error: 'server exited before responding' });
+    });
+    (async () => {
+      const init = await request('initialize', {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'cortex-fleet', version: '1.0' },
+      });
+      if (init?.error) return finish({ error: `initialize: ${init.error.message || init.error}` });
+      send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+      const r = await request(method, params);
+      if (r?.error) return finish({ error: `rpc ${r.error.code}: ${r.error.message}` });
+      finish({ result: r?.result });
+    })().catch((e: any) => finish({ error: String(e?.message || e).slice(0, 200) }));
+  });
+}
+
+/** Unified RPC: stdio servers get spawn-per-call; HTTP keeps session flow. */
+async function mcpRpc(server: McpServerConfig, method: string, params: any): Promise<{ result?: any; error?: string }> {
+  if (server.command) return stdioRpc(server, method, params);
+  if (!server.url) return { error: 'no transport configured (neither command nor url)' };
+  try {
+    const sid = await openSession(server);
+    const r = await rpc(server, method, params, sid);
+    return r.error ? { error: r.error } : { result: r.result };
+  } catch (e: any) {
+    return { error: String(e?.message || e).slice(0, 200) };
+  }
+}
+
 /** initialize + initialized handshake; returns session id or throws. */
 async function openSession(server: McpServerConfig): Promise<string | null> {
   const init = await rpc(server, 'initialize', {
@@ -197,8 +313,7 @@ export async function listServerTools(serverId: string): Promise<{ ok: boolean; 
   const server = loadServers().find((s) => s.id === serverId && s.enabled);
   if (!server) return { ok: false, error: 'server not found or disabled' };
   try {
-    const sid = await openSession(server);
-    const r = await rpc(server, 'tools/list', {}, sid);
+    const r = await mcpRpc(server, 'tools/list', {});
     if (r.error) return { ok: false, error: r.error };
     const tools = Array.isArray(r.result?.tools) ? r.result.tools : [];
     const cache = loadToolCache();
@@ -241,8 +356,7 @@ export async function callMcpTool(serverId: string, toolName: string, args: Reco
   }
   logGovernance({ decision: risk === 'write' ? 'allowed-write' : 'allowed', server: server.name, serverId, tool: toolName });
   try {
-    const sid = await openSession(server);
-    const r = await rpc(server, 'tools/call', { name: toolName, arguments: args }, sid);
+    const r = await mcpRpc(server, 'tools/call', { name: toolName, arguments: args });
     if (r.error) return { ok: false, error: r.error };
     return { ok: true, result: r.result };
   } catch (e: any) {
