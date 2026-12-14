@@ -350,3 +350,6 @@ public/splats/gen-*.ply
 .cortex/
 .claude/session-state.json
 adapters/
+
+# vendored third-party clones (runtime tools, not project code)
+tools/kev/

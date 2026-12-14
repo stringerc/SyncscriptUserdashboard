@@ -16,6 +16,7 @@ import { getActiveWiringDigest, loadRuntimeConfig } from './runtime-wiring';
 import { getSelfModel } from './self-model';
 import { getSelfState, selfStateDigest } from './self-state';
 import { maintainSelfManifest, selfManifestDiff } from './self-manifest';
+import { kevHealth } from './kev';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const runtimeDir = (): string =>
@@ -169,6 +170,7 @@ export function getSystemVitals(): Record<string, unknown> {
     })(),
     selfState: (() => {
       maintainSelfManifest(); // event-sourced self-history — throttled internally
+      void kevHealth();      // fire-and-forget probe; selfState.kev shows last measured result
       return getSelfState();
     })(),
     selfManifest: selfManifestDiff(),

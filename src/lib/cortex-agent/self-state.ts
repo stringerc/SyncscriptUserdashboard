@@ -16,6 +16,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { execSync } from 'node:child_process';
 import { getSelfModel } from './self-model';
+import { getKevStatus } from './kev';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const RUNTIME = () => path.resolve(process.cwd(), '.cortex-runtime');
@@ -101,6 +102,7 @@ export interface SelfState {
   slo: { reportPass: boolean | null; checksTotal: number; checksPassing: number; ranAt: string | null } | null;
   calibration: ReturnType<typeof calibration>;
   resonance: { uptimeRatio: number | null; nodesUp: number | null; fleetSize: number | null; posture: string | null } | null;
+  kev: { reachable: boolean | null; model?: string; backend?: string; ageSec: number | null };
 }
 
 export function getSelfState(): SelfState | null {
@@ -151,6 +153,7 @@ export function getSelfState(): SelfState | null {
     slo,
     calibration: calibration(),
     resonance,
+    kev: getKevStatus(),
   };
 }
 

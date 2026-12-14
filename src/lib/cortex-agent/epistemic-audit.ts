@@ -22,6 +22,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { epistemicGate } from './epistemic';
+import { kevNoul } from './kev';
 
 const RUNTIME = path.resolve(process.cwd(), '.cortex-runtime');
 const AUDIT_LOG = path.join(RUNTIME, 'epistemic-audit.jsonl');
@@ -156,14 +157,28 @@ export function scheduleEpistemicAudit(opts: {
           !shippedText.includes(f.actual.slice(0, 40)) &&
           !shippedText.includes(f.claim.slice(0, 30)),
         );
+        // Kev shadow probe: local calibrated decision model scores the
+        // shipped text for unsupported-claim risk. ADVISORY ONLY — logged
+        // beside the authoritative rescan verdict so kev-vs-outcome
+        // agreement accumulates as a labeled dataset. Never gates.
+        let kevShadow: number | null = null;
+        try {
+          kevShadow = await kevNoul(
+            shippedText.slice(0, 8000),
+            'Does this reply assert specific checkable facts (numbers, counts, statuses, file existence, dates) that are NOT verifiable from the text alone — i.e. claims a reader would have to take on faith or measure externally?',
+            'yes — contains unverifiable factual assertions',
+            'no — self-contained, hedged, or opinion/creative content',
+          );
+        } catch { /* advisory — never block audit */ }
         if (uncorrected.length) {
           logAudit({
             surface, phase: 'rescan',
             survivedClaims: uncorrected.map((f) => `${f.kind}:${f.claim}`),
+            kevUnsupported: kevShadow,
             note: 'claims flagged on post-correction rescan — gate hole or new drift',
           });
         } else {
-          logAudit({ surface, phase: 'rescan', survivedClaims: [], clean: true });
+          logAudit({ surface, phase: 'rescan', survivedClaims: [], clean: true, kevUnsupported: kevShadow });
         }
       } catch (e: any) {
         logAudit({ surface, phase: 'rescan', error: String(e?.message || e).slice(0, 160) });
