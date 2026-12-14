@@ -26,6 +26,7 @@ import { getSystemVitals } from './system-vitals';
 import { verifyReplyClaims, type ClaimFlag } from './claim-check';
 import { claimReliabilityStats } from './calibration';
 import { getSelfState } from './self-state';
+import { improvementThreshold } from './self-improvement';
 
 const RUNTIME = path.resolve(process.cwd(), '.cortex-runtime');
 const VERDICTS_LOG = path.join(RUNTIME, 'epistemic-verdicts.jsonl');
@@ -526,10 +527,15 @@ export type CalibrationPosture = 'nominal' | 'watch' | 'degraded' | 'unknown';
 export function calibrationPosture(): { posture: CalibrationPosture; rate: number | null; trendDelta: number | null } {
   const cal = getSelfState()?.calibration;
   if (!cal || cal.rate == null) return { posture: 'unknown', rate: null, trendDelta: null };
+  // Thresholds are Tier-1 self-tunable surfaces — she may propose overrides
+  // via self_improve; defaults preserve original behavior when none active.
+  const watchRate = improvementThreshold('epistemic-watch', 0.90);
+  const degradedRate = improvementThreshold('epistemic-degraded', 0.80);
+  const watchDecline = improvementThreshold('epistemic-decline', -0.02);
   const declining = (cal.trendDelta ?? 0) <= -0.05;
   const posture: CalibrationPosture =
-    cal.rate < 0.80 || declining ? 'degraded'
-    : cal.rate < 0.90 || (cal.trendDelta ?? 0) < -0.02 ? 'watch'
+    cal.rate < degradedRate || declining ? 'degraded'
+    : cal.rate < watchRate || (cal.trendDelta ?? 0) < watchDecline ? 'watch'
     : 'nominal';
   return { posture, rate: cal.rate, trendDelta: cal.trendDelta };
 }

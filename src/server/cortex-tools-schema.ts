@@ -519,6 +519,23 @@ export const CORTEX_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'self_improve',
+      description: 'Tier-1 bounded self-tuning: propose a config-level change to yourself, which runs the composite eval gate before activating. Surfaces: "directive" (a ≤280-char line injected into your own system prompt — state operating preferences, not governance), "epistemic-watch"/"epistemic-degraded"/"epistemic-decline" (numeric calibration-posture thresholds). action:"propose" {surface,value,reason} evaluates and promotes only if eval shows non-regression; "status" lists active tunings; "rollback" {id?} reverts. Caps: 2 active, 3 promotions/day. Code, weights, and governance files are NOT self-tunable — those stay human-gated.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['propose', 'status', 'rollback'], description: 'propose|status|rollback' },
+          surface: { type: 'string', enum: ['directive', 'epistemic-watch', 'epistemic-degraded', 'epistemic-decline'], description: 'required for propose' },
+          value: { description: 'directive text (string) or threshold number, per surface' },
+          reason: { type: 'string', description: 'why this tuning — recorded in the ledger' },
+          id: { type: 'string', description: 'improvement id for rollback (omit = all active)' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'cortex_morning_trajectory',
       description: 'Generate a morning briefing',
       parameters: {

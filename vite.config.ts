@@ -3015,15 +3015,22 @@ function apiProxyPlugin(): Plugin {
           const child = spawn('python3', [evalScript, '--fail-under', String(floor)], {
             cwd: process.cwd(), stdio: 'ignore',
           });
-          child.on('exit', (code) => {
+          child.on('exit', async (code) => {
             try { fsSync.writeFileSync(marker, JSON.stringify({ cycle: sleepCycle, ranAt: Date.now() })); } catch { }
             if (code === 1) {
               // Self-eval regression is measured-severe and rare — escalate
               // to a Bark critical alert (call:'1' wakes the phone) rather
               // than a silent ambient notice. Quiet hours still apply to
               // non-system kinds; 'system' always breaks through.
-              ambientPush('system', `Self-eval regression: my composite capability score fell below ${floor} after last night's sleep cycle — the sleep-work may have degraded me. Worth a look.`, { call: true });
-              console.warn(`[eval-gate] cycle ${sleepCycle}: composite below floor ${floor}`);
+              // Circuit breaker: any active Tier-1 self-tuning is suspect —
+              // auto-rollback before alerting so she can't sit degraded.
+              let rolled: string[] = [];
+              try {
+                const { rollbackAllForRegression } = await import('./src/lib/cortex-agent/self-improvement');
+                rolled = rollbackAllForRegression().rolledBack;
+              } catch { }
+              ambientPush('system', `Self-eval regression: my composite capability score fell below ${floor} after last night's sleep cycle — the sleep-work may have degraded me.${rolled.length ? ` Auto-rolled-back ${rolled.length} self-tuning item(s).` : ''} Worth a look.`, { call: true });
+              console.warn(`[eval-gate] cycle ${sleepCycle}: composite below floor ${floor}${rolled.length ? ` — rolled back ${rolled.join(',')}` : ''}`);
             }
           });
           child.on('error', () => { });

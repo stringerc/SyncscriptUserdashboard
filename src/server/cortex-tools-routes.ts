@@ -3868,6 +3868,23 @@ end tell`;
           return jsonRes(res, 200, { ok: true, tool, action: 'scan', ...report, scout: getScoutDigest(), durationMs: Date.now() - startMs });
         }
 
+        // 9l4. self_improve — Tier-1 bounded self-tuning: propose config-level
+        // changes through the eval gate; rollback on demand or on regression.
+        if (tool === 'self_improve') {
+          const si = await import('../lib/cortex-agent/self-improvement');
+          const action = String(args?.action || 'status').trim();
+          if (action === 'status') return jsonRes(res, 200, { ok: true, tool, action, items: si.listImprovements(), digest: si.getImprovementDigest(), durationMs: Date.now() - startMs });
+          if (action === 'propose') {
+            const r = await si.proposeImprovement({ surface: String(args?.surface || ''), value: args?.value, reason: String(args?.reason || ''), proposedBy: 'cortex-tool' });
+            return jsonRes(res, r.ok ? 200 : 400, { tool, action, ...r, durationMs: Date.now() - startMs });
+          }
+          if (action === 'rollback') {
+            const r = si.rollbackImprovement(args?.id ? String(args.id) : undefined);
+            return jsonRes(res, r.ok ? 200 : 400, { tool, action, ...r, durationMs: Date.now() - startMs });
+          }
+          return jsonRes(res, 400, { ok: false, tool, error: `unknown action: ${action}` });
+        }
+
         // 9m. cortex_observability
         if (tool === 'cortex_observability' || tool === 'observability' || tool === 'observability_hud') {
           const { getCortexObservabilityHUD } = await import('../lib/cortex-observability-hud');

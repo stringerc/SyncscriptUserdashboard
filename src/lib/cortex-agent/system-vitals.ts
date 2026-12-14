@@ -17,6 +17,7 @@ import { getSelfModel } from './self-model';
 import { getSelfState, selfStateDigest } from './self-state';
 import { maintainSelfManifest, selfManifestDiff } from './self-manifest';
 import { kevHealth } from './kev';
+import { activeDirectives } from './self-improvement';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const runtimeDir = (): string =>
@@ -279,6 +280,10 @@ export function liveStateDigest(): string {
     if (smd?.changes?.length) {
       parts.push(`selfΔ=[${smd.changes.slice(0, 4).map((c) => `${c.field}:${String(c.from).slice(0, 24)}→${String(c.to).slice(0, 24)}`).join(',')}] (${smd.snapshots} snapshots)`);
     }
+    // Tier-1 self-tuning: active improvement directives ride the same digest
+    // so every turn sees the current tuning surface, not just defaults.
+    const dirs = activeDirectives();
+    if (dirs.length) parts.push(`tuning=[${dirs.map((d) => `"${d.slice(0, 120)}"`).join('; ')}]`);
 
     const base = `[LIVE STATE — measured ${new Date().toISOString().slice(11, 19)}Z; cite these instead of memory]\n${parts.join(' · ')}`;
     liveDigestCache = { at: Date.now(), text: base };
