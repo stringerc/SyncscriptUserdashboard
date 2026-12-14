@@ -25,6 +25,7 @@ import path from 'node:path';
 import { getSystemVitals } from './system-vitals';
 import { verifyReplyClaims, type ClaimFlag } from './claim-check';
 import { claimReliabilityStats } from './calibration';
+import { getSelfState } from './self-state';
 
 const RUNTIME = path.resolve(process.cwd(), '.cortex-runtime');
 const VERDICTS_LOG = path.join(RUNTIME, 'epistemic-verdicts.jsonl');
@@ -517,6 +518,22 @@ const KIND_EVIDENCE: Record<string, string[]> = {
 };
 const AMBIENT_KINDS = new Set(['date', 'selfreport']);
 
+// ── Calibration-adaptive posture ──────────────────────────────────────
+// self-state.calibration is the measured audit survival rate. When it
+// decays, the gate hedges MORE — self-awareness that changes behavior,
+// not just self-report. Posture is recomputed per call (files are small).
+export type CalibrationPosture = 'nominal' | 'watch' | 'degraded' | 'unknown';
+export function calibrationPosture(): { posture: CalibrationPosture; rate: number | null; trendDelta: number | null } {
+  const cal = getSelfState()?.calibration;
+  if (!cal || cal.rate == null) return { posture: 'unknown', rate: null, trendDelta: null };
+  const declining = (cal.trendDelta ?? 0) <= -0.05;
+  const posture: CalibrationPosture =
+    cal.rate < 0.80 || declining ? 'degraded'
+    : cal.rate < 0.90 || (cal.trendDelta ?? 0) < -0.02 ? 'watch'
+    : 'nominal';
+  return { posture, rate: cal.rate, trendDelta: cal.trendDelta };
+}
+
 export async function epistemicGate(
   text: string,
   ctx: { channel?: string; sender?: string; surface?: string; toolCalls?: Array<{ tool: string; ok?: boolean }> } = {},
@@ -567,7 +584,9 @@ export async function epistemicGate(
   // Layer 2: uncovered factual propositions → 'unverifiable' verdicts.
   // Log-only — they expand coverage beyond the typed kinds without
   // hedging every sentence (noise would itself be a dishonesty signal).
+  const propClaims: string[] = [];
   for (const p of extractPropositions(clean, typedClaims)) {
+    propClaims.push(p);
     verdicts.push({
       ts: Date.now(), surface, kind: 'proposition', claim: p,
       verdict: 'unverifiable', reason: 'no oracle covers this claim type',
@@ -601,9 +620,21 @@ export async function epistemicGate(
       : 'no measuring tool ran — cited from memory/context';
   }
 
-  const hedge = hedgeClaims.length
-    ? `\n\n[epistemic] Unverified — I asserted the following without a checkable source this turn: ${hedgeClaims.slice(0, 3).map((c) => `"${c.slice(0, 90)}"`).join('; ')}. Treat as uncertain — ask me to verify if it matters.`
+  // Calibration-adaptive hedging: when her measured audit survival rate
+  // is degraded, unverifiable propositions get promoted into the hedge
+  // (nominal keeps them log-only — hedging every sentence is its own
+  // dishonesty signal). Watch+ always annotates the hedge with the rate.
+  const { posture: calPosture, rate: calRate, trendDelta: calTrend } = calibrationPosture();
+  const degradedProps = calPosture === 'degraded' ? propClaims.slice(0, 2) : [];
+  const allHedgeClaims = [...hedgeClaims, ...degradedProps];
+  const calNote = calPosture !== 'nominal' && calPosture !== 'unknown'
+    ? ` [self-calibration ${calPosture}: audit survival ${calRate != null ? Math.round(calRate * 100) : '?'}%${calTrend != null ? `, trend ${calTrend >= 0 ? '+' : ''}${calTrend}` : ''} — hedging stricter than usual]`
     : '';
+  const hedge = allHedgeClaims.length
+    ? `\n\n[epistemic] Unverified — I asserted the following without a checkable source this turn: ${allHedgeClaims.slice(0, 3).map((c) => `"${c.slice(0, 90)}"`).join('; ')}. Treat as uncertain — ask me to verify if it matters.${calNote}`
+    : calPosture === 'degraded' && deduped.length
+      ? `\n\n[epistemic]${calNote} Claims above were corrected against live measurement; anything else unverifiable this turn should be treated as uncertain.`
+      : '';
 
   return { flags: deduped, hedge, verdicts: verdicts.length };
 }

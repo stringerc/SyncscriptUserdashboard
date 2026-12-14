@@ -3018,7 +3018,11 @@ function apiProxyPlugin(): Plugin {
           child.on('exit', (code) => {
             try { fsSync.writeFileSync(marker, JSON.stringify({ cycle: sleepCycle, ranAt: Date.now() })); } catch { }
             if (code === 1) {
-              ambientPush('system', `Self-eval regression: my composite capability score fell below ${floor} after last night's sleep cycle — the sleep-work may have degraded me. Worth a look.`);
+              // Self-eval regression is measured-severe and rare — escalate
+              // to a Bark critical alert (call:'1' wakes the phone) rather
+              // than a silent ambient notice. Quiet hours still apply to
+              // non-system kinds; 'system' always breaks through.
+              ambientPush('system', `Self-eval regression: my composite capability score fell below ${floor} after last night's sleep cycle — the sleep-work may have degraded me. Worth a look.`, { call: true });
               console.warn(`[eval-gate] cycle ${sleepCycle}: composite below floor ${floor}`);
             }
           });

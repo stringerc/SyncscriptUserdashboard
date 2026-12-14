@@ -54,7 +54,7 @@ interface AuditRec { ts?: number; clean?: boolean; verdict?: string }
 
 function calibration(): { window: number; verified: number; flagged: number; rate: number | null; trendDelta: number | null; lastAuditAt: string | null } | null {
   if (!IS_NODE) return null;
-  const file = path.join(RUNTIME(), 'epistemic-audit.jsonl');
+  const file = process.env.CORTEX_EPISTEMIC_AUDIT_FILE || path.join(RUNTIME(), 'epistemic-audit.jsonl');
   let lines: string[];
   try {
     const raw = fs.readFileSync(file, 'utf8');
