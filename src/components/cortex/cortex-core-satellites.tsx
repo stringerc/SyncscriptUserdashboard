@@ -236,7 +236,7 @@ export function Satellites({ live }: { live: React.MutableRefObject<LiveSignal> 
         // distant satellites cheap while nearby ones stay crisp.
         const mesh = new mod.SplatMesh({
           fileBytes: buf,
-          fileType: splatUrl.endsWith('.spz') ? 'spz' : 'ply',
+          fileType: splatUrl.endsWith('.spz') ? mod.SplatFileType.SPZ : mod.SplatFileType.PLY,
           lod: 'quality',
         });
         mesh.scale.setScalar(0.0001); // hidden until bounds normalize below

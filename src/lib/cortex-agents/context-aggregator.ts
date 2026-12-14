@@ -1341,7 +1341,7 @@ export function agentGraphFieldProvider(readers?: AgentGraphReaders): ContextFie
       for (const need of needs) {
         try {
           if (need.name === 'roster') {
-            const j: any = await r.readAgentsState();
+            const j: any = await r.readAgentsState?.();
             const agents = Array.isArray(j?.agents) ? j.agents : [];
             out.push({
               provider: 'agent-graph', name: 'roster', label: `${agents.length} registered agents`,
@@ -1349,7 +1349,7 @@ export function agentGraphFieldProvider(readers?: AgentGraphReaders): ContextFie
               text: agents.slice(0, 12).map((a: any) => `${a.id}: ${String(a.role || '').slice(0, 60)}`).join('\n'),
             });
           } else if (need.name === 'flux') {
-            const j: any = await r.readFlux();
+            const j: any = await r.readFlux?.();
             const kinds = Object.entries(j || {}).slice(0, 20).map(([kind, perAgent]: any) => ({
               kind,
               agents: Object.entries(perAgent || {}).map(([agentId, s]: any) => ({
@@ -1366,7 +1366,7 @@ export function agentGraphFieldProvider(readers?: AgentGraphReaders): ContextFie
               ).join('\n'),
             });
           } else if (need.name === 'plans') {
-            const plans: any[] = await r.readPlans() ?? [];
+            const plans: any[] = await r.readPlans?.() ?? [];
             const withEdges = plans.map((p: any) => ({
               id: p.id, agentId: p.agentId, title: String(p.title || '').slice(0, 80),
               items: (p.items || []).length,
@@ -1384,7 +1384,7 @@ export function agentGraphFieldProvider(readers?: AgentGraphReaders): ContextFie
             const plans: any[] = await r.readPlans?.() ?? [];
             out.push(formatDependencyField('agent-graph', 'dependencies', plans));
           } else if (need.name === 'traffic') {
-            const msgs: any[] = await r.readMessages() ?? [];
+            const msgs: any[] = await r.readMessages?.() ?? [];
             const recent = msgs.slice(-30);
             const byPair = new Map<string, number>();
             for (const m of recent) {
@@ -1398,7 +1398,7 @@ export function agentGraphFieldProvider(readers?: AgentGraphReaders): ContextFie
             });
           } else if (need.name === 'tasks') {
             const limit = typeof need.args?.limit === 'number' ? need.args.limit : 100;
-            const tasks: any[] = await r.readTasks!(limit) ?? [];
+            const tasks: any[] = await r.readTasks?.(limit) ?? [];
             const byAgent = new Map<string, { total: number; completed: number; failed: number }>();
             for (const t of tasks) {
               const id = String(t?.agentId || '?');

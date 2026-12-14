@@ -1159,7 +1159,7 @@ export async function runProofDagSearch(opts: ProofDagRunOptions): Promise<{
         rootNode.status = 'decomposed';
         rootNode.winningTactic = skelBody;
         for (let i = 0; i < opts.subgoals.length; i++) {
-          const sg = opts.subgoals[i];
+          const sg: { name: string; statement: string; seedTactic?: string } = opts.subgoals[i];
           const childId = `sub_${i + 1}_${sg.name.replace(/[^A-Za-z0-9_]/g, '_')}`;
           rootNode.childrenIds.push(childId);
           dag.nodes[childId] = {
@@ -1361,7 +1361,7 @@ export async function runProofDagSearch(opts: ProofDagRunOptions): Promise<{
 
     await promoteDecomposedParents({ dag, client, imports, helpers });
     await saveProofDag(dag, opts.overrideStateDir);
-    if (root.status === 'proved') break;
+    if ((root.status as ProofNode['status']) === 'proved') break;
   }
 
   // Final check in case all children completed on the last iteration

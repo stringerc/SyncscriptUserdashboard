@@ -195,7 +195,7 @@ export async function getFormalMathStatus(overrideStateDir?: string): Promise<Fo
       z3: { available: false, path: null, version: null },
       secondaryKernel: { name: 'lean4lean', available: false, path: null },
       batteries: { available: false, path: null },
-      sympy: { available: false, path: null },
+      sympy: { available: false, pythonPath: null },
       lspSupported: false,
       workspaceDir: '.cortex-runtime/lean-workspace',
       workspaceInitialized: false,

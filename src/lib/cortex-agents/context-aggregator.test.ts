@@ -369,8 +369,8 @@ describe('agentGraphFieldProvider', () => {
     );
     expect(bundle.fields).toHaveLength(5);
     expect(bundle.byKey.get('agent-graph:roster')?.value).toHaveLength(2);
-    expect(bundle.byKey.get('agent-graph:plans')?.value[0].edges).toBe(1);
-    expect(bundle.byKey.get('agent-graph:traffic')?.value.pairs['scout→librarian']).toBe(2);
+    expect((bundle.byKey.get('agent-graph:plans')?.value as any[])[0].edges).toBe(1);
+    expect((bundle.byKey.get('agent-graph:traffic')?.value as any).pairs['scout→librarian']).toBe(2);
     expect(bundle.digest).toContain('agent-graph:tasks');
   });
 });

@@ -1585,7 +1585,7 @@ export function VoiceConversationEngine({
                   variant="ghost"
                   size="icon"
                   className="h-9 w-9 text-blue-400 hover:text-blue-300"
-                  onClick={voiceStream.stopSpeaking}
+                  onClick={() => voiceStream.stopSpeaking()}
                   aria-label="Stop speaking"
                 >
                   <VolumeX className="w-4 h-4" />
