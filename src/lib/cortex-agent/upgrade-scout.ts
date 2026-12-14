@@ -38,6 +38,7 @@ export interface ScoutCandidate {
   score?: number;      // 0-10 relevance to Cortex, null until scored
   why?: string;
   wishFiled?: boolean;
+  frontPage?: boolean; // caught by the HN front-page sweep, not a query
   ts: number;
 }
 
@@ -63,6 +64,7 @@ const HN_QUERIES = [
   'LLM evaluation benchmark',
   'agentic workflow',
   'test time compute',
+  'computer use',
 ];
 const GH_QUERIES = [
   'mcp server',
@@ -118,6 +120,25 @@ async function scoutHn(query: string): Promise<ScoutCandidate[]> {
     }));
 }
 
+// Front-page catch-all: viral launches (e.g. a major product drop) won't
+// match the niche query rotation — the front page is the safety net.
+async function scoutHnFrontPage(): Promise<ScoutCandidate[]> {
+  const data = await fetchJson(
+    'https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=15',
+  );
+  return (Array.isArray(data?.hits) ? data.hits : [])
+    .filter((h: any) => h?.title && h?.url)
+    .map((h: any) => ({
+      id: `hn:${h.objectID}`,
+      title: String(h.title).slice(0, 200),
+      url: String(h.url),
+      source: 'hn' as const,
+      points: Number(h.points) || 0,
+      frontPage: true,
+      ts: Date.now(),
+    }));
+}
+
 async function scoutGithub(query: string): Promise<ScoutCandidate[]> {
   const data = await fetchJson(
     `https://api.github.com/search/repositories?q=${encodeURIComponent(query)}&sort=updated&order=desc&per_page=5`,
@@ -151,9 +172,9 @@ async function scoreCandidates(cands: ScoutCandidate[]): Promise<ScoutCandidate[
     // Heuristic fallback: favor HN stories with traction + github repos with stars.
     return cands.map((c) => ({ ...c, score: Math.min(10, 3 + Math.log10((c.points || 0) + 1) * 3), why: 'heuristic: engagement signal only' }));
   }
-  const list = cands.slice(0, 12).map((c, i) => `${i}: [${c.source}] ${c.title} (${c.url})`).join('\n');
+  const list = cands.slice(0, 12).map((c, i) => `${i}: [${c.source}${c.frontPage ? '/front-page' : ''}] ${c.title} (${c.url})`).join('\n');
   let out = await llm(
-    'You are Cortex\'s upgrade scout. Score each candidate 0-10 for relevance/actionability to the agent architecture described. Reward: techniques she could implement with her existing tool/MCP/local-model stack; new decision/eval/memory methods; small-model advances. Penalize: pure research with no implementation path, marketing, irrelevant domains. Reply ONLY with JSON array: [{"i":0,"score":7,"why":"one line"}].',
+    'You are Cortex\'s upgrade scout. Score each candidate 0-10 for relevance/actionability to the agent architecture described. Candidates tagged /front-page are viral Hacker News stories caught by a catch-all sweep — weigh engagement but still apply the same relevance bar. Reward: techniques she could implement with her existing tool/MCP/local-model stack; new decision/eval/memory methods; small-model advances. Penalize: pure research with no implementation path, marketing, irrelevant domains. Reply ONLY with JSON array: [{"i":0,"score":7,"why":"one line"}].',
     `ARCHITECTURE:\n${ARCH_DIGEST}\n\nCANDIDATES:\n${list}`,
     1200,
   ).catch(() => null);
@@ -209,12 +230,27 @@ export async function scoutOnce(opts: {
   report.queries = [hnQ, ghQ];
 
   const candidates: ScoutCandidate[] = [];
-  const [hn, gh] = await Promise.allSettled([scoutHn(hnQ), scoutGithub(ghQ)]);
+  const [hn, gh, front] = await Promise.allSettled([scoutHn(hnQ), scoutGithub(ghQ), scoutHnFrontPage()]);
+  for (const [name, r] of [['hn', hn], ['gh', gh], ['front', front]] as const) {
+    if (r.status === 'rejected') console.warn(`[upgrade-scout] ${name} fetch failed:`, String(r.reason?.message || r.reason).slice(0, 120));
+  }
   if (hn.status === 'fulfilled') candidates.push(...hn.value);
   if (gh.status === 'fulfilled') candidates.push(...gh.value);
-  report.found = candidates.length;
+  if (front.status === 'fulfilled') candidates.push(...front.value);
+  // Dedupe within the pass — a story caught by both a query and the front
+  // page merges, keeping frontPage:true ("viral AND on-topic" = strongest).
+  const byId = new Map<string, ScoutCandidate>();
+  for (const c of candidates) {
+    const prev = byId.get(c.id);
+    byId.set(c.id, prev ? { ...prev, ...c, frontPage: prev.frontPage || c.frontPage } : c);
+  }
+  const merged = [...byId.values()];
+  report.found = merged.length;
 
-  const fresh = candidates.filter((c) => !seen.has(c.id));
+  // Highest-engagement candidates get scored first — the slice cap must
+  // not silently drop a viral front-page story behind niche query hits.
+  const fresh = merged.filter((c) => !seen.has(c.id))
+    .sort((a, b) => (b.points || 0) - (a.points || 0));
   report.fresh = fresh.length;
   if (!fresh.length) return report;
 
