@@ -4725,8 +4725,7 @@ function apiProxyPlugin(): Plugin {
       // score against her architecture, file top candidates as 'proposed'
       // wishes on WISHLIST.md. Notices stay ambient (no ping) — the morning
       // digest carries them; nothing here actuates code.
-      const { registerScoutLlm } = await import('./src/lib/cortex-agent/upgrade-scout');
-      registerScoutLlm(llmComplete);
+      void import('./src/lib/cortex-agent/upgrade-scout').then((m) => m.registerScoutLlm(llmComplete));
       const runUpgradeScout = async (trigger: string) => {
         try {
           const { scoutOnce } = await import('./src/lib/cortex-agent/upgrade-scout');
