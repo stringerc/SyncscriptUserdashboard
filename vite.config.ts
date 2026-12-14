@@ -1668,27 +1668,67 @@ function apiProxyPlugin(): Plugin {
       const AMBIENT_TICK_MS = 10 * 60 * 1000;
       const AMBIENT_QUEUE_MAX = 200;
 
-      // Bark push (self-hosted iOS notifications) — the channel that reaches
-      // the user's phone even when no Cortex client is connected. Enabled when
-      // CORTEX_BARK_URL + CORTEX_BARK_KEY are set; no-ops otherwise.
+      // Human-alert channel — Bark push when provisioned (self-hosted iOS
+      // notifications, supports call escalation); otherwise falls back to
+      // the channels that are actually live: iMessage sidecar (texts his
+      // phone directly) + Discord alerts channel + Oracle call queue for
+      // call:'1' escalation. Enabled by env; no-ops only if NOTHING is set.
       const barkPush = (title: string, body: string, opts?: { call?: boolean }) => {
+        const clean = `${title}: ${body}`.replace(/[\r\n]+/g, ' ').trim().slice(0, 480);
         const barkUrl = (process.env.CORTEX_BARK_URL || '').trim();
         const deviceKey = (process.env.CORTEX_BARK_KEY || '').trim();
-        if (!barkUrl || !deviceKey) return;
+        if (barkUrl && deviceKey) {
+          try {
+            fetch(`${barkUrl.replace(/\/$/, '')}/push`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                device_key: deviceKey,
+                title: title.slice(0, 60),
+                body: body.slice(0, 500),
+                sound: 'alarm',
+                ...(opts?.call ? { call: '1' } : {}),
+              }),
+              signal: AbortSignal.timeout(8000),
+            }).catch(() => { });
+          } catch { }
+          return;
+        }
+        // Bark not provisioned — deliver through live channels instead.
         try {
-          fetch(`${barkUrl.replace(/\/$/, '')}/push`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              device_key: deviceKey,
-              title: title.slice(0, 60),
-              body: body.slice(0, 500),
-              sound: 'alarm',
-              ...(opts?.call ? { call: '1' } : {}),
-            }),
-            signal: AbortSignal.timeout(8000),
-          }).catch(() => { });
+          const e = loadCortexEnv((server.config as any)?.mode || 'development');
+          const to = e.CORTEX_IMESSAGE_TO || process.env.CORTEX_IMESSAGE_TO || '';
+          if (to) {
+            void ensureSidecar('imsg-rpc', 15_000)
+              .then(() => imsgRpcSend({ to, text: `🚨 ${clean}` }))
+              .catch((err: any) => console.warn('[alerts] imessage fallback failed:', String(err?.message || err).slice(0, 120)));
+          }
         } catch { }
+        try {
+          const token = process.env.DISCORD_BOT_TOKEN || '';
+          const channel = process.env.DISCORD_CHANNEL_ALERTS || process.env.DISCORD_CHANNEL_BRIEFS || process.env.DISCORD_CHANNEL_ID || '';
+          if (token && channel) {
+            void discordApi('POST', `/channels/${channel}/messages`, { token, body: { content: `🚨 ${clean}`.slice(0, 1900) } }).catch(() => { });
+          }
+        } catch { }
+        // call:'1' escalation → Oracle call queue; the always-on Mac
+        // call-bridge polls it and places a real FaceTime/iMessage call.
+        if (opts?.call) {
+          void (async () => {
+            try {
+              const base = fsSync.readFileSync(path.join(os.homedir(), '.cortex', 'cortex-url.txt'), 'utf8').trim();
+              const tok = fsSync.readFileSync(path.join(os.homedir(), '.cortex', 'edge-token'), 'utf8').trim();
+              const num = String(process.env.CORTEX_IMESSAGE_TO || '').trim();
+              if (!base || !tok || !num) return;
+              await fetch(`${base.replace(/\/+$/, '')}/api/cortex/call`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'x-cortex-key': tok },
+                body: JSON.stringify({ number: num, channel: 'imessage', reason: clean.slice(0, 200) }),
+                signal: AbortSignal.timeout(8000),
+              });
+            } catch { }
+          })();
+        }
       };
 
       // In-memory ring of recent ambient events — injected into every
