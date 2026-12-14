@@ -152,22 +152,35 @@ async function scoreCandidates(cands: ScoutCandidate[]): Promise<ScoutCandidate[
     return cands.map((c) => ({ ...c, score: Math.min(10, 3 + Math.log10((c.points || 0) + 1) * 3), why: 'heuristic: engagement signal only' }));
   }
   const list = cands.slice(0, 12).map((c, i) => `${i}: [${c.source}] ${c.title} (${c.url})`).join('\n');
-  const out = await llm(
+  let out = await llm(
     'You are Cortex\'s upgrade scout. Score each candidate 0-10 for relevance/actionability to the agent architecture described. Reward: techniques she could implement with her existing tool/MCP/local-model stack; new decision/eval/memory methods; small-model advances. Penalize: pure research with no implementation path, marketing, irrelevant domains. Reply ONLY with JSON array: [{"i":0,"score":7,"why":"one line"}].',
     `ARCHITECTURE:\n${ARCH_DIGEST}\n\nCANDIDATES:\n${list}`,
     1200,
   ).catch(() => null);
-  const scored = new Map<number, { score: number; why: string }>();
-  const raw = String(out || '').replace(/```json|```/g, '');
-  const jsonPart = raw.match(/\[[\s\S]*\]/)?.[0] || raw.match(/\{[\s\S]*\}/)?.[0] || '';
-  try {
-    let arr: any = JSON.parse(jsonPart || '[]');
-    if (!Array.isArray(arr)) arr = [arr];
-    for (const r of arr) {
-      const i = Number(r?.i ?? r?.index ?? r?.candidate);
-      if (Number.isFinite(i)) scored.set(i, { score: Number(r.score ?? r.relevance) || 0, why: String(r.why || r.reason || '').slice(0, 200) });
-    }
-  } catch { }
+  const parseScores = (text: string | null): Map<number, { score: number; why: string }> => {
+    const m = new Map<number, { score: number; why: string }>();
+    const raw = String(text || '').replace(/```json|```/g, '');
+    const jsonPart = raw.match(/\[[\s\S]*\]/)?.[0] || raw.match(/\{[\s\S]*\}/)?.[0] || '';
+    try {
+      let arr: any = JSON.parse(jsonPart || '[]');
+      if (!Array.isArray(arr)) arr = [arr];
+      for (const r of arr) {
+        const i = Number(r?.i ?? r?.index ?? r?.candidate);
+        if (Number.isFinite(i)) m.set(i, { score: Number(r.score ?? r.relevance) || 0, why: String(r.why || r.reason || '').slice(0, 200) });
+      }
+    } catch { }
+    return m;
+  };
+  let scored = parseScores(out);
+  if (scored.size === 0) {
+    // One stricter retry — smaller models sometimes answer in prose.
+    out = await llm(
+      'Output ONLY a compact JSON array, no prose, no markdown. Each element: {"i":<candidate index>,"score":<0-10 relevance to the described agent architecture>,"why":"<one line>"}.',
+      `CANDIDATES:\n${list}`,
+      900,
+    ).catch(() => null);
+    scored = parseScores(out);
+  }
   // LLM unreachable or unparseable → heuristic floor so candidates still rank.
   if (scored.size === 0) {
     return cands.map((c) => ({ ...c, score: Math.min(10, 3 + Math.log10((c.points || 0) + 1) * 3), why: 'heuristic: engagement signal only (llm scoring unavailable)' }));
