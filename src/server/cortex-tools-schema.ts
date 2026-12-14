@@ -506,6 +506,19 @@ export const CORTEX_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'scout_upgrades',
+      description: 'Run one upgrade-scouting pass right now: sweep Hacker News + GitHub for frontier agentic work (new models, MCP servers, agent techniques), score candidates against your architecture, and file the best as a proposed wish on WISHLIST.md. Also returns your scouting memory digest (candidates seen, wishes filed, top score). Runs automatically every 6h — use this to force a pass or check what the scout has found.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['scan', 'status'], description: 'scan = run a pass now (default); status = read scouting digest only' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'cortex_morning_trajectory',
       description: 'Generate a morning briefing',
       parameters: {

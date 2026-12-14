@@ -4720,6 +4720,30 @@ function apiProxyPlugin(): Plugin {
         return null;
       };
 
+      // Upgrade scout — continuous frontier scan, independent of sleep cycles
+      // and user presence. Every 6h: sweep HN + GitHub for agentic upgrades,
+      // score against her architecture, file top candidates as 'proposed'
+      // wishes on WISHLIST.md. Notices stay ambient (no ping) — the morning
+      // digest carries them; nothing here actuates code.
+      const { registerScoutLlm } = await import('./src/lib/cortex-agent/upgrade-scout');
+      registerScoutLlm(llmComplete);
+      const runUpgradeScout = async (trigger: string) => {
+        try {
+          const { scoutOnce } = await import('./src/lib/cortex-agent/upgrade-scout');
+          const r = await scoutOnce();
+          const t = r.top[0];
+          if (r.fresh > 0) {
+            ambientPush('ambient', `Upgrade scout: ${r.fresh} new candidates${t ? `, top "${String(t.title).slice(0, 80)}" ${t.score}/10` : ''}${r.filed.length ? ` — filed ${r.filed.join(', ')}` : ''}.`);
+          }
+          console.info(`[upgrade-scout] ${trigger}: found=${r.found} fresh=${r.fresh} scored=${r.scored} filed=${r.filed.join(',') || '-'}`);
+        } catch (e: any) {
+          console.warn('[upgrade-scout] pass failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+      const upgradeScoutTimer = setInterval(() => { void runUpgradeScout('interval'); }, 6 * 3600_000) as any;
+      upgradeScoutTimer.unref?.();
+      setTimeout(() => { void runUpgradeScout('boot'); }, 120_000).unref?.();
+
       const runMemoryConsolidation = async (date: string) => {
         try {
           const histFile = path.join(process.cwd(), '.cache', 'cortex_chat_history.json');

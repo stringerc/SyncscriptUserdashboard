@@ -3859,6 +3859,15 @@ end tell`;
           return jsonRes(res, 200, { ok: true, tool, action: 'full', ...getSelfWeights(), durationMs: Date.now() - startMs });
         }
 
+        // 9l3. scout_upgrades — on-demand frontier scouting pass or digest.
+        if (tool === 'scout_upgrades') {
+          const { scoutOnce, getScoutDigest } = await import('../lib/cortex-agent/upgrade-scout');
+          const action = String(args?.action || 'scan').trim();
+          if (action === 'status') return jsonRes(res, 200, { ok: true, tool, action, scout: getScoutDigest(), durationMs: Date.now() - startMs });
+          const report = await scoutOnce();
+          return jsonRes(res, 200, { ok: true, tool, action: 'scan', ...report, scout: getScoutDigest(), durationMs: Date.now() - startMs });
+        }
+
         // 9m. cortex_observability
         if (tool === 'cortex_observability' || tool === 'observability' || tool === 'observability_hud') {
           const { getCortexObservabilityHUD } = await import('../lib/cortex-observability-hud');
