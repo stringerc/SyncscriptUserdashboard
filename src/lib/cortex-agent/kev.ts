@@ -13,8 +13,13 @@
  */
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
-const KEV_URL = () => (process.env.KEV_URL || 'http://127.0.0.1:8010').replace(/\/$/, '');
-const TIMEOUT_MS = Number(process.env.KEV_TIMEOUT_MS || 12000);
+// Client-bundle safe: this module is reachable from client imports
+// (self-state → vitals), so every process.* access must be guarded —
+// an unguarded top-level read crashes the visualizer with
+// "process is not defined".
+const env = (k: string, d: string) => (typeof process !== 'undefined' ? process.env?.[k] : undefined) ?? d;
+const KEV_URL = () => (env('KEV_URL', 'http://127.0.0.1:8010')).replace(/\/$/, '');
+const TIMEOUT_MS = Number(env('KEV_TIMEOUT_MS', '12000'));
 
 export interface KevQuestion {
   type: 'noul' | 'choice' | 'score';
