@@ -3356,8 +3356,94 @@ function apiProxyPlugin(): Plugin {
         } catch { }
       };
 
+      // Daily knowledge ingestion — failure-driven curriculum. Once per
+      // sleep cycle: derive a study query from her OWN measured weaknesses
+      // (top contradicted claim kinds from epistemic-verdicts + recurring
+      // failure signatures), pull a few HN stories on that theme, distill
+      // concrete lessons via llmComplete, and deposit them as a dated
+      // learned skill — visible growth in learnedSkills + retrievable by
+      // learnedSkillDigest. Rotates through core agent topics when her
+      // ledger is clean. Bounded: 1 query, ≤3 stories, ≤6k chars each.
+      const ingestKnowledge = async (ctx: { sleepCycle: number }) => {
+        try {
+          const TOPIC_BY_KIND: Record<string, string> = {
+            port: 'service discovery health checks', slos: 'SLO error budgets',
+            'dirty-files': 'git worktree hygiene', memory: 'memory pressure management',
+            fleet: 'multi-model routing failover', resilience: 'chaos engineering',
+            uptime: 'reliability engineering', superlative: 'calibrated confidence',
+            service: 'service mesh health checks', 'file-exists': 'filesystem semantics',
+            'file-missing': 'filesystem semantics', provenance: 'source attribution',
+            proposition: 'claim verification', date: 'time handling edge cases',
+          };
+          const ROTATION = ['LLM agent tool use', 'retrieval augmented generation', 'self-improving agents', 'LLM calibration', 'multi-agent orchestration'];
+          const since = Date.now() - 7 * 86_400_000;
+          const kindCounts = new Map<string, number>();
+          try {
+            const vlines = fsSync.readFileSync(path.join(process.cwd(), '.cortex-runtime', 'epistemic-verdicts.jsonl'), 'utf8').split('\n').filter(Boolean).slice(-2000);
+            for (const l of vlines) {
+              try {
+                const r = JSON.parse(l);
+                if (r?.verdict === 'contradicted' && Number(r?.ts) >= since) {
+                  const k = String(r.kind || '?');
+                  kindCounts.set(k, (kindCounts.get(k) || 0) + 1);
+                }
+              } catch { }
+            }
+          } catch { }
+          const topKind = [...kindCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
+          const query = topKind ? (TOPIC_BY_KIND[topKind] || topKind) : ROTATION[ctx.sleepCycle % ROTATION.length];
+          const focus = topKind ? `her measured weakness: contradicted "${topKind}" claims (${kindCounts.get(topKind)} in 7d)` : 'general agent-capability rotation';
+
+          const search = await fetch(
+            `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=story&hitsPerPage=3`,
+            { signal: AbortSignal.timeout(10000) },
+          ).then((r) => r.json()).catch(() => null);
+          const hits = Array.isArray(search?.hits) ? search.hits.slice(0, 3) : [];
+          const stories: { title: string; text: string }[] = [];
+          for (const h of hits) {
+            let text = '';
+            try {
+              const item = await fetch(`https://hn.algolia.com/api/v1/items/${h.objectID}`, { signal: AbortSignal.timeout(8000) }).then((r) => r.json());
+              text = String(item?.text || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 6000);
+            } catch { }
+            stories.push({ title: String(h?.title || ''), text });
+          }
+          const readable = stories.filter((s) => s.text.length > 200);
+          if (!readable.length) {
+            console.info(`[study] cycle ${ctx.sleepCycle}: query "${query}" — no readable stories, pointers only`);
+            try {
+              fsSync.appendFileSync(path.join(process.cwd(), '.cortex-runtime', 'knowledge-feed.jsonl'),
+                JSON.stringify({ ts: Date.now(), cycle: ctx.sleepCycle, query, focus, stories: stories.map((s) => s.title), distilled: false }) + '\n');
+            } catch { }
+            return;
+          }
+          const corpus = readable.map((s, i) => `STORY ${i + 1}: ${s.title}\n${s.text}`).join('\n\n---\n\n');
+          const out = await llmComplete(
+            'You are Cortex\'s sleep-cycle study editor. From the source texts, extract at most 5 concrete, actionable lessons an AI agent host can apply — specific mechanisms, not vibes. Each lesson: what to do differently, why it works, and how to verify it. If the texts are irrelevant to the stated focus, return "NO_VALUE".',
+            `FOCUS: ${focus}\nQUERY: ${query}\n\nSOURCES:\n${corpus.slice(0, 18000)}`,
+            1200,
+          );
+          if (!out || out.includes('NO_VALUE')) return;
+          const saved = saveLearnedSkill({
+            name: `daily-study-cycle-${ctx.sleepCycle}`,
+            description: `Sleep-cycle ${ctx.sleepCycle} external study (${query}) — distilled lessons targeted at ${focus}. Source: Hacker News.`,
+            body: `Study query: "${query}" · focus: ${focus}\n\n${out.trim()}`,
+            source: 'sleep-cycle-study',
+          });
+          if (saved.ok) {
+            try {
+              fsSync.appendFileSync(path.join(process.cwd(), '.cortex-runtime', 'knowledge-feed.jsonl'),
+                JSON.stringify({ ts: Date.now(), cycle: ctx.sleepCycle, query, focus, stories: readable.map((s) => s.title), distilled: true, skill: saved.slug }) + '\n');
+            } catch { }
+            console.info(`[study] cycle ${ctx.sleepCycle}: "${query}" -> learned skill ${saved.slug}`);
+          }
+        } catch (e: any) {
+          console.warn('[study] ingest failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+
       const sleepWorkPass = async (ctx: { dreamNarratives: string[]; episodes: any[]; sleepCycle: number }) => {
-        await Promise.allSettled([reviseBeliefs(ctx), calibrateSelf(ctx)]);
+        await Promise.allSettled([reviseBeliefs(ctx), calibrateSelf(ctx), ingestKnowledge(ctx)]);
         distillFailureRules();
         await distillDeliberation();
         distillOutcomes();

@@ -493,6 +493,19 @@ export const CORTEX_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'self_inspect',
+      description: 'Inspect your own learned parameters — the weight-level self-model. action:"weights" returns bandit effect estimates per action with standard errors and z-scores (which actions your experience says help or hurt); "skills" returns learned-skill outcome counters and evidence grades; "diff" returns what changed in your architecture since the previous manifest snapshot; "full" (default) returns all three. Served-LLM weights are remote and NOT inspectable — this is your own parameter tables.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['weights', 'skills', 'diff', 'full'], description: 'weights|skills|diff|full (default full)' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'cortex_morning_trajectory',
       description: 'Generate a morning briefing',
       parameters: {

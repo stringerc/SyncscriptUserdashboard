@@ -3847,6 +3847,18 @@ end tell`;
           return jsonRes(res, 200, { ok: true, tool, ...getSystemVitals(), durationMs: Date.now() - startMs });
         }
 
+        // 9l2. self_inspect — weight-level self-model: her own learned
+        // parameters (bandit effects ±SE, skill outcomes, manifest diff).
+        if (tool === 'self_inspect') {
+          const { getSelfWeights, inspectLearnedWeights, inspectSkillWeights } = await import('../lib/cortex-agent/self-weights');
+          const { selfManifestDiff } = await import('../lib/cortex-agent/self-manifest');
+          const action = String(args?.action || 'full').trim();
+          if (action === 'weights') return jsonRes(res, 200, { ok: true, tool, action, ...inspectLearnedWeights(), durationMs: Date.now() - startMs });
+          if (action === 'skills') return jsonRes(res, 200, { ok: true, tool, action, skills: inspectSkillWeights(), durationMs: Date.now() - startMs });
+          if (action === 'diff') return jsonRes(res, 200, { ok: true, tool, action, manifest: selfManifestDiff(), durationMs: Date.now() - startMs });
+          return jsonRes(res, 200, { ok: true, tool, action: 'full', ...getSelfWeights(), durationMs: Date.now() - startMs });
+        }
+
         // 9m. cortex_observability
         if (tool === 'cortex_observability' || tool === 'observability' || tool === 'observability_hud') {
           const { getCortexObservabilityHUD } = await import('../lib/cortex-observability-hud');
