@@ -17,6 +17,7 @@
  *   - fallback:  fenced ```tool_call JSON parsed from text content
  */
 import { repairJsonArgs } from '../cortex-tool-args';
+import { recordSelfModel } from './self-model';
 
 /** Degenerate-repetition detector: a model stuck in a generation loop
  *  re-emits the same sentence+ indefinitely (observed live: hundreds of
@@ -786,6 +787,7 @@ export async function runAgenticTurn(
             ? await callProviderOnce(prov, providerMessages, systemPrompt, tools, maxTokens, temperature)
             : await callProviderOnceStreaming(prov, providerMessages, systemPrompt, tools, maxTokens, temperature, stepTokenSink, deps.emit);
           lastProvider = `${prov.name}:${prov.model}`;
+          try { recordSelfModel(prov.name, prov.model, prov.protocol); } catch {}
           break;
         } catch (e: any) {
           bufferedTokens = '';
@@ -895,6 +897,7 @@ export async function runAgenticTurn(
           ? await callProviderOnce(prov, messages, systemPrompt, [], maxTokens, temperature)
           : await callProviderOnceStreaming(prov, messages, systemPrompt, [], maxTokens, temperature, deps.emitToken, deps.emit);
         lastProvider = `${prov.name}:${prov.model}`;
+        try { recordSelfModel(prov.name, prov.model, prov.protocol); } catch {}
         break;
       } catch { continue; }
     }
@@ -947,6 +950,7 @@ export async function runAgenticTurn(
             ? await callProviderOnce(prov, segHistory, systemPrompt, [], maxTokens, temperature)
             : await callProviderOnceStreaming(prov, segHistory, systemPrompt, [], maxTokens, temperature, deps.emitToken, deps.emit);
           lastProvider = `${prov.name}:${prov.model}`;
+          try { recordSelfModel(prov.name, prov.model, prov.protocol); } catch {}
           break;
         } catch { continue; }
       }

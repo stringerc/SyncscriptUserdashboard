@@ -13,6 +13,7 @@ import path from 'node:path';
 import childProcess from 'node:child_process';
 import { getCrossSessionChangelog, getFleetLedgerSnapshot } from './fleet-ledger';
 import { getActiveWiringDigest, loadRuntimeConfig } from './runtime-wiring';
+import { getSelfModel } from './self-model';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const runtimeDir = (): string =>
@@ -158,6 +159,12 @@ export function getSystemVitals(): Record<string, unknown> {
     git: ledger.git,
     resilience: resilienceVitals(),
     models: modelVitals(),
+    self: (() => {
+      const m = getSelfModel();
+      return m
+        ? { provider: m.provider, model: m.model, protocol: m.protocol ?? null, turnsServed: m.turns, lastUsedAt: new Date(m.at).toISOString(), ageSec: Math.round(m.ageMs / 1000) }
+        : { note: 'no provider turn recorded yet this process — identity unknown until first LLM call' };
+    })(),
     runtimeWiring: {
       hermesExecutorUrl: process.env.HERMES_BASE_URL_TARGET || process.env.HERMES_EXECUTOR_URL || null,
       hermesExecutorScriptExists: fs.existsSync(path.join(process.cwd(), 'integrations', 'hermes-executor-server.mjs')),
