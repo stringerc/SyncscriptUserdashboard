@@ -251,6 +251,15 @@ function GuardedToaster() {
   return <Toaster position="top-right" richColors closeButton />;
 }
 
+// Billing only matters on the real app surfaces — mounting PastDueBanner on
+// /cortex/* or /visualizer fires Stripe edge-function calls that can only
+// 402 there. Gating the mount keeps the kiosk console clean.
+function RouteGatedPastDueBanner() {
+  const location = useLocation();
+  if (location.pathname.startsWith('/cortex') || location.pathname === '/visualizer') return null;
+  return <PastDueBanner />;
+}
+
 function AppContent() {
   return (
     <AuthProvider>
@@ -262,7 +271,7 @@ function AppContent() {
         <ObservabilityIdentifier />
         <UserRealtimeBus />
         <KeyboardShortcutsOverlay />
-        <PastDueBanner />
+        <RouteGatedPastDueBanner />
         <HelpWidget />
         <CookieConsentBanner />
         <GuardedToaster />

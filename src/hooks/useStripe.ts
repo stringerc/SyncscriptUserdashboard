@@ -62,8 +62,14 @@ export function useStripe(userId: string | undefined) {
   const loadPricing = async () => {
     try {
       const response = await fetch(`${baseUrl}/pricing`);
+      // 402/404 = billing backend gated or unprovisioned — expected state,
+      // not an app error. Skip quietly instead of error-logging every mount.
+      if (response.status === 402 || response.status === 404) {
+        console.debug('[stripe] pricing unavailable (billing backend gated)');
+        return;
+      }
       if (!response.ok) throw new Error('Failed to load pricing');
-      
+
       const data = await response.json();
       setPlans(data.plans);
     } catch (err) {
@@ -75,13 +81,17 @@ export function useStripe(userId: string | undefined) {
   const loadSubscription = async () => {
     try {
       const response = await fetch(`${baseUrl}/subscription/${userId}`);
+      if (response.status === 402 || response.status === 404) {
+        console.debug('[stripe] subscription lookup unavailable (billing backend gated)');
+        return;
+      }
       if (!response.ok) throw new Error('Failed to load subscription');
-      
+
       const data = await response.json();
       setSubscription(data.subscription);
     } catch (err) {
-      console.error('Error loading subscription:', err);
       // Don't set error - user might not have subscription
+      console.debug('[stripe] subscription lookup failed:', err instanceof Error ? err.message : err);
     }
   };
 

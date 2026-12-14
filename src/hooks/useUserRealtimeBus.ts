@@ -14,6 +14,7 @@
  * Mount once near the App root, inside <AuthProvider>.
  */
 import { useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '../utils/supabase/client';
 import { useAuth } from '../contexts/AuthContext';
@@ -58,9 +59,19 @@ export function UserRealtimeBus(): null {
   const { visible } = usePageVisibility();
   const qc = useQueryClient();
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const location = useLocation();
+  // Cortex kiosk/HUD surfaces don't need multi-device task sync — skipping
+  // the channel there avoids a permanent Supabase realtime reconnect storm.
+  const suppressed = location.pathname.startsWith('/cortex') || location.pathname === '/visualizer';
+  // Guest sessions have no cross-device sync needs — same guard as
+  // ContinuityContext; subscribing anyway just produces a reconnect storm.
+  const isGuest = Boolean(
+    (user as any)?.isGuest
+    || String(user?.id || '').startsWith('guest_'),
+  );
 
   useEffect(() => {
-    if (!user?.id) return;
+    if (!user?.id || suppressed || isGuest) return;
     // While the tab is hidden, don't hold a Realtime channel — Supabase keeps
     // sockets open and routes postgres_changes even when the user can't see
     // anything change. On visibility return, this effect re-runs and reopens
@@ -120,7 +131,7 @@ export function UserRealtimeBus(): null {
       try { supabase.removeChannel(channel); } catch { /* ignore */ }
       channelRef.current = null;
     };
-  }, [user?.id, qc, visible]);
+  }, [user?.id, qc, visible, suppressed, isGuest]);
 
   return null;
 }
