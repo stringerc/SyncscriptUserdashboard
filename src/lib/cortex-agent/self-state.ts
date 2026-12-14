@@ -24,6 +24,7 @@ const RUNTIME = () => path.resolve(process.cwd(), '.cortex-runtime');
 // (tools routes already imports vitals transitively).
 let registeredToolCount: number | null = null;
 export function registerSelfToolCount(n: number): void { registeredToolCount = n; }
+export function getSelfToolCount(): number | null { return registeredToolCount; }
 
 function readJson<T>(file: string): T | null {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')) as T; } catch { return null; }

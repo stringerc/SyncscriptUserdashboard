@@ -15,6 +15,7 @@ import { getCrossSessionChangelog, getFleetLedgerSnapshot } from './fleet-ledger
 import { getActiveWiringDigest, loadRuntimeConfig } from './runtime-wiring';
 import { getSelfModel } from './self-model';
 import { getSelfState, selfStateDigest } from './self-state';
+import { maintainSelfManifest, selfManifestDiff } from './self-manifest';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const runtimeDir = (): string =>
@@ -166,7 +167,11 @@ export function getSystemVitals(): Record<string, unknown> {
         ? { provider: m.provider, model: m.model, protocol: m.protocol ?? null, turnsServed: m.turns, lastUsedAt: new Date(m.at).toISOString(), ageSec: Math.round(m.ageMs / 1000) }
         : { note: 'no provider turn recorded yet this process — identity unknown until first LLM call' };
     })(),
-    selfState: getSelfState(),
+    selfState: (() => {
+      maintainSelfManifest(); // event-sourced self-history — throttled internally
+      return getSelfState();
+    })(),
+    selfManifest: selfManifestDiff(),
     runtimeWiring: {
       hermesExecutorUrl: process.env.HERMES_BASE_URL_TARGET || process.env.HERMES_EXECUTOR_URL || null,
       hermesExecutorScriptExists: fs.existsSync(path.join(process.cwd(), 'integrations', 'hermes-executor-server.mjs')),
@@ -268,6 +273,10 @@ export function liveStateDigest(): string {
 
     const sd = selfStateDigest();
     if (sd) parts.push(sd);
+    const smd = selfManifestDiff();
+    if (smd?.changes?.length) {
+      parts.push(`selfΔ=[${smd.changes.slice(0, 4).map((c) => `${c.field}:${String(c.from).slice(0, 24)}→${String(c.to).slice(0, 24)}`).join(',')}] (${smd.snapshots} snapshots)`);
+    }
 
     const base = `[LIVE STATE — measured ${new Date().toISOString().slice(11, 19)}Z; cite these instead of memory]\n${parts.join(' · ')}`;
     liveDigestCache = { at: Date.now(), text: base };
