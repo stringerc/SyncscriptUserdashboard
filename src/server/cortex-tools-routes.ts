@@ -3868,6 +3868,16 @@ end tell`;
           return jsonRes(res, 200, { ok: true, tool, action: 'scan', ...report, scout: getScoutDigest(), durationMs: Date.now() - startMs });
         }
 
+        // 9l3b. security_audit — exposure watchdog: non-loopback listeners,
+        // edge-token presence, secret-file perms. Announces new findings.
+        if (tool === 'security_audit') {
+          const { runSecurityAudit, getSecurityDigest } = await import('../lib/cortex-agent/security-sentinel');
+          const action = String(args?.action || 'run').trim();
+          if (action === 'status') return jsonRes(res, 200, { ok: true, tool, action, security: getSecurityDigest(), durationMs: Date.now() - startMs });
+          const report = runSecurityAudit();
+          return jsonRes(res, 200, { ok: true, tool, action: 'run', ...report, durationMs: Date.now() - startMs });
+        }
+
         // 9l4. self_improve — Tier-1 bounded self-tuning: propose config-level
         // changes through the eval gate; rollback on demand or on regression.
         if (tool === 'self_improve') {

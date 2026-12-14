@@ -519,6 +519,19 @@ export const CORTEX_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'security_audit',
+      description: 'Run Cortex\'s exposure watchdog: scans listening TCP ports for non-loopback binds (LAN-reachable services), verifies CORTEX_EDGE_TOKEN is set, checks permissions on secret files (.env, mcp-servers.json, edge-token), and reports findings by severity. action:"run" executes a fresh audit; "status" reads the latest digest. New critical/high findings are announced through the ambient alert path automatically.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['run', 'status'], description: 'run = fresh audit now (default); status = latest digest only' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'self_improve',
       description: 'Tier-1 bounded self-tuning: propose a config-level change to yourself, which runs the composite eval gate before activating. Surfaces: "directive" (a ≤280-char line injected into your own system prompt — state operating preferences, not governance), "epistemic-watch"/"epistemic-degraded"/"epistemic-decline" (numeric calibration-posture thresholds). action:"propose" {surface,value,reason} evaluates and promotes only if eval shows non-regression; "status" lists active tunings; "rollback" {id?} reverts. Caps: 2 active, 3 promotions/day. Code, weights, and governance files are NOT self-tunable — those stay human-gated.',
       parameters: {

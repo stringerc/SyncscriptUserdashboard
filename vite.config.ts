@@ -4750,6 +4750,30 @@ function apiProxyPlugin(): Plugin {
       upgradeScoutTimer.unref?.();
       setTimeout(() => { void runUpgradeScout('boot'); }, 120_000).unref?.();
 
+      // Security sentinel — hourly exposure audit. New or escalated
+      // critical/high findings announce through ambientPush like other
+      // system alerts; warn/note land in the digest silently.
+      const runSecurityAudit = async (trigger: string) => {
+        try {
+          const { runSecurityAudit: audit } = await import('./src/lib/cortex-agent/security-sentinel');
+          const r = audit();
+          const loud = r.newFindings.filter((f) => f.severity === 'critical' || f.severity === 'high');
+          const quiet = r.newFindings.length - loud.length;
+          if (loud.length) {
+            const top = loud.slice(0, 3).map((f) => `${f.severity}: ${f.detail}`).join(' | ');
+            ambientPush('system', `Security audit found ${loud.length} exposure(s)${quiet ? ` (+${quiet} lower)` : ''} — ${top}`, { ping: true });
+          } else if (quiet > 0) {
+            ambientPush('system', `Security audit: ${quiet} new lower-severity finding(s) — see security_audit status.`);
+          }
+          console.info(`[security-sentinel] ${trigger}: findings=${r.findings.length} new=${r.newFindings.length} crit=${r.counts.critical} high=${r.counts.high}`);
+        } catch (e: any) {
+          console.warn('[security-sentinel] audit failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+      const securityTimer = setInterval(() => { void runSecurityAudit('interval'); }, 3600_000) as any;
+      securityTimer.unref?.();
+      setTimeout(() => { void runSecurityAudit('boot'); }, 180_000).unref?.();
+
       const runMemoryConsolidation = async (date: string) => {
         try {
           const histFile = path.join(process.cwd(), '.cache', 'cortex_chat_history.json');

@@ -19,6 +19,7 @@ import { getSelfModel } from './self-model';
 import { getKevStatus } from './kev';
 import { getScoutDigest } from './upgrade-scout';
 import { getImprovementDigest } from './self-improvement';
+import { getSecurityDigest } from './security-sentinel';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const RUNTIME = () => path.resolve(process.cwd(), '.cortex-runtime');
@@ -107,6 +108,7 @@ export interface SelfState {
   kev: { reachable: boolean | null; model?: string; backend?: string; ageSec: number | null };
   scout: ReturnType<typeof getScoutDigest>;
   tuning: ReturnType<typeof getImprovementDigest>;
+  security: ReturnType<typeof getSecurityDigest>;
 }
 
 export function getSelfState(): SelfState | null {
@@ -160,6 +162,7 @@ export function getSelfState(): SelfState | null {
     kev: getKevStatus(),
     scout: getScoutDigest(),
     tuning: getImprovementDigest(),
+    security: getSecurityDigest(),
   };
 }
 
