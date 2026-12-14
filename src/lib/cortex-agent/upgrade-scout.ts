@@ -158,10 +158,20 @@ async function scoreCandidates(cands: ScoutCandidate[]): Promise<ScoutCandidate[
     1200,
   ).catch(() => null);
   const scored = new Map<number, { score: number; why: string }>();
+  const raw = String(out || '').replace(/```json|```/g, '');
+  const jsonPart = raw.match(/\[[\s\S]*\]/)?.[0] || raw.match(/\{[\s\S]*\}/)?.[0] || '';
   try {
-    const arr = JSON.parse(String(out || '').replace(/```json|```/g, '').match(/\[[\s\S]*\]/)?.[0] || '[]');
-    for (const r of arr) if (typeof r?.i === 'number') scored.set(r.i, { score: Number(r.score) || 0, why: String(r.why || '').slice(0, 200) });
+    let arr: any = JSON.parse(jsonPart || '[]');
+    if (!Array.isArray(arr)) arr = [arr];
+    for (const r of arr) {
+      const i = Number(r?.i ?? r?.index ?? r?.candidate);
+      if (Number.isFinite(i)) scored.set(i, { score: Number(r.score ?? r.relevance) || 0, why: String(r.why || r.reason || '').slice(0, 200) });
+    }
   } catch { }
+  // LLM unreachable or unparseable → heuristic floor so candidates still rank.
+  if (scored.size === 0) {
+    return cands.map((c) => ({ ...c, score: Math.min(10, 3 + Math.log10((c.points || 0) + 1) * 3), why: 'heuristic: engagement signal only (llm scoring unavailable)' }));
+  }
   return cands.map((c, i) => {
     const s = scored.get(i);
     return s ? { ...c, score: Math.max(0, Math.min(10, s.score)), why: s.why } : { ...c, score: 0, why: 'unscored' };
