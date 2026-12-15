@@ -4821,6 +4821,27 @@ function apiProxyPlugin(): Plugin {
       securityTimer.unref?.();
       setTimeout(() => { void runSecurityAudit('boot'); }, 180_000).unref?.();
 
+      // Wish executor — hands-off goal loop. Every 30min: accepted wishes
+      // scoped to goal-1m-revenue become governed [process] strategy
+      // proposals → auto-approved by the ladder → dispatched to builder.
+      // Links reconcile on later ticks so dispatched wishes mark
+      // in_progress and failed/stale ones release back to accepted.
+      const runWishExecutor = async (trigger: string) => {
+        try {
+          const { runWishExecutor: exec } = await import('./src/lib/cortex-agent/wish-executor');
+          const r = exec();
+          if (r.filed || r.dispatched || r.released) {
+            ambientPush('ambient', `Wish executor (${trigger}): filed=${r.filed} dispatched=${r.dispatched} released=${r.released}${r.wishIds.length ? ` — ${r.wishIds.join(', ')}` : ''}${r.reason ? ` (${r.reason})` : ''}.`, { ping: r.filed > 0 });
+          }
+          console.info(`[wish-executor] ${trigger}: filed=${r.filed} dispatched=${r.dispatched} released=${r.released}${r.reason ? ` reason=${r.reason}` : ''}`);
+        } catch (e: any) {
+          console.warn('[wish-executor] tick failed:', String(e?.message || e).slice(0, 120));
+        }
+      };
+      const wishExecTimer = setInterval(() => { void runWishExecutor('interval'); }, 30 * 60_000) as any;
+      wishExecTimer.unref?.();
+      setTimeout(() => { void runWishExecutor('boot'); }, 240_000).unref?.();
+
       const runMemoryConsolidation = async (date: string) => {
         try {
           const histFile = path.join(process.cwd(), '.cache', 'cortex_chat_history.json');
