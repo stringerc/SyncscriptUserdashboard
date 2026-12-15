@@ -155,6 +155,7 @@ scripts/*
 # check it replaced reported success while the proxy streamed only an error, so losing
 # this file restores a gate that lies.
 !scripts/verify-fcc-proxy-stream.mjs
+!scripts/verify-lean-kernel.mjs
 
 # Large optional clone (run integrations/setup-engram.sh)
 integrations/engram_translator/

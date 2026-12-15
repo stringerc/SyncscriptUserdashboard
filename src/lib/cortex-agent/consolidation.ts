@@ -25,6 +25,7 @@ import { causalReport } from './causal-inference';
 import path from 'node:path';
 import { compressTaskArchive, mineRedundancyLines } from './semantic-compression';
 import { readJsonlTail } from '../jsonl-tail';
+import { sectionsFromDreamInsights, sheaf, induction } from '../cortex-math';
 
 const RUNTIME = path.resolve(process.cwd(), '.cortex-runtime');
 const STATE_FILE = path.join(RUNTIME, 'dream-state.json');
@@ -215,6 +216,41 @@ function appendInsights(hyps: Hypothesis[]) {
   } catch {}
 }
 
+// ── L2 sheaf reconcile: dream insights as belief sections ──────────────
+// After new hypotheses land, glue the whole insight set as sheaf
+// sections. Sections that fail to glue — a weaker or newer claim that
+// contradicts a stronger settled one over shared contexts — are marked
+// 'contradicted' in the ledger. This is belief revision with a
+// mathematical shape: "she changed her mind" = a section that failed
+// to glue against higher-confidence evidence.
+function reconcileInsightsSheaf(): { sections: number; consistent: number; rejected: number; contradictions: number } | null {
+  try {
+    const insights = readJsonl('dream-insights.jsonl', 500).filter(Boolean);
+    if (!insights.length) return null;
+    const sections = sectionsFromDreamInsights(insights);
+    const contradictions = sheaf.findContradictions(sections);
+    const { consistent, rejected } = sheaf.glue(sections);
+
+    // Belief revision: rejected sections get status 'contradicted'.
+    // Only rewrite when something actually changed.
+    if (rejected.length) {
+      const rejectedIds = new Set(rejected.map((s) => s.id));
+      let changed = false;
+      const updated = insights.map((h: any) => {
+        if (rejectedIds.has(String(h?.id)) && h?.status !== 'contradicted') {
+          changed = true;
+          return { ...h, status: 'contradicted' };
+        }
+        return h;
+      });
+      if (changed) {
+        fs.writeFileSync(INSIGHTS_FILE, updated.map((h: any) => JSON.stringify(h)).join('\n') + '\n');
+      }
+    }
+    return { sections: sections.length, consistent: consistent.length, rejected: rejected.length, contradictions: contradictions.length };
+  } catch { return null; }
+}
+
 // ── Main consolidation pass ────────────────────────────────────────────
 export interface ConsolidationResult {
   ranAt: number;
@@ -227,6 +263,8 @@ export interface ConsolidationResult {
   topHypothesis?: string;
   compression?: { cases: number; bytesBefore: number; bytesAfter: number; certifiedError: number } | null;
   redundancyCases?: number;
+  sheaf?: { sections: number; consistent: number; rejected: number; contradictions: number } | null;
+  mdl?: { outcomes: number; clusters: number; patterns: number; skipped?: string } | null;
 }
 
 export function runConsolidation(now = Date.now(), force = false): ConsolidationResult {
@@ -269,6 +307,18 @@ export function runConsolidation(now = Date.now(), force = false): Consolidation
   let redundancyCases = 0;
   try { redundancyCases = mineRedundancyLines().cases; } catch {}
 
+  // L2: sheaf-glue the belief set — contradictions become 'contradicted'
+  // statuses (belief revision), coherence is measured not asserted.
+  const sheafResult = reconcileInsightsSheaf();
+
+  // L6: MDL skill induction — cluster task outcomes by compression
+  // distance; only patterns that compress experience become candidates.
+  let mdlResult = null;
+  try {
+    const ind = induction.induceSkillPatterns();
+    mdlResult = { outcomes: ind.outcomes, clusters: ind.clusters, patterns: ind.patterns.length, skipped: ind.skipped };
+  } catch {}
+
   state.lastRunAt = now;
   state.runs++;
   state.episodesProcessed += eps.length;
@@ -280,7 +330,7 @@ export function runConsolidation(now = Date.now(), force = false): Consolidation
     episodes: eps.length, chapters: chapters.length,
     patterns: patterns.length, hypotheses: hyps.length,
     topHypothesis: hyps[0]?.claim,
-    compression, redundancyCases,
+    compression, redundancyCases, sheaf: sheafResult, mdl: mdlResult,
   };
 }
 

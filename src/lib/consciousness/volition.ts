@@ -10,6 +10,7 @@
  */
 
 import type { ConsciousnessState } from './shared-state';
+import { expectedFreeEnergy, policyEntropy, type DriveState } from '../cortex-math/active-inference';
 
 export interface IntentionAction {
   skill: string;
@@ -27,6 +28,10 @@ export interface Intention {
   urgency: number;
   source: 'value-driven' | 'error-correction' | 'epistemic-curiosity' | 'instruction';
   createdAt: number;
+  /** L4: expected free energy score from cortex-math — lower is better.
+   *  Attached when generateIntentions ranks candidates; absent on
+   *  intentions constructed outside the engine. */
+  efe?: number;
 }
 
 export interface VetoEvaluation {
@@ -67,6 +72,7 @@ export class VolitionEngine {
   private agencyThreshold: number;
   private vetoHistory: Array<{ intentionId: string; vetoed: boolean; score: number }> = [];
   private agencyHistory: AgencyAttribution[] = [];
+  private lastEFEEntropy: number | null = null;
 
   constructor(config?: VolitionConfig) {
     this.vetoThreshold = config?.vetoThreshold ?? 0.65;
@@ -162,8 +168,57 @@ export class VolitionEngine {
       });
     }
 
-    // Sort by expected value * urgency
-    return intentions.sort((a, b) => b.predictedValue * b.urgency - a.predictedValue * a.urgency);
+    // L4 rank: expected free energy over each intention — pragmatic
+    // (predicted value → low risk), epistemic (curiosity/error signals
+    // → information gain), and cost (per-skill price) compose into one
+    // principled ordering instead of a tuned weight. Ties fall back to
+    // the value×urgency heuristic. Policy entropy is exposed so callers
+    // can see how torn the choice was.
+    const ranked = this.rankByExpectedFreeEnergy(intentions, context);
+    this.lastEFEEntropy = policyEntropy(ranked);
+    return ranked.map((r) => r.intention);
+  }
+
+  /** EFE ranking — see cortex-math/active-inference.ts for the
+   *  decomposition. Mapping: urgency→pressure, predictedValue→(1−risk),
+   *  curiosity/error magnitude→information gain, skill→cost. */
+  private rankByExpectedFreeEnergy(intentions: Intention[], context: ConsciousnessState): Array<{ intention: Intention; efe: number }> {
+    const SKILL_COST: Record<string, number> = {
+      restore_homeostasis: 0.2,
+      correct_generative_prediction: 0.3,
+      explore_novel_state: 0.4,
+      conscious_recurrent_sweep: 0.1,
+    };
+    const drives: DriveState[] = intentions.map((i) => {
+      const infoGain = i.source === 'epistemic-curiosity'
+        ? clamp01(context.interoception?.epistemicCuriosity ?? 0.3)
+        : i.source === 'error-correction'
+          ? clamp01(Number(i.action.params?.magnitude ?? 0.3))
+          : 0.15;
+      return {
+        id: i.id,
+        pressure: clamp01(i.urgency),
+        ambiguity: infoGain,
+        risk: clamp01(1 - i.predictedValue),
+        cost: SKILL_COST[i.action.skill] ?? 0.25,
+      };
+    });
+    const order = new Map(drives.map((d, idx) => [d.id, idx]));
+    return drives
+      .map((d) => ({ ...d, efe: expectedFreeEnergy(d) }))
+      .sort((a, b) => a.efe - b.efe ||
+        (intentions[order.get(b.id)!].predictedValue * intentions[order.get(b.id)!].urgency) -
+        (intentions[order.get(a.id)!].predictedValue * intentions[order.get(a.id)!].urgency))
+      .map((d) => {
+        const intention = intentions.find((i) => i.id === d.id)!;
+        return { intention: { ...intention, efe: Math.round(d.efe * 1000) / 1000 }, efe: d.efe };
+      });
+  }
+
+  /** Entropy of the last EFE policy distribution — high means she was
+   *  genuinely torn between drives, low means one intention dominated. */
+  getPolicyEntropy(): number | null {
+    return this.lastEFEEntropy;
   }
 
   /**
@@ -326,4 +381,8 @@ export class VolitionEngine {
   getAgencyHistory(): AgencyAttribution[] {
     return this.agencyHistory;
   }
+}
+
+function clamp01(x: number): number {
+  return Math.min(1, Math.max(0, Number.isFinite(x) ? x : 0));
 }

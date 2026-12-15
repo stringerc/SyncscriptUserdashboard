@@ -116,6 +116,7 @@ import { saveLearnedSkill, loadLearnedSkill, matchLearnedSkill, recordSkillOutco
 
 import { startSelfRegulation } from './src/lib/cortex-agent/self-regulation';
 import { startInteroception, selfStateDigest } from './src/lib/cortex-agent/interoception';
+import { mdlSkillsDigest } from './src/lib/cortex-math/induction';
 import { recordTopicEvent, topicStates, resolvedTopicsDigest } from './src/lib/cortex-agent/topic-ledger';
 
 import { obsidianRestEnabled, obsidianRestStatus } from './src/lib/cortex-obsidian-rest';
@@ -2359,6 +2360,8 @@ function apiProxyPlugin(): Plugin {
             parts.push(`BELIEF LEDGER: ${ledger.active} active / ${ledger.candidate} candidate / ${ledger.contested} contested of ${ledger.total} — ${Math.round((ledger.evidenceRate ?? 0) * 100)}% evidence-backed.`);
           }
           parts.push(`SELF-TUNED STANCE THRESHOLDS (learned while asleep): worldErr>=${cal.worldErrThreshold}, predAcc<${cal.predAccThreshold}, envMiss>=${cal.envMissThreshold}, dom>=${cal.dominanceThreshold}, autonomy>=${cal.autonomyThreshold}`);
+          const mdl = mdlSkillsDigest();
+          if (mdl) parts.push(mdl);
           return parts.join('\n\n').slice(0, 1800) || null;
         } catch { return null; }
       };

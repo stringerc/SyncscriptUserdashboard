@@ -42,9 +42,36 @@ function overlap(a: string[], b: string[]): string[] {
 }
 
 /** Two sections contradict iff their propositions are the same key
- *  (normalized) with opposite polarity over shared contexts. */
+ *  (normalized) OR near-duplicates (token Jaccard ≥ 0.7) with opposite
+ *  polarity over shared contexts. Near-duplicate matching matters:
+ *  dream-generated claims paraphrase the same belief, so exact-key
+ *  equality alone would let contradictions slip through. */
 function propositionKey(p: string): string {
   return p.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().slice(0, 120);
+}
+
+const STOP = new Set(['the', 'a', 'an', 'and', 'or', 'of', 'to', 'in', 'is', 'are', 'was', 'were', 'be', 'been', 'at', 'for', 'on', 'with', 'by', 'that', 'this', 'it', 'its', 'as', 'from', 'not', 'no']);
+
+function contentTokens(p: string): Set<string> {
+  return new Set(
+    propositionKey(p).split(' ').filter((t) => t.length > 2 && !STOP.has(t)),
+  );
+}
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const t of a) if (b.has(t)) inter++;
+  return inter / (a.size + b.size - inter);
+}
+
+/** Core conflict predicate shared by findContradictions and glue:
+ *  opposite polarity + proposition similarity + context overlap. */
+export function propositionsConflict(a: BeliefSection, b: BeliefSection): boolean {
+  if (a.polarity === b.polarity) return false;
+  if (!overlap(a.contexts, b.contexts).length) return false;
+  if (propositionKey(a.proposition) === propositionKey(b.proposition)) return true;
+  return jaccard(contentTokens(a.proposition), contentTokens(b.proposition)) >= 0.7;
 }
 
 /** Find all pairwise contradictions in a belief set. */
@@ -53,10 +80,12 @@ export function findContradictions(beliefs: BeliefSection[]): Contradiction[] {
   for (let i = 0; i < beliefs.length; i++) {
     for (let j = i + 1; j < beliefs.length; j++) {
       const a = beliefs[i], b = beliefs[j];
-      if (propositionKey(a.proposition) !== propositionKey(b.proposition)) continue;
       if (a.polarity === b.polarity) continue;
       const shared = overlap(a.contexts, b.contexts);
       if (!shared.length) continue;
+      const sameProp = propositionKey(a.proposition) === propositionKey(b.proposition) ||
+        jaccard(contentTokens(a.proposition), contentTokens(b.proposition)) >= 0.7;
+      if (!sameProp) continue;
       out.push({ a: a.id, b: b.id, sharedContexts: shared, severity: Math.min(a.confidence, b.confidence) });
     }
   }
@@ -73,10 +102,7 @@ export function glue(beliefs: BeliefSection[]): { consistent: BeliefSection[]; r
   const kept: BeliefSection[] = [];
   const rejected: BeliefSection[] = [];
   for (const b of sorted) {
-    const conflicts = kept.some((k) =>
-      propositionKey(k.proposition) === propositionKey(b.proposition) &&
-      k.polarity !== b.polarity &&
-      overlap(k.contexts, b.contexts).length > 0);
+    const conflicts = kept.some((k) => propositionsConflict(k, b));
     if (conflicts) rejected.push(b); else kept.push(b);
   }
   return { consistent: kept, rejected };

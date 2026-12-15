@@ -2,20 +2,33 @@
  * active-inference.ts — L4: expected free energy (Friston active
  * inference) over Cortex's existing drive/urge state.
  *
- * Each candidate action/urge is scored by EFE = ambiguity - risk:
- *   ambiguity = expected information gain (how much it teaches her)
- *   risk      = divergence from preferred outcomes (how far from goals)
- * She picks argmin EFE — principled exploration/exploitation instead of
- * tuned weights. Pragmatic branch: we compute EFE from observable
- * signals (drive strength, novelty, goal distance) rather than a full
- * POMDP — mathematically the same decomposition, empirically grounded.
+ * Each candidate action/urge is scored by a pragmatic+epistemic
+ * decomposition:
+ *   EFE(d) = cost + risk − informationGain − drivePressure
+ *
+ *   risk             = divergence from preferred outcomes (1 = far
+ *                      from goals) — the pragmatic term
+ *   informationGain  = expected epistemic value (how much it teaches
+ *                      her) — exploration is CHEAPER in EFE terms,
+ *                      which is what makes curiosity principled
+ *                      rather than tuned
+ *   cost             = budget/attention/blast price of acting
+ *   drivePressure    = homeostatic urgency — a strong drive lowers
+ *                      the effective cost of its own action
+ *
+ * She picks argmin EFE. This is mathematically the active-inference
+ * decomposition (expected free energy = pragmatic cost − epistemic
+ * value) computed from observable signals rather than a full POMDP —
+ * same structure, empirically grounded in her real telemetry.
  */
 
 export interface DriveState {
   id: string;
   /** Homeostatic pressure 0..1 (hunger to act). */
   pressure: number;
-  /** Expected information gain if pursued 0..1. */
+  /** Expected information gain if pursued 0..1 (epistemic value —
+   *  REDUCES effective free energy, i.e. exploration is favored when
+   *  uncertainty is high). */
   ambiguity: number;
   /** Distance from preferred outcome 0..1 (1 = far from goals). */
   risk: number;
@@ -24,21 +37,20 @@ export interface DriveState {
 }
 
 /** Expected free energy for one drive/action candidate.
- *  Lower is better. cost is added as a precision-weighted term —
- *  expensive actions need proportionally more expected value. */
-export function expectedFreeEnergy(d: DriveState, precision = 1): number {
-  return precision * (d.ambiguity - d.risk) + d.cost;
+ *  Lower is better. */
+export function expectedFreeEnergy(d: DriveState): number {
+  return d.cost + d.risk - d.ambiguity - 0.5 * d.pressure;
 }
 
 /** Rank drives by EFE — the action she should take next. */
-export function rankByEFE(drives: DriveState[], precision = 1): Array<DriveState & { efe: number }> {
+export function rankByEFE(drives: DriveState[]): Array<DriveState & { efe: number }> {
   return drives
-    .map((d) => ({ ...d, efe: expectedFreeEnergy(d, precision) }))
+    .map((d) => ({ ...d, efe: expectedFreeEnergy(d) }))
     .sort((a, b) => a.efe - b.efe);
 }
 
 /** Policy confidence: softmax over negative EFE — how decisive the
- *  choice is. Near-uniform = genuinely torn; peaked = clear drive. */
+ *  choice is. High entropy = genuinely torn between drives. */
 export function policyEntropy(ranked: Array<{ efe: number }>): number {
   if (!ranked.length) return 0;
   const min = ranked[0].efe;

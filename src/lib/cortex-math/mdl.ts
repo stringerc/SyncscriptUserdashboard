@@ -20,9 +20,13 @@ import zlib from 'node:zlib';
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 
 /** zlib-deflate size in bytes — the compressor. */
-function C(s: string): number {
+export function compressedSize(s: string): number {
   if (!IS_NODE) return s.length; // browser fallback: uncompressed length
   return zlib.deflateSync(Buffer.from(s, 'utf8')).length;
+}
+
+function C(s: string): number {
+  return compressedSize(s);
 }
 
 /** Normalized Compression Distance between two strings. */
@@ -72,6 +76,19 @@ export function clusterByNCD(
     clusters.push(cluster);
   }
   return clusters;
+}
+
+/** Two-part MDL score: L(skill) + L(data | skill) vs L(data).
+ *  `residuals` are the outcomes with the skill's explained content
+ *  already removed — the honest conditional-coding approximation.
+ *  bitsSaved > 0 means the skill genuinely compresses experience:
+ *  the cost of stating the skill plus the compressed residuals is
+ *  smaller than compressing the raw outcomes. */
+export function mdlBitsSavedTwoPart(skillText: string, outcomes: string[], residuals: string[]): number {
+  if (!outcomes.length) return 0;
+  const without = C(outcomes.join('\n---\n'));
+  const withSkill = C(skillText) + C(residuals.join('\n---\n'));
+  return (without - withSkill) / Math.LN2; // bytes→bits
 }
 
 /** Score a learned-skill candidate: bits saved per outcome + coverage. */
