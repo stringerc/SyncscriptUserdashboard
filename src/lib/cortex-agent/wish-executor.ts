@@ -59,6 +59,11 @@ interface ExecState {
   active: Record<string, ActiveWish>;
   /** wishId → dayKey of last auto-fulfill attempt (once/day, gate decides). */
   fulfillTried: Record<string, string>;
+  /** wishId → cumulative dispatch attempts across release cycles.
+   *  Persisted separately from `active` because release deletes the
+   *  active entry — without this, attempts reset to 1 every retry and
+   *  MAX_ATTEMPTS could never be reached (infinite retry bug). */
+  attempts: Record<string, number>;
 }
 
 function loadState(): ExecState {
@@ -71,8 +76,9 @@ function loadState(): ExecState {
       links: (s.links && typeof s.links === 'object') ? s.links : {},
       active: (s.active && typeof s.active === 'object') ? s.active : {},
       fulfillTried: (s.fulfillTried && typeof s.fulfillTried === 'object') ? s.fulfillTried : {},
+      attempts: (s.attempts && typeof s.attempts === 'object') ? s.attempts : {},
     };
-  } catch { return { dayKey: '', filedToday: 0, lastRunAt: 0, links: {}, active: {}, fulfillTried: {} }; }
+  } catch { return { dayKey: '', filedToday: 0, lastRunAt: 0, links: {}, active: {}, fulfillTried: {}, attempts: {} }; }
 }
 function saveState(s: ExecState) {
   try {
@@ -152,8 +158,9 @@ function reconcileLinks(state: ExecState, repoRoot: string): { dispatched: strin
         taskId: String(live.dispatchedTaskId),
         planNote,
         dispatchedAt: Date.now(),
-        attempts: (state.active[wishId]?.attempts || 0) + 1,
+        attempts: (state.attempts[wishId] || 0) + 1,
       };
+      state.attempts[wishId] = state.active[wishId].attempts;
       delete state.links[wishId];
       dispatched.push(wishId);
     } else if (failed && !live) {
@@ -249,11 +256,13 @@ function adoptOrphans(state: ExecState, repoRoot: string): void {
       .filter((p: any) => String(p.planNote || '').startsWith(`wish-exec-${w.id}-`))
       .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0))[0];
     if (prop?.dispatchedTaskId) {
+      const attempts = (state.attempts[w.id] || 0) + 1;
+      state.attempts[w.id] = attempts;
       state.active[w.id] = {
         taskId: String(prop.dispatchedTaskId),
         planNote: String(prop.planNote || ''),
         dispatchedAt: Number(prop.decidedAt || prop.createdAt || Date.now()),
-        attempts: 1,
+        attempts,
       };
     }
   }
