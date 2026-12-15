@@ -81,8 +81,14 @@ const builderWorker: WorkerHandler = async (ctx) => {
   if (ctx.task.kind === 'doc' || ctx.task.kind === 'assemble') return docAssemblyWorker(ctx);
   if (ctx.task.kind === 'custody_synthesize' || ctx.task.kind === 'trial_brief') return custodySynthesizeWorker(ctx);
   if (ctx.task.kind === 'exhibit_packet') return exhibitPacketWorker(ctx);
-  const instruction = str(ctx.task.input.instruction || ctx.task.input.query);
-  if (!instruction) throw new Error('builder requires input.instruction');
+  const rawInstruction = str(ctx.task.input.instruction || ctx.task.input.query);
+  if (!rawInstruction) throw new Error('builder requires input.instruction');
+  // Verify-kind contract: verification tasks must EXECUTE commands and
+  // report PASS/FAIL with real output — a read-only inspection is an
+  // automatic fail (learned from task-mxowq7b3-s reading files only).
+  const instruction = ctx.task.kind === 'verify'
+    ? `VERIFY CONTRACT — EXECUTE, do not inspect: for every numbered check use run_command to run the actual command (npm/tsx/cat/grep/node as appropriate). Reading files alone is an automatic FAIL. Report PASS or FAIL per check with the real command output, then one verdict line per check.\n\n${rawInstruction}`
+    : rawInstruction;
   const taskStartMs = Date.now();
 
   // Fleet intent gossip: broadcast what this task is doing so siblings
