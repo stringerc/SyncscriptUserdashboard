@@ -116,6 +116,21 @@ export function mathLayerDigest(depth = 0) {
     .map((t: any) => `${t.agentId}:${String(t.title).slice(0, 120)}`);
   const inductionState = readJson<any>(path.join(RUNTIME(), 'mdl-skills.json'));
 
+  // Revenue meter (WISH-028): latest Gumroad snapshot vs milestone ladder.
+  let revenue = null;
+  try {
+    const snaps = readJsonl<any>(path.join(RUNTIME(), 'revenue.jsonl'), 200);
+    const ok = [...snaps].reverse().find((s) => s.ok && typeof s.totalEarnings === 'number');
+    const milestones = [1000, 10000, 100000, 1000000];
+    const total = ok?.totalEarnings ?? null;
+    revenue = {
+      totalEarnings: total, balance: ok?.balance ?? null, last7d: ok?.last7d ?? null,
+      checkedAt: ok?.checkedAt ?? null, snapshots: snaps.length,
+      nextMilestone: total === null ? milestones[0] : (milestones.find((m) => total < m) ?? null),
+      progressTo1M: total === null ? null : Math.round((total / 1_000_000) * 10000) / 100,
+    };
+  } catch {}
+
   return {
     depth,
     kernel: kernel
@@ -147,5 +162,6 @@ export function mathLayerDigest(depth = 0) {
       inducedPatterns: inductionState?.patterns?.length ?? 0,
       inductionAt: inductionState?.computedAt ?? null,
     },
+    revenue,
   };
 }

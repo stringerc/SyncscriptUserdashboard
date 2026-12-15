@@ -551,6 +551,19 @@ export const CORTEX_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'revenue_meter',
+      description: 'Revenue instrumentation for goal-1m-revenue: action:"run" scrapes Gumroad metrics (dashboard balance, last-7d, last-28d, total earnings) via the logged-in automation Chrome and appends a snapshot to .cortex-runtime/revenue.jsonl (takes ~30-60s); "status" reads the ledger — cumulative revenue, latest balance/7d, snapshot count, and progress against the mission milestone ladder ($1k→$10k→$100k→$1M). Failed scrapes still record honest ok:false snapshots.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['run', 'status'], description: 'run = fresh scrape + ledger append (default); status = ledger digest only' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'self_improve',
       description: 'Tier-1 bounded self-tuning: propose a config-level change to yourself, which runs the composite eval gate before activating. Surfaces: "directive" (a ≤280-char line injected into your own system prompt — state operating preferences, not governance), "epistemic-watch"/"epistemic-degraded"/"epistemic-decline" (numeric calibration-posture thresholds). action:"propose" {surface,value,reason} evaluates and promotes only if eval shows non-regression; "status" lists active tunings; "rollback" {id?} reverts. Caps: 2 active, 3 promotions/day. Code, weights, and governance files are NOT self-tunable — those stay human-gated.',
       parameters: {

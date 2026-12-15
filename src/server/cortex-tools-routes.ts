@@ -3906,6 +3906,18 @@ end tell`;
           return jsonRes(res, 200, { ok: true, tool, action: 'status', ...cu.computerUseStatus(args?.runId ? String(args.runId) : undefined), durationMs: Date.now() - startMs });
         }
 
+        // 9l3d. revenue_meter — goal-1m-revenue instrumentation: scrape
+        // Gumroad → append revenue.jsonl → milestone progress digest.
+        if (tool === 'revenue_meter') {
+          const rm = await import('../lib/cortex-agent/revenue-meter');
+          const action = String(args?.action || 'status').trim();
+          if (action === 'run') {
+            const r = await rm.runRevenueCheck();
+            return jsonRes(res, 200, { ok: true, tool, action: 'run', ...r, durationMs: Date.now() - startMs });
+          }
+          return jsonRes(res, 200, { ok: true, tool, action: 'status', digest: rm.revenueDigest(), durationMs: Date.now() - startMs });
+        }
+
         // 9l4. self_improve — Tier-1 bounded self-tuning: propose config-level
         // changes through the eval gate; rollback on demand or on regression.
         if (tool === 'self_improve') {
