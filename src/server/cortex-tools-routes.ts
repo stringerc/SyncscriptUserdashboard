@@ -3918,6 +3918,20 @@ end tell`;
           return jsonRes(res, 200, { ok: true, tool, action: 'status', digest: rm.revenueDigest(), durationMs: Date.now() - startMs });
         }
 
+        // 9l3e. opensky_say — Cortex's cloned voice → room audio → Opensky
+        // (Gemini Live) hears her as a voice command. Local commands
+        // (label/open/type/press/scroll) execute; model actions stay gated.
+        if (tool === 'opensky_say') {
+          const ov = await import('../lib/cortex-agent/opensky-voice');
+          const action = String(args?.action || (args?.text ? 'say' : 'status')).trim();
+          if (action === 'say') {
+            const r = await ov.speakToOpensky(String(args?.text || ''), args?.speed !== undefined ? Number(args.speed) : 1.0);
+            return jsonRes(res, r.ok ? 200 : 400, { ok: r.ok, tool, action: 'say', text: String(args?.text || ''), ...r, durationMs: Date.now() - startMs });
+          }
+          if (action === 'status') return jsonRes(res, 200, { ok: true, tool, action, ...ov.openskyStatus(), durationMs: Date.now() - startMs });
+          return jsonRes(res, 400, { ok: false, tool, error: `unknown action: ${action}` });
+        }
+
         // 9l4. self_improve — Tier-1 bounded self-tuning: propose config-level
         // changes through the eval gate; rollback on demand or on regression.
         if (tool === 'self_improve') {

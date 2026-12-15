@@ -564,6 +564,21 @@ export const CORTEX_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'opensky_say',
+      description: 'Speak text aloud in Cortex\'s cloned voice via /api/cortex/tts → afplay, so the Opensky desktop app (Gemini Live, autoListen) hears it as a voice command. action:"say" {text, speed?} synthesizes and plays the audio (waits for playback); "status" reports whether Opensky is running. Proven commands: "label <text>", "open <app>" (calculator/notes/textedit/calendar/mail/browser/files/settings/music/camera/spotify/chrome/slack), "type <text>", "press <chord>", "scroll up|down". Model-driven GUI actions stay behind Opensky\'s review + takeover-pause gates — voice cannot bypass them. Max 400 chars per utterance.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['say', 'status'], description: 'say = speak text aloud (default); status = Opensky process check' },
+          text: { type: 'string', description: 'required for say — the utterance Opensky will hear' },
+          speed: { type: 'number', description: 'optional speech rate, default 1.0' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'self_improve',
       description: 'Tier-1 bounded self-tuning: propose a config-level change to yourself, which runs the composite eval gate before activating. Surfaces: "directive" (a ≤280-char line injected into your own system prompt — state operating preferences, not governance), "epistemic-watch"/"epistemic-degraded"/"epistemic-decline" (numeric calibration-posture thresholds). action:"propose" {surface,value,reason} evaluates and promotes only if eval shows non-regression; "status" lists active tunings; "rollback" {id?} reverts. Caps: 2 active, 3 promotions/day. Code, weights, and governance files are NOT self-tunable — those stay human-gated.',
       parameters: {
