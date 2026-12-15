@@ -20,6 +20,7 @@
   .running, .working { color: var(--amber); border-color: rgba(251,146,60,.4); }
   .failed { color: var(--red); border-color: rgba(251,113,133,.4); }
   .queued, .pending { color: var(--dim); }
+  .stale { color: var(--amber); border-color: rgba(251,146,60,.4); }
   table { width: 100%; border-collapse: collapse; font-size: 11px; }
   td, th { text-align: left; padding: 2px 6px; border-bottom: 1px solid rgba(255,255,255,.06); }
   th { color: var(--dim); font-weight: 400; font-size: 9px; letter-spacing: .1em; }
@@ -48,7 +49,8 @@
 <h1>TODAY'S OPS <span id="ts"></span></h1>
 <div class="card"><div class="summary" id="summary"></div></div>
 
-<div class="card"><h2>Manual Checklist</h2><div id="manual"><span class="empty">loading…</span></div></div>
+<div class="card"><h2>Ops Checklist — verified live</h2><div id="manual"><span class="empty">loading…</span></div></div>
+<div class="card"><h2>Today she moved</h2><div id="today"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Live Agent Tasks</h2><div id="tasks"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Distribution Queue</h2><div id="queue"><span class="empty">loading…</span></div></div>
 
@@ -62,21 +64,47 @@ const saveChecks = () => localStorage.setItem(LSKEY, JSON.stringify(checks));
 
 async function refresh() {
   $('ts').textContent = new Date().toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric'}) + ' · ' + new Date().toLocaleTimeString();
-  // Manual checklist
-  try {
-    const cl = await (await fetch('/storefront/today-checklist.json', {cache:'no-store'})).json();
-    $('manual').innerHTML = cl.items.map(it => {
-      const done = checks[it.id] !== undefined ? checks[it.id] : !!it.done;
-      return `<div class="item ${done?'done':''}"><input type="checkbox" ${done?'checked':''} onchange="toggle('${it.id}',this.checked)"><label>${esc(it.label)}</label></div>`;
-    }).join('');
-  } catch { $('manual').innerHTML = '<span class="empty">checklist file unavailable</span>'; }
-
-  // Live tasks + queue
+  // Live tasks + queue + mission state (ops items are evidence-verified
+  // server-side on every poll — done means verified, not self-reported).
   try {
     const [snap, dist] = await Promise.all([
       fetch('/api/cortex/agents/state', {cache:'no-store'}).then(r=>r.json()).catch(()=>null),
       fetch('/api/cortex/distribution/status', {cache:'no-store'}).then(r=>r.json()).catch(()=>null),
     ]);
+
+    // Ops checklist — live verified items; manual-evidence rows stay
+    // checkable via localStorage, evidence rows render their verified state.
+    const opsItems = snap?.mission?.ops?.items;
+    if (Array.isArray(opsItems) && opsItems.length) {
+      $('manual').innerHTML = opsItems.map(it => {
+        const autoDone = it.evidenceType !== 'manual' ? it.done : (checks[it.id] !== undefined ? checks[it.id] : it.done);
+        const st = it.status === 'stale' ? '<span class="badge stale">stale</span>' : '';
+        return `<div class="item ${autoDone?'done':''}"><input type="checkbox" ${autoDone?'checked':''} ${it.evidenceType !== 'manual' ? 'disabled' : `onchange="toggle('${it.id}',this.checked)"`}>${st}<label>${esc(it.label)}</label></div>`;
+      }).join('');
+    } else {
+      try {
+        const cl = await (await fetch('/storefront/today-checklist.json', {cache:'no-store'})).json();
+        $('manual').innerHTML = cl.items.map(it => {
+          const done = checks[it.id] !== undefined ? checks[it.id] : !!it.done;
+          return `<div class="item ${done?'done':''}"><input type="checkbox" ${done?'checked':''} onchange="toggle('${it.id}',this.checked)"><label>${esc(it.label)}</label></div>`;
+        }).join('');
+      } catch { $('manual').innerHTML = '<span class="empty">checklist unavailable</span>'; }
+    }
+
+    // Today she moved — tasks completed, proposals dispatched, wish moves.
+    const td = snap?.mission?.today;
+    if (td) {
+      const rows = [];
+      for (const t of (td.tasks || []).slice(0, 10)) rows.push(`<div class="item"><span class="badge completed">task</span><span>${esc(t.agentId)} — ${esc(t.title)}</span></div>`);
+      for (const p of (td.proposals || []).slice(0, 6)) rows.push(`<div class="item"><span class="badge ${esc(p.status)}">${esc(p.status)}</span><span>${esc(p.agentId || '')} — ${esc(p.title)}</span></div>`);
+      for (const w of (td.wishes || []).slice(0, 6)) rows.push(`<div class="item"><span class="badge completed">${esc(w.id)}</span><span>${esc(w.verdict)} — ${esc(w.note || '')}</span></div>`);
+      $('today').innerHTML = rows.length ? rows.join('') : '<span class="empty">nothing logged yet today</span>';
+    } else {
+      $('today').innerHTML = '<span class="empty">no today-feed</span>';
+    }
+
+    // Live tasks + queue (reuses the snap/dist fetched above)
+    {
     const tasks = (snap?.tasks || []).filter(t => t.agentId === 'distributor' || t.status === 'running' || t.status === 'queued').slice(0, 15);
     $('tasks').innerHTML = tasks.length
       ? '<table><tr><th>agent</th><th>kind</th><th>status</th><th>title</th></tr>' +
@@ -94,7 +122,8 @@ async function refresh() {
     $('summary').innerHTML = agents.map(a =>
       `<span><b>${esc(a.id)}</b> ${esc(a.status)}</span>`).join('') +
       (dist?.distributor ? `<span><b>DIST</b> ${dist.distributor.tasksCompleted}✓ ${dist.distributor.tasksFailed}✗</span>` : '');
-  } catch { $('tasks').innerHTML = '<span class="empty">runtime unreachable</span>'; }
+    }
+  } catch { $('tasks').innerHTML = '<span class="empty">runtime unreachable</span>'; $('manual').innerHTML = '<span class="empty">runtime unreachable</span>'; }
 }
 window.toggle = (id, val) => { checks[id] = val; saveChecks(); refresh(); };
 refresh();

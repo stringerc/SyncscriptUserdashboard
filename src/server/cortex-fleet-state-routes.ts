@@ -77,6 +77,54 @@ export function registerCortexFleetStateRoutes(server: any, deps: Deps): void {
           verifyOps(ms, msrc);
           try { notifyPaceRelevantEvent(); } catch {}
           const gp = goalProgress(ms, msrc.archive);
+          // Item-level ops detail + today's verified accomplishments — the
+          // visualizer's Today's Ops checklist renders THESE, not a static
+          // file: done states come from verifyOps evidence checks, and the
+          // today feed comes from the task archive / proposals / wishlist.
+          const dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const opsItems = (ms.opsItems || []).map((o: any) => ({
+            id: o.id, label: o.label, done: !!o.done,
+            status: o.lastStatus || (o.done ? 'done' : 'pending'),
+            goalId: o.goalId || null,
+            evidenceType: o.evidence?.type || 'manual',
+            verifiedAt: o.verifiedAt || null,
+          }));
+          const today: any = { tasks: [], proposals: [], wishes: [] };
+          try {
+            const arch = path.join(process.cwd(), '.cortex-runtime', 'task-archive.jsonl');
+            const lines = fsSync.readFileSync(arch, 'utf8').split('\n').filter(Boolean).slice(-600);
+            for (const l of lines) {
+              try {
+                const t = JSON.parse(l);
+                if (t.status === 'completed' && (t.finishedAt || t.createdAt) >= dayStart.getTime()) {
+                  today.tasks.push({ id: t.id, agentId: t.agentId, title: String(t.title || '').slice(0, 90), at: t.finishedAt || t.createdAt });
+                }
+              } catch { }
+            }
+            today.tasks = today.tasks.slice(-20).reverse();
+          } catch { }
+          try {
+            const sp = path.join(process.cwd(), '.cortex-runtime', 'strategy-proposals.json');
+            const arr = JSON.parse(fsSync.readFileSync(sp, 'utf8'));
+            const list = Array.isArray(arr) ? arr : (arr.proposals || []);
+            today.proposals = list
+              .filter((p: any) => (p.status === 'executed' || p.status === 'approved') && (p.decidedAt || p.createdAt) >= dayStart.getTime())
+              .slice(-15).reverse()
+              .map((p: any) => ({ id: p.id, title: String(p.title || '').slice(0, 90), agentId: p.agentId, status: p.status, at: p.decidedAt || p.createdAt }));
+          } catch { }
+          try {
+            const wl = path.join(process.cwd(), '.cortex-runtime', 'wishlist.json');
+            const doc = JSON.parse(fsSync.readFileSync(wl, 'utf8'));
+            for (const w of doc.wishes || []) {
+              for (const v of w.verdictLog || []) {
+                if (String(v.tsIso || '').slice(0, 10) === todayIso && v.verdict !== 'proposed') {
+                  today.wishes.push({ id: w.id, verdict: v.verdict, note: String(v.note || '').slice(0, 90), at: v.tsIso });
+                }
+              }
+            }
+            today.wishes = today.wishes.slice(-15).reverse();
+          } catch { }
           mission = {
             goals: gp.filter((g) => g.status === 'active').map((g) => ({ id: g.goalId, title: g.title.slice(0, 80), progress: g.progress, orphaned: g.orphaned })),
             ops: {
@@ -84,7 +132,9 @@ export function registerCortexFleetStateRoutes(server: any, deps: Deps): void {
               done: ms.opsItems.filter((o) => o.done).length,
               stale: ms.opsItems.filter((o) => o.lastStatus === 'stale').length,
               pending: ms.opsItems.filter((o) => !o.done && o.lastStatus !== 'stale').length,
+              items: opsItems,
             },
+            today,
             plannedBlocks: ms.blocks.filter((b) => b.status === 'planned').length,
             upcomingBlocks: ms.blocks
               .filter((b) => b.status === 'planned' && b.start > Date.now() - 3_600_000)
