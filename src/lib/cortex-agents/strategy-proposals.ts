@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ladderAllows, recordProposalOutcome } from '../cortex-agent/autonomy-ladder';
 import { activeGrantFor, recordGrantUse } from '../cortex-agent/standing-grants';
+import { proposalEffectType, forbiddenEffects } from '../cortex-math/effects';
 
 function getStateDir(): string {
   return process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
@@ -622,9 +623,15 @@ export async function autoApproveSafeStrategyProposals(
     // a class only auto-approves while its track record holds level.
     // NEVER_AUTO floor (message_send, devin_task, destructive ops)
     // can never climb regardless of streaks.
+    // Type-level floor (cortex-math/effects): proposals whose effect type
+    // carries forbidden effects (comms/spend/delete/selfmod) can never
+    // auto-execute — complements the heuristic isNeverAuto below.
+    const effType = proposalEffectType(p);
+    const forbidden = forbiddenEffects(effType);
     const safeClasses = new Set(['rule', 'prompt', 'eval', 'process', 'config', 'skill']);
     const isSafe = (safeClasses.has(p.actionClass.toLowerCase()) || p.title.startsWith('Investigate stale incident:'))
-      && ladderAllows({ actionClass: p.actionClass, kind: p.kind, title: p.title });
+      && ladderAllows({ actionClass: p.actionClass, kind: p.kind, title: p.title })
+      && forbidden.length === 0;
 
     if (grant || isSafe) {
       // Determine best agent dynamically

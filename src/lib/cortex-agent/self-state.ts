@@ -20,6 +20,7 @@ import { getKevStatus } from './kev';
 import { getScoutDigest } from './upgrade-scout';
 import { getImprovementDigest } from './self-improvement';
 import { getSecurityDigest } from './security-sentinel';
+import { mathLayerDigest } from '../cortex-math';
 
 const IS_NODE = typeof window === 'undefined' && typeof process !== 'undefined' && !!process?.versions?.node;
 const RUNTIME = () => path.resolve(process.cwd(), '.cortex-runtime');
@@ -109,6 +110,7 @@ export interface SelfState {
   scout: ReturnType<typeof getScoutDigest>;
   tuning: ReturnType<typeof getImprovementDigest>;
   security: ReturnType<typeof getSecurityDigest>;
+  math: ReturnType<typeof mathLayerDigest>;
 }
 
 export function getSelfState(): SelfState | null {
@@ -163,6 +165,7 @@ export function getSelfState(): SelfState | null {
     scout: getScoutDigest(),
     tuning: getImprovementDigest(),
     security: getSecurityDigest(),
+    math: mathLayerDigest(),
   };
 }
 
