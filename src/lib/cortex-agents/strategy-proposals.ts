@@ -128,6 +128,9 @@ export function fileStrategyProposals(opts: {
   ventureId?: string;
   /** Baseline-vs-candidate eval run evidence — mandatory for SELF_MOD_CLASSES. */
   evalEvidence?: StrategyProposal['evalEvidence'];
+  /** Extra fields merged into proposal.taskInput — e.g. wishId for
+   *  recordTaskWishOutcome ledger tracking, workspace root for builders. */
+  taskInput?: Record<string, unknown>;
 }): { filed: number; skipped: number; rejected?: string[] } {
   const all = readAll();
   const pending = all.filter((p) => p.status === 'pending').length;
@@ -175,7 +178,7 @@ export function fileStrategyProposals(opts: {
       status: 'pending',
       createdAt: Date.now(),
       ventureId: opts.ventureId || undefined,
-      ...(opts.ventureId ? { taskInput: { ventureId: opts.ventureId } } : {}),
+      ...(opts.ventureId || opts.taskInput ? { taskInput: { ...(opts.ventureId ? { ventureId: opts.ventureId } : {}), ...(opts.taskInput || {}) } } : {}),
       ...(opts.evalEvidence?.length ? { evalEvidence: opts.evalEvidence } : {}),
     };
     all.push(proposal);

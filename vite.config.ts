@@ -144,6 +144,8 @@ import { summaryAdmitsIrrelevance } from './src/lib/consciousness/persistent-sel
 
 import { recordAgentOutcome } from './src/lib/cortex-agents/outcomes';
 
+import { recordTaskWishOutcome } from './src/lib/cortex-agent/wishlist-ledger';
+
 import { archiveTask, readArchive } from './src/lib/cortex-agents/archive';
 
 import { listStrategyProposals, fileBudgetProposal, fileStrategyProposals, autoApproveSafeStrategyProposals, setOnProposalFiledHook } from './src/lib/cortex-agents/strategy-proposals';
@@ -1191,6 +1193,10 @@ function apiProxyPlugin(): Plugin {
         try { notifyPaceRelevantEvent(); } catch {}
         try { reconcileCommitments(task.id, task.status); } catch {}
         try { sweepOverdue(); } catch {}
+        // Wish ledger: tasks carrying input.wishId record verified evidence
+        // and advance the wish (verifying/failed) — the missing link that
+        // left wish-executor dispatches untracked at the ledger layer.
+        try { recordTaskWishOutcome(task as any, { repoRoot: process.cwd() }); } catch {}
         // Incident ticket: every failure upserts the agent|class|kind ledger.
         if (task.status === 'failed') {
           recordIncidentFailure({
@@ -4830,10 +4836,10 @@ function apiProxyPlugin(): Plugin {
         try {
           const { runWishExecutor: exec } = await import('./src/lib/cortex-agent/wish-executor');
           const r = exec();
-          if (r.filed || r.dispatched || r.released || r.expired || r.retried || r.verified) {
-            ambientPush('ambient', `Wish executor (${trigger}): filed=${r.filed} dispatched=${r.dispatched} released=${r.released} expired=${r.expired} retried=${r.retried} verified=${r.verified}${r.wishIds.length ? ` — ${r.wishIds.join(', ')}` : ''}${r.reason ? ` (${r.reason})` : ''}.`, { ping: r.filed > 0 });
+          if (r.filed || r.dispatched || r.released || r.expired || r.retried || r.verified || r.fulfilled) {
+            ambientPush('ambient', `Wish executor (${trigger}): filed=${r.filed} dispatched=${r.dispatched} released=${r.released} expired=${r.expired} retried=${r.retried} verified=${r.verified} fulfilled=${r.fulfilled}${r.wishIds.length ? ` — ${r.wishIds.join(', ')}` : ''}${r.reason ? ` (${r.reason})` : ''}.`, { ping: r.filed > 0 });
           }
-          console.info(`[wish-executor] ${trigger}: filed=${r.filed} dispatched=${r.dispatched} released=${r.released} expired=${r.expired} retried=${r.retried} verified=${r.verified}${r.reason ? ` reason=${r.reason}` : ''}`);
+          console.info(`[wish-executor] ${trigger}: filed=${r.filed} dispatched=${r.dispatched} released=${r.released} expired=${r.expired} retried=${r.retried} verified=${r.verified} fulfilled=${r.fulfilled}${r.reason ? ` reason=${r.reason}` : ''}`);
         } catch (e: any) {
           console.warn('[wish-executor] tick failed:', String(e?.message || e).slice(0, 120));
         }

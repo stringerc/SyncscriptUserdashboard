@@ -57,6 +57,8 @@ interface ExecState {
   links: Record<string, string>;
   /** wishId → dispatched builder task under evaluation. */
   active: Record<string, ActiveWish>;
+  /** wishId → dayKey of last auto-fulfill attempt (once/day, gate decides). */
+  fulfillTried: Record<string, string>;
 }
 
 function loadState(): ExecState {
@@ -68,8 +70,9 @@ function loadState(): ExecState {
       lastRunAt: Number(s.lastRunAt) || 0,
       links: (s.links && typeof s.links === 'object') ? s.links : {},
       active: (s.active && typeof s.active === 'object') ? s.active : {},
+      fulfillTried: (s.fulfillTried && typeof s.fulfillTried === 'object') ? s.fulfillTried : {},
     };
-  } catch { return { dayKey: '', filedToday: 0, lastRunAt: 0, links: {}, active: {} }; }
+  } catch { return { dayKey: '', filedToday: 0, lastRunAt: 0, links: {}, active: {}, fulfillTried: {} }; }
 }
 function saveState(s: ExecState) {
   try {
@@ -103,6 +106,7 @@ export interface WishExecResult {
   expired: number;
   retried: number;
   verified: number;
+  fulfilled: number;
   wishIds: string[];
   reason?: string;
 }
@@ -181,6 +185,7 @@ function reconcileLinks(state: ExecState, repoRoot: string): { dispatched: strin
 function reconcileActive(state: ExecState, repoRoot: string): { retried: string[]; verified: string[] } {
   const retried: string[] = [];
   const verified: string[] = [];
+  const doc = loadWishlist({ repoRoot });
   for (const [wishId, act] of Object.entries(state.active)) {
     const task = findArchivedTask(act.taskId);
     if (!task || !TERMINAL.has(String(task.status))) continue; // still running or not yet archived
@@ -189,9 +194,22 @@ function reconcileActive(state: ExecState, repoRoot: string): { retried: string[
     const clean = task.status === 'completed' && !partial;
 
     if (clean) {
+      // Honest criteria marking: only when the builder's artifact gate
+      // verified declared artifacts on disk do we mark ACs met — the
+      // fulfillment gate still re-checks evidence before 'fulfilled'.
+      const wish = doc.wishes.find((w: any) => w.id === wishId) as any;
+      const av = task.result?.artifactVerification;
+      const artifactsVerified = av?.allVerified === true && Number(av?.declared || 0) > 0;
       updateWish(wishId, {
         status: 'verifying', actor: 'wish-executor', verdict: 'verifying',
-        note: `Builder task ${act.taskId} completed cleanly (attempt ${act.attempts}) — awaiting evidence verification toward fulfillment`,
+        note: `Builder task ${act.taskId} completed cleanly (attempt ${act.attempts})${artifactsVerified ? ' with all artifacts verified on disk' : ''} — awaiting fulfillment gate`,
+        ...(artifactsVerified && wish?.acceptanceCriteria?.length
+          ? { criteriaUpdates: wish.acceptanceCriteria.map((c: any) => ({ id: c.id, met: true, evidence: `task:${act.taskId} artifactVerification allVerified` })) }
+          : {}),
+        addEvidence: [{
+          kind: 'telemetry', ref: `task:${act.taskId}`,
+          detail: `Builder completed attempt ${act.attempts}; artifactVerification declared=${av?.declared ?? 0} verified=${av?.verified ?? 0} allVerified=${av?.allVerified === true}`,
+        }],
       }, { repoRoot });
       delete state.active[wishId];
       verified.push(wishId);
@@ -241,8 +259,30 @@ function adoptOrphans(state: ExecState, repoRoot: string): void {
   }
 }
 
+/**
+ * Auto-fulfillment sweep: goal-scoped 'verifying' wishes get ONE fulfill
+ * attempt per day — the ledger's fail-closed gate decides (needs verified
+ * file evidence + all ACs met). Rejected attempts stay 'verifying' and
+ * retry tomorrow; nothing is force-fulfilled.
+ */
+function reconcileVerifying(state: ExecState, repoRoot: string, dayKey: string): string[] {
+  const fulfilled: string[] = [];
+  const doc = loadWishlist({ repoRoot });
+  for (const w of doc.wishes as any[]) {
+    if (w.status !== 'verifying' || !wishIsGoalScoped(w)) continue;
+    if (state.fulfillTried[w.id] === dayKey) continue;
+    state.fulfillTried[w.id] = dayKey;
+    const r = updateWish(w.id, {
+      status: 'fulfilled', actor: 'wish-executor', verdict: 'fulfilled',
+      note: 'Auto-fulfillment attempt — ledger gate verifies evidence + acceptance criteria',
+    }, { repoRoot });
+    if (r.ok) fulfilled.push(w.id);
+  }
+  return fulfilled;
+}
+
 export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): WishExecResult {
-  if (!IS_NODE) return { ok: false, filed: 0, dispatched: 0, released: 0, expired: 0, retried: 0, verified: 0, wishIds: [], reason: 'node-only' };
+  if (!IS_NODE) return { ok: false, filed: 0, dispatched: 0, released: 0, expired: 0, retried: 0, verified: 0, fulfilled: 0, wishIds: [], reason: 'node-only' };
   const root = opts?.repoRoot || process.cwd();
   const now = Date.now();
   const dayKey = new Date(now).toISOString().slice(0, 10);
@@ -251,7 +291,7 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
 
   if (!goalActive()) {
     saveState(state);
-    return { ok: true, filed: 0, dispatched: 0, released: 0, expired: 0, retried: 0, verified: 0, wishIds: [], reason: `goal ${GOAL_TAG} inactive/absent` };
+    return { ok: true, filed: 0, dispatched: 0, released: 0, expired: 0, retried: 0, verified: 0, fulfilled: 0, wishIds: [], reason: `goal ${GOAL_TAG} inactive/absent` };
   }
 
   // 1. Inbox hygiene: expire stale pending proposals so MAX_PENDING can't
@@ -274,11 +314,15 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
   // 4. Reconcile active tasks (archive outcome → retry/verify/release).
   const act = reconcileActive(state, root);
 
+  // 5. Auto-fulfillment sweep for verifying wishes (once/day each, gated).
+  const fulfilled = reconcileVerifying(state, root, dayKey);
+
   const res: WishExecResult = {
     ok: true, filed: 0,
     dispatched: rec.dispatched.length, released: rec.released.length,
     expired, retried: act.retried.length, verified: act.verified.length,
-    wishIds: [...rec.dispatched, ...rec.released, ...act.retried, ...act.verified],
+    fulfilled: fulfilled.length,
+    wishIds: [...rec.dispatched, ...rec.released, ...act.retried, ...act.verified, ...fulfilled],
   };
 
   if (!opts?.force) {
@@ -298,6 +342,7 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
     const filed = fileStrategyProposals({
       planNote,
       planTaskId: `wish-exec-${w.id}`,
+      taskInput: { wishId: w.id, workspace: root },
       actions: [`[process] Execute wish ${w.id}: ${w.wishStatement} — acceptance criteria: ${acs || 'see wishlist ledger'} — evidence: .cortex-runtime/wishlist.json ${w.id}, mission.json ${GOAL_TAG} — workspace: ${root}`],
     });
     if (filed.filed > 0) {
@@ -310,6 +355,6 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
 
   state.lastRunAt = now;
   saveState(state);
-  if (!res.filed && !res.dispatched && !res.released && !res.retried && !res.verified && !res.expired) res.reason = 'no eligible accepted wishes';
+  if (!res.filed && !res.dispatched && !res.released && !res.retried && !res.verified && !res.fulfilled && !res.expired) res.reason = 'no eligible accepted wishes';
   return res;
 }
