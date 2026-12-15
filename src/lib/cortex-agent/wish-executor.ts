@@ -352,7 +352,7 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
       planNote,
       planTaskId: `wish-exec-${w.id}`,
       taskInput: { wishId: w.id, workspace: root },
-      actions: [`[process] Execute wish ${w.id}: ${w.wishStatement} — acceptance criteria: ${acs || 'see wishlist ledger'} — evidence: .cortex-runtime/wishlist.json ${w.id}, mission.json ${GOAL_TAG} — workspace: ${root}`],
+      actions: [`[process] Execute wish ${w.id}: ${w.wishStatement} — acceptance criteria: ${acs || 'see wishlist ledger'} — evidence: .cortex-runtime/wishlist.json ${w.id}, mission.json ${GOAL_TAG} — workspace: ${root} — PATH RULE: all file paths are absolute under ${root} (e.g. ${root}/src/..., ${root}/.cortex-runtime/...); never use /workspace or bare relative paths — resolve everything against the workspace root before calling file tools`],
     });
     if (filed.filed > 0) {
       state.links[w.id] = planNote;

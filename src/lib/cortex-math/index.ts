@@ -26,7 +26,9 @@ import * as mdl from './mdl';
 import * as induction from './induction';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
-const RUNTIME = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
+// Lazy: this module is imported by client components too — a top-level
+// process.env/cwd read crashes the browser bundle ("process is not defined").
+const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
 export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction };
 
@@ -93,10 +95,10 @@ export function mathLayerDigest(depth = 0) {
   }
 
   // L0 kernel: last verified result of `verify:lean-kernel`.
-  const kernel = readJson<any>(path.join(RUNTIME, 'lean-kernel.json'));
+  const kernel = readJson<any>(path.join(RUNTIME(), 'lean-kernel.json'));
 
   // L2 sheaf: dream-insights hypotheses as belief sections.
-  const insights = readJsonl<any>(path.join(RUNTIME, 'dream-insights.jsonl'), 500);
+  const insights = readJsonl<any>(path.join(RUNTIME(), 'dream-insights.jsonl'), 500);
   const sections = sectionsFromDreamInsights(insights);
   const contradictions = sheaf.findContradictions(sections);
   const { consistent, rejected } = sheaf.glue(sections);
@@ -104,15 +106,15 @@ export function mathLayerDigest(depth = 0) {
   // L3 conformal: goal-forecast predictions vs resolved outcomes.
   // Resolved pairs require an outcome ledger — goal-verification.json
   // 'pending' is empty until goals resolve, so pairs=0 is the honest state.
-  const forecastLog = readJsonl<any>(path.join(RUNTIME, 'goal-forecast-log.jsonl'), 500);
+  const forecastLog = readJsonl<any>(path.join(RUNTIME(), 'goal-forecast-log.jsonl'), 500);
   const predictions = forecastLog.length;
 
   // L6 mdl: task-archive outcome titles available for compression analysis,
   // plus the last induction pass if one has run.
-  const archive = readJsonl<any>(path.join(RUNTIME, 'task-archive.jsonl'), 400);
+  const archive = readJsonl<any>(path.join(RUNTIME(), 'task-archive.jsonl'), 400);
   const outcomes = archive.filter((t: any) => t.status === 'completed' && t.title)
     .map((t: any) => `${t.agentId}:${String(t.title).slice(0, 120)}`);
-  const inductionState = readJson<any>(path.join(RUNTIME, 'mdl-skills.json'));
+  const inductionState = readJson<any>(path.join(RUNTIME(), 'mdl-skills.json'));
 
   return {
     depth,

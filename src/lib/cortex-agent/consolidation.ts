@@ -21,6 +21,7 @@
  * State: .cortex-runtime/dream-state.json + dream-insights.jsonl
  */
 import fs from 'node:fs';
+import childProcess from 'node:child_process';
 import { causalReport } from './causal-inference';
 import path from 'node:path';
 import { compressTaskArchive, mineRedundancyLines } from './semantic-compression';
@@ -317,6 +318,19 @@ export function runConsolidation(now = Date.now(), force = false): Consolidation
   try {
     const ind = induction.induceSkillPatterns();
     mdlResult = { outcomes: ind.outcomes, clusters: ind.clusters, patterns: ind.patterns.length, skipped: ind.skipped };
+  } catch {}
+
+  // L0: re-verify the Lean kernel spec at most once per 24h — kernel
+  // drift (someone edits Charter.lean into a sorry) gets caught by the
+  // same offline pass that maintains her beliefs.
+  try {
+    const kf = path.join(RUNTIME, 'lean-kernel.json');
+    const ageMs = (() => { try { return Date.now() - fs.statSync(kf).mtimeMs; } catch { return Infinity; } })();
+    if (ageMs > 24 * 3600_000) {
+      childProcess.execFileSync(process.execPath,
+        [path.join(process.cwd(), 'scripts', 'verify-lean-kernel.mjs')],
+        { timeout: 120_000, stdio: 'pipe' });
+    }
   } catch {}
 
   state.lastRunAt = now;
