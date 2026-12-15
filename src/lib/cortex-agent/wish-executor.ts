@@ -2,24 +2,26 @@
  * wish-executor.ts — hands-off wish→task bridge for the autonomous goal loop.
  *
  * Wishes sit in the wishlist ledger until something claims them; this module
- * is that claimer. On each tick it finds `accepted` wishes scoped to an
- * active mission goal (goal-1m-revenue), files ONE strategy proposal per
- * wish through the governed pipeline (fileStrategyProposals →
- * autoApproveSafeStrategyProposals), and reconciles the outcome on later
- * ticks: dispatched → wish in_progress; failed/dismissed/stale → released
- * back to `accepted` (or rejected on explicit dismissal) so work is never
- * silently lost or double-dispatched.
+ * is that claimer. On each tick it:
  *
- * Governance is inherited, not bypassed:
- *  - actionClass 'process' is ladder-gated (currently L2) — if the ladder
- *    ever demotes it, proposals queue as pending instead of executing.
- *  - fileStrategyProposals dedupes by planNote+actionIndex; failed proposals
- *    refile under -rN, pending/approved/executed block permanently.
- *  - MAX_PER_DAY bounds dispatch rate; the executor never touches wishes
- *    that are not 'accepted' (proposed needs a human/agent decision,
- *    in_progress/fulfilled/failed are already claimed).
- *  - If the scoped goal is removed or set inactive in mission.json, the
- *    executor goes quiet — the goal IS the switch.
+ *  1. Expired-stale sweeps pending strategy proposals (>72h) so MAX_PENDING
+ *     can't deadlock the governed inbox.
+ *  2. Reconciles wish→proposal links: dispatched → wish in_progress + the
+ *     wish enters `active` tracking with its builder taskId; failed/
+ *     dismissed/stale-pending → released back to `accepted` (or rejected
+ *     on explicit dismissal).
+ *  3. Reconciles `active` wishes against the task archive: a completed
+ *     non-partial task moves the wish to `verifying`; a partial/failed/
+ *     vetoed task releases it back to `accepted` for retry (max 3
+ *     attempts, then `failed`). Wishes in_progress from earlier runs are
+ *     adopted automatically — nothing dispatched by this executor is
+ *     ever silently lost.
+ *  4. Files NEW work: `accepted` goal-scoped wishes become governed
+ *     [process] strategy proposals (ladder-gated, deduped, capped
+ *     MAX_PER_DAY/day) that auto-approve and dispatch to builder.
+ *
+ * Governance is inherited, not bypassed — the goal in mission.json is the
+ * off switch; removing/deactivating goal-1m-revenue goes quiet.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -30,6 +32,7 @@ const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 const RUNTIME = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 const STATE_FILE = path.join(RUNTIME, 'wish-executor.json');
 const MISSION_FILE = path.join(RUNTIME, 'mission.json');
+const ARCHIVE_FILE = path.join(RUNTIME, 'task-archive.jsonl');
 
 /** Goal scope: wishes whose statement/origin/verdict notes carry this tag. */
 export const GOAL_TAG = 'goal-1m-revenue';
@@ -40,16 +43,20 @@ const MIN_INTERVAL_MS = 30 * 60_000;
 const LINK_STALE_MS = 24 * 3600_000;
 /** Pending proposals older than this are auto-dismissed — the governed
  *  inbox caps at MAX_PENDING and stale human-queue items otherwise
- *  deadlock ALL future filings (observed: 12 week-old pendings blocked
- *  the revenue loop entirely). */
+ *  deadlock ALL future filings. */
 const STALE_PENDING_MS = 72 * 3600_000;
+/** Builder attempts per wish before the executor marks it failed. */
+const MAX_ATTEMPTS = 3;
 
+interface ActiveWish { taskId: string; planNote: string; dispatchedAt: number; attempts: number; }
 interface ExecState {
   dayKey: string;
   filedToday: number;
   lastRunAt: number;
   /** wishId → planNote of the proposal we filed for it (until resolved). */
   links: Record<string, string>;
+  /** wishId → dispatched builder task under evaluation. */
+  active: Record<string, ActiveWish>;
 }
 
 function loadState(): ExecState {
@@ -60,8 +67,9 @@ function loadState(): ExecState {
       filedToday: Number(s.filedToday) || 0,
       lastRunAt: Number(s.lastRunAt) || 0,
       links: (s.links && typeof s.links === 'object') ? s.links : {},
+      active: (s.active && typeof s.active === 'object') ? s.active : {},
     };
-  } catch { return { dayKey: '', filedToday: 0, lastRunAt: 0, links: {} }; }
+  } catch { return { dayKey: '', filedToday: 0, lastRunAt: 0, links: {}, active: {} }; }
 }
 function saveState(s: ExecState) {
   try {
@@ -93,13 +101,32 @@ export interface WishExecResult {
   dispatched: number;
   released: number;
   expired: number;
+  retried: number;
+  verified: number;
   wishIds: string[];
   reason?: string;
 }
 
+/** Find a task in the archive tail by id — returns null if not archived yet. */
+function findArchivedTask(taskId: string): any | null {
+  try {
+    const lines = fs.readFileSync(ARCHIVE_FILE, 'utf8').split('\n').filter(Boolean).slice(-4000);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        const t = JSON.parse(lines[i]);
+        if (t.id === taskId) return t;
+      } catch { }
+    }
+  } catch { }
+  return null;
+}
+
+const TERMINAL = new Set(['completed', 'failed', 'vetoed', 'cancelled']);
+
 /**
- * Reconcile previously filed wish→proposal links against proposal state.
- * Returns wish ids that transitioned this tick.
+ * Reconcile wish→proposal links against proposal state.
+ * Dispatched wishes move into `active` with their taskId for outcome
+ * tracking; unresolved proposals stay linked.
  */
 function reconcileLinks(state: ExecState, repoRoot: string): { dispatched: string[]; released: string[] } {
   const dispatched: string[] = [];
@@ -117,6 +144,12 @@ function reconcileLinks(state: ExecState, repoRoot: string): { dispatched: strin
         status: 'in_progress', actor: 'wish-executor', verdict: 'in_progress',
         note: `Auto-dispatched to ${live.agentId || 'builder'} as task ${live.dispatchedTaskId} via ${planNote} — hands-off ${GOAL_TAG} loop`,
       }, { repoRoot });
+      state.active[wishId] = {
+        taskId: String(live.dispatchedTaskId),
+        planNote,
+        dispatchedAt: Date.now(),
+        attempts: (state.active[wishId]?.attempts || 0) + 1,
+      };
       delete state.links[wishId];
       dispatched.push(wishId);
     } else if (failed && !live) {
@@ -139,8 +172,77 @@ function reconcileLinks(state: ExecState, repoRoot: string): { dispatched: strin
   return { dispatched, released };
 }
 
+/**
+ * Evaluate dispatched builder tasks against the archive. Clean completion
+ * → wish 'verifying' (evidence check is the ledger's job, not ours).
+ * Partial/failed/vetoed → release to 'accepted' for retry, or 'failed'
+ * after MAX_ATTEMPTS. Tasks not yet archived are still running — skip.
+ */
+function reconcileActive(state: ExecState, repoRoot: string): { retried: string[]; verified: string[] } {
+  const retried: string[] = [];
+  const verified: string[] = [];
+  for (const [wishId, act] of Object.entries(state.active)) {
+    const task = findArchivedTask(act.taskId);
+    if (!task || !TERMINAL.has(String(task.status))) continue; // still running or not yet archived
+
+    const partial = task.result?.partial === true;
+    const clean = task.status === 'completed' && !partial;
+
+    if (clean) {
+      updateWish(wishId, {
+        status: 'verifying', actor: 'wish-executor', verdict: 'verifying',
+        note: `Builder task ${act.taskId} completed cleanly (attempt ${act.attempts}) — awaiting evidence verification toward fulfillment`,
+      }, { repoRoot });
+      delete state.active[wishId];
+      verified.push(wishId);
+    } else if (act.attempts >= MAX_ATTEMPTS) {
+      updateWish(wishId, {
+        status: 'failed', actor: 'wish-executor', verdict: 'failed',
+        note: `Builder task ${act.taskId} ended ${task.status}${partial ? ' (partial)' : ''} — ${act.attempts} attempts exhausted, marked failed`,
+      }, { repoRoot });
+      delete state.active[wishId];
+      retried.push(wishId);
+    } else {
+      updateWish(wishId, {
+        status: 'accepted', actor: 'wish-executor', verdict: 'accepted',
+        note: `Builder task ${act.taskId} ended ${task.status}${partial ? ' (partial — steps failed)' : ''} on attempt ${act.attempts}/${MAX_ATTEMPTS} — released for retry`,
+      }, { repoRoot });
+      delete state.active[wishId];
+      retried.push(wishId);
+    }
+  }
+  return { retried, verified };
+}
+
+/**
+ * Adopt wishes already in_progress with a wish-executor verdict but no
+ * active entry (dispatched before outcome tracking existed) — re-link
+ * them to their task so reconcileActive can judge the outcome. Idempotent:
+ * runs every tick, only fills gaps.
+ */
+function adoptOrphans(state: ExecState, repoRoot: string): void {
+  const doc = loadWishlist({ repoRoot });
+  const proposals = listStrategyProposals();
+  for (const w of doc.wishes as any[]) {
+    if (w.status !== 'in_progress' || state.active[w.id] || state.links[w.id]) continue;
+    const ours = (w.verdictLog || []).some((v: any) => v.actor === 'wish-executor' && /dispatched/i.test(String(v.note || '')));
+    if (!ours) continue;
+    const prop = proposals
+      .filter((p: any) => String(p.planNote || '').startsWith(`wish-exec-${w.id}-`))
+      .sort((a: any, b: any) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+    if (prop?.dispatchedTaskId) {
+      state.active[w.id] = {
+        taskId: String(prop.dispatchedTaskId),
+        planNote: String(prop.planNote || ''),
+        dispatchedAt: Number(prop.decidedAt || prop.createdAt || Date.now()),
+        attempts: 1,
+      };
+    }
+  }
+}
+
 export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): WishExecResult {
-  if (!IS_NODE) return { ok: false, filed: 0, dispatched: 0, released: 0, expired: 0, wishIds: [], reason: 'node-only' };
+  if (!IS_NODE) return { ok: false, filed: 0, dispatched: 0, released: 0, expired: 0, retried: 0, verified: 0, wishIds: [], reason: 'node-only' };
   const root = opts?.repoRoot || process.cwd();
   const now = Date.now();
   const dayKey = new Date(now).toISOString().slice(0, 10);
@@ -149,16 +251,12 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
 
   if (!goalActive()) {
     saveState(state);
-    return { ok: true, filed: 0, dispatched: 0, released: 0, expired: 0, wishIds: [], reason: `goal ${GOAL_TAG} inactive/absent` };
+    return { ok: true, filed: 0, dispatched: 0, released: 0, expired: 0, retried: 0, verified: 0, wishIds: [], reason: `goal ${GOAL_TAG} inactive/absent` };
   }
 
-  // Reconcile links first — a wish whose proposal dispatched this tick
-  // becomes in_progress and drops out of the accepted pool below.
-  const rec = reconcileLinks(state, root);
-
-  // Inbox hygiene: expire stale pending proposals so MAX_PENDING can't
-  // deadlock the pipeline. Only 'pending' status — approved/executed are
-  // history, failed already refile under -rN.
+  // 1. Inbox hygiene: expire stale pending proposals so MAX_PENDING can't
+  //    deadlock the pipeline. Only 'pending' — approved/executed are
+  //    history, failed already refile under -rN.
   let expired = 0;
   for (const p of listStrategyProposals('pending')) {
     if (now - (p.createdAt || 0) > STALE_PENDING_MS) {
@@ -167,7 +265,21 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
     }
   }
 
-  const res: WishExecResult = { ok: true, filed: 0, dispatched: rec.dispatched.length, released: rec.released.length, expired, wishIds: [...rec.dispatched, ...rec.released] };
+  // 2. Adopt any wishes dispatched before outcome tracking existed.
+  adoptOrphans(state, root);
+
+  // 3. Reconcile links (proposal state → wish status).
+  const rec = reconcileLinks(state, root);
+
+  // 4. Reconcile active tasks (archive outcome → retry/verify/release).
+  const act = reconcileActive(state, root);
+
+  const res: WishExecResult = {
+    ok: true, filed: 0,
+    dispatched: rec.dispatched.length, released: rec.released.length,
+    expired, retried: act.retried.length, verified: act.verified.length,
+    wishIds: [...rec.dispatched, ...rec.released, ...act.retried, ...act.verified],
+  };
 
   if (!opts?.force) {
     if (state.filedToday >= MAX_PER_DAY) { saveState(state); return { ...res, reason: `daily cap ${MAX_PER_DAY} reached` }; }
@@ -186,7 +298,7 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
     const filed = fileStrategyProposals({
       planNote,
       planTaskId: `wish-exec-${w.id}`,
-      actions: [`[process] Execute wish ${w.id}: ${w.wishStatement} — acceptance criteria: ${acs || 'see wishlist ledger'} — evidence: .cortex-runtime/wishlist.json ${w.id}, mission.json ${GOAL_TAG}`],
+      actions: [`[process] Execute wish ${w.id}: ${w.wishStatement} — acceptance criteria: ${acs || 'see wishlist ledger'} — evidence: .cortex-runtime/wishlist.json ${w.id}, mission.json ${GOAL_TAG} — workspace: ${root}`],
     });
     if (filed.filed > 0) {
       state.links[w.id] = planNote;
@@ -198,6 +310,6 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
 
   state.lastRunAt = now;
   saveState(state);
-  if (!res.filed && !res.dispatched && !res.released) res.reason = 'no eligible accepted wishes';
+  if (!res.filed && !res.dispatched && !res.released && !res.retried && !res.verified && !res.expired) res.reason = 'no eligible accepted wishes';
   return res;
 }

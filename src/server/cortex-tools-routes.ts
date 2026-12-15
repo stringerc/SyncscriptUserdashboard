@@ -577,6 +577,14 @@ export function registerCortexToolsRoutes(server: any, deps: Deps): void {
           if (/^https?:\/\//i.test(str)) {
             return str;
           }
+          // Container-style sandbox alias: agents trained on docker exec
+          // conventions emit '/workspace/...' — on this host that path does
+          // not exist, so map it onto the real workspace root. Observed:
+          // wish-executor builder tasks failed every step with ENOENT on
+          // '/workspace' while run_command self-healed via cwd fallback.
+          if (str === '/workspace' || str.startsWith('/workspace/')) {
+            str = workspaceRoot + str.slice('/workspace'.length);
+          }
           if (str.startsWith('~/')) {
             str = path.join(os.homedir(), str.slice(2));
           } else if (str === '~') {
