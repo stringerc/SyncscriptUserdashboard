@@ -24,7 +24,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadWishlist, updateWish } from './wishlist-ledger';
-import { fileStrategyProposals, listStrategyProposals } from '../cortex-agents/strategy-proposals';
+import { fileStrategyProposals, listStrategyProposals, decideStrategyProposal } from '../cortex-agents/strategy-proposals';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 const RUNTIME = process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
@@ -38,6 +38,11 @@ const MIN_INTERVAL_MS = 30 * 60_000;
 /** A linked proposal still pending after this long is treated as stuck —
  *  release the wish so a fresh planNote can file tomorrow. */
 const LINK_STALE_MS = 24 * 3600_000;
+/** Pending proposals older than this are auto-dismissed — the governed
+ *  inbox caps at MAX_PENDING and stale human-queue items otherwise
+ *  deadlock ALL future filings (observed: 12 week-old pendings blocked
+ *  the revenue loop entirely). */
+const STALE_PENDING_MS = 72 * 3600_000;
 
 interface ExecState {
   dayKey: string;
@@ -87,6 +92,7 @@ export interface WishExecResult {
   filed: number;
   dispatched: number;
   released: number;
+  expired: number;
   wishIds: string[];
   reason?: string;
 }
@@ -134,7 +140,7 @@ function reconcileLinks(state: ExecState, repoRoot: string): { dispatched: strin
 }
 
 export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): WishExecResult {
-  if (!IS_NODE) return { ok: false, filed: 0, dispatched: 0, released: 0, wishIds: [], reason: 'node-only' };
+  if (!IS_NODE) return { ok: false, filed: 0, dispatched: 0, released: 0, expired: 0, wishIds: [], reason: 'node-only' };
   const root = opts?.repoRoot || process.cwd();
   const now = Date.now();
   const dayKey = new Date(now).toISOString().slice(0, 10);
@@ -143,14 +149,25 @@ export function runWishExecutor(opts?: { force?: boolean; repoRoot?: string }): 
 
   if (!goalActive()) {
     saveState(state);
-    return { ok: true, filed: 0, dispatched: 0, released: 0, wishIds: [], reason: `goal ${GOAL_TAG} inactive/absent` };
+    return { ok: true, filed: 0, dispatched: 0, released: 0, expired: 0, wishIds: [], reason: `goal ${GOAL_TAG} inactive/absent` };
   }
 
   // Reconcile links first — a wish whose proposal dispatched this tick
   // becomes in_progress and drops out of the accepted pool below.
   const rec = reconcileLinks(state, root);
 
-  const res: WishExecResult = { ok: true, filed: 0, dispatched: rec.dispatched.length, released: rec.released.length, wishIds: [...rec.dispatched, ...rec.released] };
+  // Inbox hygiene: expire stale pending proposals so MAX_PENDING can't
+  // deadlock the pipeline. Only 'pending' status — approved/executed are
+  // history, failed already refile under -rN.
+  let expired = 0;
+  for (const p of listStrategyProposals('pending')) {
+    if (now - (p.createdAt || 0) > STALE_PENDING_MS) {
+      const d = decideStrategyProposal(p.id, 'dismissed', 'auto-expired: pending >72h — wish-executor hygiene sweep');
+      if (d) expired++;
+    }
+  }
+
+  const res: WishExecResult = { ok: true, filed: 0, dispatched: rec.dispatched.length, released: rec.released.length, expired, wishIds: [...rec.dispatched, ...rec.released] };
 
   if (!opts?.force) {
     if (state.filedToday >= MAX_PER_DAY) { saveState(state); return { ...res, reason: `daily cap ${MAX_PER_DAY} reached` }; }

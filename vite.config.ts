@@ -4830,10 +4830,10 @@ function apiProxyPlugin(): Plugin {
         try {
           const { runWishExecutor: exec } = await import('./src/lib/cortex-agent/wish-executor');
           const r = exec();
-          if (r.filed || r.dispatched || r.released) {
-            ambientPush('ambient', `Wish executor (${trigger}): filed=${r.filed} dispatched=${r.dispatched} released=${r.released}${r.wishIds.length ? ` — ${r.wishIds.join(', ')}` : ''}${r.reason ? ` (${r.reason})` : ''}.`, { ping: r.filed > 0 });
+          if (r.filed || r.dispatched || r.released || r.expired) {
+            ambientPush('ambient', `Wish executor (${trigger}): filed=${r.filed} dispatched=${r.dispatched} released=${r.released} expired=${r.expired}${r.wishIds.length ? ` — ${r.wishIds.join(', ')}` : ''}${r.reason ? ` (${r.reason})` : ''}.`, { ping: r.filed > 0 });
           }
-          console.info(`[wish-executor] ${trigger}: filed=${r.filed} dispatched=${r.dispatched} released=${r.released}${r.reason ? ` reason=${r.reason}` : ''}`);
+          console.info(`[wish-executor] ${trigger}: filed=${r.filed} dispatched=${r.dispatched} released=${r.released} expired=${r.expired}${r.reason ? ` reason=${r.reason}` : ''}`);
         } catch (e: any) {
           console.warn('[wish-executor] tick failed:', String(e?.message || e).slice(0, 120));
         }
