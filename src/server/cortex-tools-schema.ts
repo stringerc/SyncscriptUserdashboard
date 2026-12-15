@@ -532,6 +532,25 @@ export const CORTEX_TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'computer_use',
+      description: 'Skydive-style GUI agent loop on an agent\'s sandboxed computer: give it a goal and it autonomously runs screenshot → vision-model decision → xdotool execution → verify, until done or maxSteps. action:"start" {goal, agentId?, maxSteps?} launches a background run and returns runId immediately; "steer" {runId, instruction} injects a mid-run correction (interrupt-and-steer — takes effect next step); "stop" {runId} halts cleanly; "status" {runId?} lists runs or returns one run\'s step history + last screenshot path. Requires the agent\'s Docker computer (docker host — Oracle; Mac reports unavailable honestly).',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['start', 'steer', 'stop', 'status'], description: 'start|steer|stop|status' },
+          goal: { type: 'string', description: 'for start: what the agent should accomplish on the desktop' },
+          agentId: { type: 'string', description: 'for start: which agent computer (e.g. scout). Required unless the run already exists' },
+          maxSteps: { type: 'number', description: 'for start: step cap, default 15, max 30' },
+          runId: { type: 'string', description: 'for steer/stop/status: the run id returned by start' },
+          instruction: { type: 'string', description: 'for steer: correction or new direction, applied next step' }
+        },
+        required: ['action']
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'self_improve',
       description: 'Tier-1 bounded self-tuning: propose a config-level change to yourself, which runs the composite eval gate before activating. Surfaces: "directive" (a ≤280-char line injected into your own system prompt — state operating preferences, not governance), "epistemic-watch"/"epistemic-degraded"/"epistemic-decline" (numeric calibration-posture thresholds). action:"propose" {surface,value,reason} evaluates and promotes only if eval shows non-regression; "status" lists active tunings; "rollback" {id?} reverts. Caps: 2 active, 3 promotions/day. Code, weights, and governance files are NOT self-tunable — those stay human-gated.',
       parameters: {

@@ -3878,6 +3878,26 @@ end tell`;
           return jsonRes(res, 200, { ok: true, tool, action: 'run', ...report, durationMs: Date.now() - startMs });
         }
 
+        // 9l3c. computer_use — Skydive-style GUI agent loop: goal →
+        // autonomous screenshot/decide/act cycle with steer + stop.
+        if (tool === 'computer_use') {
+          const cu = await import('../lib/cortex-agent/computer-use');
+          const action = String(args?.action || 'status').trim();
+          if (action === 'start') {
+            const r = await cu.computerUseStart({ agentId: String(args?.agentId || ''), goal: String(args?.goal || ''), maxSteps: args?.maxSteps ? Number(args.maxSteps) : undefined });
+            return jsonRes(res, r.ok ? 200 : 400, { tool, action, ...r, durationMs: Date.now() - startMs });
+          }
+          if (action === 'steer') {
+            const r = cu.computerUseSteer(String(args?.runId || ''), String(args?.instruction || ''));
+            return jsonRes(res, r.ok ? 200 : 400, { tool, action, ...r, durationMs: Date.now() - startMs });
+          }
+          if (action === 'stop') {
+            const r = cu.computerUseStop(String(args?.runId || ''));
+            return jsonRes(res, r.ok ? 200 : 400, { tool, action, ...r, durationMs: Date.now() - startMs });
+          }
+          return jsonRes(res, 200, { ok: true, tool, action: 'status', ...cu.computerUseStatus(args?.runId ? String(args.runId) : undefined), durationMs: Date.now() - startMs });
+        }
+
         // 9l4. self_improve — Tier-1 bounded self-tuning: propose config-level
         // changes through the eval gate; rollback on demand or on regression.
         if (tool === 'self_improve') {
