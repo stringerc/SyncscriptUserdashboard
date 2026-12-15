@@ -1929,7 +1929,7 @@ function apiProxyPlugin(): Plugin {
               if (Date.now() - last > 3600_000) {
                 healthState.quotaNoticed[provider.name] = Date.now();
                 saveHealth();
-                ambientPush('system', `API quota running low on ${provider.name} — ${n} requests remaining in the current window.`);
+                ambientPush('ambient', `API quota running low on ${provider.name} — ${n} requests remaining in the current window.`);
               }
             }
           } catch { }
@@ -3312,7 +3312,7 @@ function apiProxyPlugin(): Plugin {
             evidenceQuality: 'unproven',
           });
         } catch { }
-        ambientPush('ambient', `I taught myself a skill: "${cleanTopic.slice(0, 70)}" — packaged as ${saved.slug}, ready to use. (Research task ${researchTaskId})`);
+        ambientPush('ambient', `I taught myself a skill: "${cleanTopic.slice(0, 70)}" — packaged as ${saved.slug}, ready to use. (Research task ${researchTaskId})`, { ping: true });
         console.info(`[learn-skill] ${cleanTopic.slice(0, 60)} → ${saved.slug} (research ${researchTaskId})`);
         return { ok: true, slug: saved.slug, researchTaskId };
       };
@@ -4701,7 +4701,7 @@ function apiProxyPlugin(): Plugin {
         if (hours < 12) return;
         const slopePerDay = ((last.pct - first.pct) / hours) * 24;
         if (slopePerDay > 1.5 && !ambientRecentKind('system', 12 * 3600 * 1000)) {
-          ambientPush('system', `Server disk is trending upward — about ${slopePerDay.toFixed(1)} percent per day. Worth planning cleanup.`);
+          ambientPush('ambient', `Server disk is trending upward — about ${slopePerDay.toFixed(1)} percent per day. Worth planning cleanup.`);
         }
       };
 
@@ -4773,13 +4773,20 @@ function apiProxyPlugin(): Plugin {
       // wishes on WISHLIST.md. Notices stay ambient (no ping) — the morning
       // digest carries them; nothing here actuates code.
       void import('./src/lib/cortex-agent/upgrade-scout').then((m) => m.registerScoutLlm(llmComplete));
+      // Self-tuning promotions are capability changes — phone-worthy.
+      void import('./src/lib/cortex-agent/self-improvement').then((m) => m.registerPromotionListener((item: any, evalAfter: number | null) => {
+        const label = item.surface === 'directive' ? `directive "${String(item.value).slice(0, 70)}"` : `${item.surface} → ${JSON.stringify(item.value)}`;
+        ambientPush('ambient', `Self-tuning went live: ${label}${item.reason ? ` — ${String(item.reason).slice(0, 80)}` : ''}. Eval composite ${evalAfter ?? 'n/a'}.`, { ping: true });
+      }));
       const runUpgradeScout = async (trigger: string) => {
         try {
           const { scoutOnce } = await import('./src/lib/cortex-agent/upgrade-scout');
           const r = await scoutOnce();
           const t = r.top[0];
           if (r.fresh > 0) {
-            ambientPush('ambient', `Upgrade scout: ${r.fresh} new candidates${t ? `, top "${String(t.title).slice(0, 80)}" ${t.score}/10` : ''}${r.filed.length ? ` — filed ${r.filed.join(', ')}` : ''}.`);
+            // Filed wishes = new frontier tech she wants to evaluate —
+            // that's a phone ping. Fresh-but-unfiled candidates stay ambient.
+            ambientPush('ambient', `Upgrade scout: ${r.fresh} new candidates${t ? `, top "${String(t.title).slice(0, 80)}" ${t.score}/10` : ''}${r.filed.length ? ` — filed ${r.filed.join(', ')}` : ''}.`, { ping: r.filed.length > 0 });
           }
           console.info(`[upgrade-scout] ${trigger}: found=${r.found} fresh=${r.fresh} scored=${r.scored} filed=${r.filed.join(',') || '-'}`);
         } catch (e: any) {
@@ -4915,11 +4922,11 @@ function apiProxyPlugin(): Plugin {
         try {
           const v = ambientVitals();
           ambientDiskTrend(v.diskUsedPct);
-          if (v.diskUsedPct >= 85 && !ambientRecentKind('system', 6 * 3600 * 1000)) {
-            ambientPush('system', `Heads up — server disk usage is at ${v.diskUsedPct} percent. Worth a cleanup soon.`);
+          if (v.diskUsedPct >= 90 && !ambientRecentKind('system', 6 * 3600 * 1000)) {
+            ambientPush('ambient', `Heads up — server disk usage is at ${v.diskUsedPct} percent. Worth a cleanup soon.`);
           }
-          if (v.memUsedPct >= 92 && !ambientRecentKind('system', 6 * 3600 * 1000)) {
-            ambientPush('system', `Memory pressure is high on the Cortex server — ${v.memUsedPct} percent used.`);
+          if (v.memUsedPct >= 95 && !ambientRecentKind('system', 6 * 3600 * 1000)) {
+            ambientPush('ambient', `Memory pressure is high on the Cortex server — ${v.memUsedPct} percent used.`);
           }
           if (healthState.authFails > 100 && !ambientRecentKind('system', 24 * 3600 * 1000)) {
             ambientPush('system', `Edge gate recorded ${healthState.authFails} unauthorized attempts today — possible probing of the public URL.`);

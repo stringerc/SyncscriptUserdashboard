@@ -122,6 +122,13 @@ function promotionsToday(): number {
 
 export interface ProposeResult { ok: boolean; id?: string; error?: string; evalComposite?: number | null; promoted?: boolean }
 
+// Promotion notifier — registered by vite.config so the lib stays free of
+// ambient-push wiring (same pattern as registerScoutLlm). Fires only on
+// eval-gated promotions: new self-tuning going live is a phone-worthy event.
+type PromotionListener = (item: ImprovementItem, evalAfter: number | null) => void;
+let promotionListener: PromotionListener | null = null;
+export function registerPromotionListener(fn: PromotionListener): void { promotionListener = fn; }
+
 /**
  * Propose + evaluate + maybe promote in one call. The eval gate is the only
  * path to 'active' — a candidate that can't prove non-regression dies here.
@@ -171,6 +178,7 @@ export async function proposeImprovement(input: {
   item.activatedAt = Date.now();
   saveActive(candidateDoc);
   log({ event: 'promoted', id, surface: item.surface, value: item.value, reason: item.reason, baseline, evalAfter });
+  try { promotionListener?.(item, evalAfter); } catch { }
   return { ok: true, id, evalComposite: evalAfter, promoted: true };
 }
 
