@@ -347,7 +347,7 @@ export function mathLayerDigest(depth = 0) {
             maxBeta1: r.maxBeta1,
             loopPersistence: +r.loopPersistence.toFixed(4),
             loopOnsetEpsilon: r.loopOnsetEpsilon === null ? null : +r.loopOnsetEpsilon.toFixed(4),
-            curve: r.curve.map((c) => ({ eps: +c.epsilon.toFixed(4), b0: c.beta0, b1: c.beta1, edges: c.edges, triangles: c.triangles })),
+            curve: r.curve.map((c) => ({ eps: +c.epsilon.toFixed(4), b0: c.beta0, b1: c.beta1, edges: c.edges, triangles: c.triangles, truncated: !!c.truncated })),
             note: r.note,
           };
         })(),

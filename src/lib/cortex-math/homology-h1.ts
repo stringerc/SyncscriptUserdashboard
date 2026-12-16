@@ -26,6 +26,10 @@ export interface BettiPoint {
   beta1: number;
   edges: number;
   triangles: number;
+  /** True when the triangle enumeration hit the cap — β1 is a LOWER
+   *  bound (missing triangles inflate apparent loops). Excluded from
+   *  summary stats, kept in the curve for transparency. */
+  truncated?: boolean;
 }
 
 export interface H1Report {
@@ -146,7 +150,7 @@ function bettiAt(points: Array<[number, number]>, eps: number): BettiPoint | nul
   }
   const rankD2 = triRows.length ? gf2Rank(triRows, edges.length) : 0;
   const beta1 = Math.max(0, edges.length - rankD1 - rankD2);
-  return { epsilon: eps, beta0, beta1, edges: edges.length, triangles: triCount };
+  return { epsilon: eps, beta0, beta1, edges: edges.length, triangles: triCount, truncated: triCount >= MAX_TRIANGLES_PER_LEVEL };
 }
 
 /** Persistent Betti curve for H0/H1 over a distance ladder. */
@@ -166,14 +170,16 @@ export function flagComplexPersistence(rawPoints: Array<[number, number]>): H1Re
     const b = bettiAt(pts, eps);
     if (b) curve.push(b);
   }
-  const maxBeta1 = Math.max(0, ...curve.map((c) => c.beta1));
-  // Loop persistence: Σ β1·Δε over the ladder (rectangle rule).
+  // Summary stats use only UNSATURATED levels — truncated β1 is inflated.
+  const valid = curve.filter((c) => !c.truncated);
+  const maxBeta1 = Math.max(0, ...valid.map((c) => c.beta1));
+  // Loop persistence: Σ β1·Δε over valid levels (rectangle rule).
   let loopPersistence = 0;
   let loopOnset: number | null = null;
-  for (let i = 0; i < curve.length; i++) {
-    if (curve[i].beta1 > 0 && loopOnset === null) loopOnset = curve[i].epsilon;
-    const next = curve[i + 1]?.epsilon ?? curve[i].epsilon;
-    loopPersistence += curve[i].beta1 * Math.max(0, next - curve[i].epsilon);
+  for (let i = 0; i < valid.length; i++) {
+    if (valid[i].beta1 > 0 && loopOnset === null) loopOnset = valid[i].epsilon;
+    const next = valid[i + 1]?.epsilon ?? valid[i].epsilon;
+    loopPersistence += valid[i].beta1 * Math.max(0, next - valid[i].epsilon);
   }
   return {
     points: pts.length,
