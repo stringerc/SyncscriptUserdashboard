@@ -26,6 +26,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { guardedMathDigest } from '../cortex-math';
 
 const RUNTIME_DIR = process.env.CORTEX_REPO_ROOT
   ? path.join(process.env.CORTEX_REPO_ROOT, '.cortex-runtime')
@@ -47,12 +48,12 @@ const MIN_OUTCOMES_PER_ARM = 8;   // don't retune on noise
 
 /** Learned per-signal gain multipliers, bounded [0.5, 2.0]. Retuned from
  *  treatment-vs-control outcome deltas; missing/invalid file = all 1.0. */
-interface ResonanceParams { tail: number; noisy: number; rigid: number; capacity: number; updatedAt?: string }
+interface ResonanceParams { tail: number; noisy: number; rigid: number; capacity: number; pileup: number; fragility: number; updatedAt?: string }
 const PARAM_BOUNDS: [number, number] = [0.5, 2.0];
 let paramsCache: { at: number; params: ResonanceParams } | null = null;
 
 function defaultParams(): ResonanceParams {
-  return { tail: 1, noisy: 1, rigid: 1, capacity: 1 };
+  return { tail: 1, noisy: 1, rigid: 1, capacity: 1, pileup: 1, fragility: 1 };
 }
 
 function clampParam(v: number): number {
@@ -64,7 +65,7 @@ function loadResonanceParams(now = Date.now()): ResonanceParams {
   let params = defaultParams();
   try {
     const raw = JSON.parse(fs.readFileSync(PARAMS_FILE, 'utf8'));
-    for (const k of ['tail', 'noisy', 'rigid', 'capacity'] as const) {
+    for (const k of ['tail', 'noisy', 'rigid', 'capacity', 'pileup', 'fragility'] as const) {
       const v = Number(raw?.[k]);
       if (Number.isFinite(v)) params[k] = clampParam(v);
     }
@@ -114,12 +115,43 @@ export interface ResonancePosture {
   live: boolean;
   /** One-line human summary for dispatch reasons / endpoints. */
   summary: string;
+  /** cortex-math advisories (WISH-045/047/048 closed loop): pending-work
+   *  pile-ups, fleet structural fragility, cognitive coherence. Null when
+   *  the math layer is unavailable — advisory only, never gates. */
+  mathAdvisory?: {
+    pileups: number;
+    maxCoherence: number | null;
+    fragility: number | null;
+    cognitiveR: number | null;
+  } | null;
 }
 
 const NEUTRAL: ResonancePosture = {
   tailRisk: 0, noisy: false, rigid: false, capacityStress: false,
   ageMs: null, live: false, summary: 'resonance: no live snapshot',
+  mathAdvisory: null,
 };
+
+/** cortex-math advisory for the control loop — plan-phasor pile-ups,
+ *  spectral fragility, cognitive coherence. Read-only; computed inside
+ *  the posture cache window so dispatch stays cheap. */
+function mathAdvisory(): NonNullable<ResonancePosture['mathAdvisory']> | null {
+  try {
+    const m = guardedMathDigest(0) as any;
+    const ph = m?.planPhasor;
+    const sg = m?.spectralGap;
+    const ck = m?.cognitiveKuramoto;
+    if (!ph && !sg && !ck) return null;
+    return {
+      pileups: typeof ph?.pileups === 'number' ? ph.pileups : 0,
+      maxCoherence: typeof ph?.maxCoherence === 'number' ? ph.maxCoherence : null,
+      fragility: typeof sg?.fragility === 'number' ? sg.fragility : null,
+      cognitiveR: typeof ck?.orderParameter === 'number' ? ck.orderParameter : null,
+    };
+  } catch {
+    return null;
+  }
+}
 
 interface CachedPosture { at: number; posture: ResonancePosture }
 let cache: CachedPosture | null = null;
@@ -163,6 +195,7 @@ export function resonancePosture(now = Date.now()): ResonancePosture {
         ageMs,
         live: true,
         summary: `resonance: tail=${tail ?? 'n/a'} entropy=${entropyState || 'n/a'} infra=${infraRatio}`,
+        mathAdvisory: mathAdvisory(),
       };
     }
   }
@@ -229,7 +262,7 @@ export function maybeRetuneResonanceParams(now = Date.now()): void {
     // applied reasons include it; control outcomes are those whose
     // shadowReasons include it (would-have-fired). Compare failure rate
     // and median completed duration.
-    for (const [key, prefix] of [['tail', 'resonance-tail'], ['noisy', 'resonance-noisy'], ['rigid', 'resonance-rigid'], ['capacity', 'resonance-capacity']] as const) {
+    for (const [key, prefix] of [['tail', 'resonance-tail'], ['noisy', 'resonance-noisy'], ['rigid', 'resonance-rigid'], ['capacity', 'resonance-capacity'], ['pileup', 'resonance-pileup'], ['fragility', 'resonance-fragility']] as const) {
       const has = (o: any, applied: boolean) => {
         const rs: string[] = applied ? (o.reasons || []) : (o.shadowReasons || []);
         return rs.some((r: string) => r === prefix || r.startsWith(prefix + ':'));
@@ -354,6 +387,23 @@ export function resonanceDispatchOverlay(
     const add = Math.round(MAX_EXTRA_DELAY_MS * 0.5 * scale * params.capacity);
     extra += add;
     reasons.push('resonance-capacity');
+  }
+
+  // Plan-phasor pile-up (WISH-045): pending proposals synchronizing on
+  // the same resource → stagger this dispatch to break the resonance.
+  const ma = p.mathAdvisory;
+  if (ma && ma.pileups > 0 && ma.maxCoherence !== null && ma.maxCoherence >= 0.75) {
+    const add = Math.round(120_000 * ma.maxCoherence * scale * params.pileup);
+    extra += add;
+    reasons.push(`resonance-pileup:${ma.maxCoherence.toFixed(2)}`);
+  }
+
+  // Spectral fragility (WISH-047): fleet graph near a bottleneck →
+  // extra caution proportional to fragility above the healthy range.
+  if (ma && ma.fragility !== null && ma.fragility > 0.5) {
+    const add = Math.round(180_000 * (ma.fragility - 0.5) * 2 * scale * params.fragility);
+    extra += add;
+    reasons.push(`resonance-fragility:${ma.fragility.toFixed(2)}`);
   }
 
   const shadowExtraMs = Math.min(extra, MAX_EXTRA_DELAY_MS);
