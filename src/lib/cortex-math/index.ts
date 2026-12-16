@@ -27,13 +27,14 @@ import * as induction from './induction';
 import * as planPhasor from './plan-phasor';
 import * as spectralGap from './spectral-gap';
 import * as cognitiveKuramoto from './cognitive-kuramoto';
+import * as controllability from './controllability';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // Lazy: this module is imported by client components too — a top-level
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -228,6 +229,22 @@ export function mathLayerDigest(depth = 0) {
         topOscillators: r.oscillators.slice(0, 6).map((o) => ({
           source: o.source, events: o.events, wins: o.wins,
           phase: +o.phase.toFixed(3), frequency: +o.frequency.toFixed(3),
+        })),
+        note: r.note,
+      };
+    })(),
+    controllability: (() => {
+      const r = controllability.fleetControllability(FLEET_NODES, FLEET_EDGES);
+      return {
+        nodes: r.nodes,
+        bestActuator: r.bestActuator,
+        topTier: r.topTier ?? null,
+        worstActuator: r.worstActuator,
+        controllableNodes: r.controllableNodes,
+        topActuators: r.actuators.slice(0, 5).map((a) => ({
+          node: a.node,
+          gramianTrace: +a.gramianTrace.toFixed(4),
+          minEigen: a.minEigen === null ? null : +a.minEigen.toFixed(6),
         })),
         note: r.note,
       };

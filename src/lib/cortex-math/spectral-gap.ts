@@ -29,7 +29,7 @@ export interface SpectralGapReport {
 
 /** Jacobi eigenvalue decomposition for a real symmetric matrix.
  *  Returns eigenvalues ascending + eigenvectors as columns. */
-function jacobiEigen(A: number[][], maxSweeps = 100, tol = 1e-10): { values: number[]; vectors: number[][] } {
+export function jacobiEigen(A: number[][], maxSweeps = 100, tol = 1e-10): { values: number[]; vectors: number[][] } {
   const n = A.length;
   const a = A.map((r) => [...r]);
   const v: number[][] = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
