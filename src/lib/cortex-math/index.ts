@@ -37,6 +37,7 @@ import * as homologyH1 from './homology-h1';
 import * as h1Pairs from './h1-pairs';
 import * as cechCohomology from './cech-cohomology';
 import * as phiTemporal from './phi-temporal';
+import * as sheafH1 from './sheaf-h1';
 import * as kuramotoDynamics from './kuramoto-dynamics';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
@@ -44,7 +45,7 @@ const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance, phiProxy, homologyH1, h1Pairs, cechCohomology, phiTemporal, kuramotoDynamics };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance, phiProxy, homologyH1, h1Pairs, cechCohomology, phiTemporal, sheafH1, kuramotoDynamics };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -406,6 +407,21 @@ function computeResonanceTopology(sections: sheaf.BeliefSection[]): any {
             loopContexts: r.loopContexts,
             topEdges: r.topEdges.map((e) => ({ a: e.a, b: e.b, support: e.support })),
             note: r.note,
+          };
+        })(),
+        sheafH1Content: (() => {
+          const r = sheafH1.sheafH1Content(sections);
+          if (!r) return { note: 'insufficient belief structure for content sheaf' };
+          return {
+            contexts: r.contexts, edges: r.edges, triangles: r.triangles,
+            h1Rank: r.h1Rank,
+            cocycleDefect: r.cocycleDefect,
+            meanRestriction: r.meanRestriction,
+            weakestOverlaps: r.weakestOverlaps,
+            strongestOverlaps: r.strongestOverlaps,
+            rankC0: r.rankC0, rankC1: r.rankC1,
+            computeNote: r.note,
+            note: 'Čech H¹ with content-derived restriction maps — the non-constant-coefficient version. h1Rank>0 = beliefs fail to glue around overlap cycles.',
           };
         })(),
         phiTemporal: (() => {

@@ -10,6 +10,7 @@ import path from 'path';
 import { loadMission, verifyOps, goalProgress } from '../lib/cortex-agents/mission';
 import { notifyPaceRelevantEvent } from '../lib/cortex-agent/goal-pace-watch';
 import { getAgentRuntime } from '../lib/cortex-agents/runtime';
+import { resonanceControlStatus } from '../lib/cortex-agents/resonance-controller';
 import { registerCortexTraceRoutes } from './cortex-observability-routes';
 
 interface Deps {
@@ -142,7 +143,36 @@ export function registerCortexFleetStateRoutes(server: any, deps: Deps): void {
               };
             }).sort((a: any, b: any) => (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))));
           } catch { }
+          // Resonance control loop — live posture, math advisories, and
+          // the recent actuation log so the visualizer can show WHAT she
+          // detected and WHAT she did about it.
+          let resonance: any = null;
+          try {
+            const rc = resonanceControlStatus();
+            resonance = {
+              live: rc.live, summary: rc.summary, ageMs: rc.ageMs,
+              tailRisk: rc.tailRisk, noisy: rc.noisy, rigid: rc.rigid,
+              capacityStress: rc.capacityStress,
+              mathAdvisory: rc.mathAdvisory || null,
+              params: rc.params || null,
+            };
+            try {
+              const al = path.join(process.cwd(), '.cortex-runtime', 'resonance', 'actuations.jsonl');
+              const lines = fsSync.readFileSync(al, 'utf8').split('\n').filter(Boolean).slice(-400);
+              resonance.actuations = lines.slice(-8).reverse().map((l: string) => {
+                try {
+                  const a = JSON.parse(l);
+                  return {
+                    ts: a.ts, kind: a.kind || null, arm: a.arm || null,
+                    extraDelayMs: a.extraDelayMs ?? a.shadowExtraMs ?? null,
+                    reasons: a.reasons || a.shadowReasons || [],
+                  };
+                } catch { return null; }
+              }).filter(Boolean);
+            } catch { }
+          } catch { }
           mission = {
+            resonance,
             goals: gp.filter((g) => g.status === 'active').map((g) => ({ id: g.goalId, title: g.title.slice(0, 80), progress: g.progress, orphaned: g.orphaned })),
             ops: {
               total: ms.opsItems.length,

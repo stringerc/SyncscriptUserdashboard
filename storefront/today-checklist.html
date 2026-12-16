@@ -51,6 +51,7 @@
 
 <div class="card"><h2>Ops Checklist — verified live</h2><div id="manual"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Her Wishlist</h2><div id="wishlist"><span class="empty">loading…</span></div></div>
+<div class="card"><h2>Resonance Control</h2><div id="resonance"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Today she moved</h2><div id="today"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Live Agent Tasks</h2><div id="tasks"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Distribution Queue</h2><div id="queue"><span class="empty">loading…</span></div></div>
@@ -103,6 +104,30 @@ async function refresh() {
       }).join('') + (wl.length > shown.length ? `<div class="empty">+ ${wl.length - shown.length} more</div>` : '');
     } else {
       $('wishlist').innerHTML = '<span class="empty">wishlist empty or unavailable</span>';
+    }
+
+    // Resonance control — live posture, firing advisories, recent acts.
+    const res = snap?.mission?.resonance;
+    if (res) {
+      const ma = res.mathAdvisory || {};
+      const firing = [];
+      if (res.tailRisk > 0) firing.push(`<span class="badge failed">tail:${res.tailRisk.toFixed(2)}</span>`);
+      if (res.noisy) firing.push('<span class="badge running">noisy</span>');
+      if (res.rigid) firing.push('<span class="badge running">rigid</span>');
+      if (res.capacityStress) firing.push('<span class="badge failed">capacity</span>');
+      if ((ma.pileups || 0) > 0 && (ma.maxCoherence ?? 0) >= 0.75) firing.push(`<span class="badge running">pileup:${(ma.maxCoherence ?? 0).toFixed(2)}</span>`);
+      if ((ma.fragility ?? 0) > 0.5) firing.push(`<span class="badge running">fragile:${(ma.fragility ?? 0).toFixed(2)}</span>`);
+      if ((ma.attentionDominance ?? 0) > 0.5 && (ma.phiTemporal ?? 1) <= 0.05) firing.push(`<span class="badge running">absorbing:${(ma.attentionDominance ?? 0).toFixed(2)}</span>`);
+      if ((ma.regimeChurn ?? 0) > 0.015) firing.push(`<span class="badge running">churn:${(ma.regimeChurn ?? 0).toFixed(3)}</span>`);
+      if ((ma.obstructionRank ?? 0) > 0) firing.push(`<span class="badge failed">obstruct:${ma.obstructionRank}</span>`);
+      const calm = firing.length ? '' : '<span class="badge completed">nominal</span>';
+      const acts = (res.actuations || []).slice(0, 5).map(a =>
+        `<div class="item"><span class="badge ${a.arm === 'treatment' ? 'running' : 'queued'}">${esc(a.arm || '?')}</span><span>${a.extraDelayMs != null ? Math.round(a.extraDelayMs / 60000) + 'm' : '—'} ${(a.reasons || []).map(esc).join(' ')}</span></div>`).join('');
+      $('resonance').innerHTML =
+        `<div class="summary">${calm}${firing.join('')}<span style="color:var(--dim)">R=${ma.cognitiveR ?? '—'}</span></div>` +
+        (acts ? acts : '<span class="empty">no actuation logged yet</span>');
+    } else {
+      $('resonance').innerHTML = '<span class="empty">resonance controller unavailable</span>';
     }
 
     // Today she moved — tasks completed, proposals dispatched, wish moves.
