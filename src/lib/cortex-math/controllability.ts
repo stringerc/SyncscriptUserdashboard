@@ -47,7 +47,7 @@ export function fleetControllability(nodes: string[], edges: FleetEdge[]): Contr
   const names = [...new Set(nodes)];
   const n = names.length;
   if (n < 3) {
-    return { nodes: n, edges: edges.length, actuators: [], bestActuator: null, controllableNodes: 0, note: 'fewer than 3 nodes' };
+    return { nodes: n, edges: edges.length, actuators: [], bestActuator: null, worstActuator: null, controllableNodes: 0, note: 'fewer than 3 nodes' };
   }
   const idx = new Map(names.map((s, i) => [s, i]));
   const L = Array.from({ length: n }, () => Array(n).fill(0));

@@ -30,13 +30,15 @@ import * as cognitiveKuramoto from './cognitive-kuramoto';
 import * as controllability from './controllability';
 import * as persistence from './persistence';
 import * as renormalization from './renormalization';
+import * as sheafCohomology from './sheaf-cohomology';
+import * as stochasticResonance from './stochastic-resonance';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // Lazy: this module is imported by client components too — a top-level
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -280,6 +282,32 @@ export function mathLayerDigest(depth = 0) {
       return {
         persistence: { channels: topoChannels, note: 'H0 sublevel persistence per channel — exact merge-tree bars; barcode entropy = regime turbulence.' },
         renormalization: { channels: rgChannels, note: 'Block-average RG of the 10s series — Hurst exponent + coherence decay.' },
+        sheafCohomology: (() => {
+          const r = sheafCohomology.sheafCohomology(sections);
+          return {
+            sections: r.sections, contexts: r.contexts,
+            frustratedEdges: r.frustratedEdges,
+            obstructionRank: r.obstructionRank,
+            frustrationIndex: +r.frustrationIndex.toFixed(4),
+            hotContexts: r.hotContexts,
+            note: r.note,
+          };
+        })(),
+        stochasticResonance: (() => {
+          const out: Record<string, any> = {};
+          for (const ch of ['R', 'agg', 'tail']) {
+            const vals = hist.map((h: any) => h[ch]).filter((v: any) => typeof v === 'number');
+            const r = stochasticResonance.stochasticResonance(vals, ch);
+            if (r) out[ch] = {
+              anomalies: r.anomalies,
+              baselineDPrime: r.baselineDPrime,
+              optimalSigma: r.optimalSigma,
+              optimalDPrime: r.optimalDPrime,
+              interpretation: r.interpretation,
+            };
+          }
+          return { channels: out, note: 'SR sweep on subthreshold-band anomalies (robust-z band); optimalSigma/dPrime per channel.' };
+        })(),
       };
     })(),
   };
