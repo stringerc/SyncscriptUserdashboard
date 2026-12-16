@@ -33,13 +33,15 @@ import * as renormalization from './renormalization';
 import * as sheafCohomology from './sheaf-cohomology';
 import * as stochasticResonance from './stochastic-resonance';
 import * as phiProxy from './phi-proxy';
+import * as homologyH1 from './homology-h1';
+import * as kuramotoDynamics from './kuramoto-dynamics';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // Lazy: this module is imported by client components too — a top-level
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance, phiProxy };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance, phiProxy, homologyH1, kuramotoDynamics };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -329,6 +331,39 @@ export function mathLayerDigest(depth = 0) {
             integrationRatio: r.integrationRatio === null ? null : +r.integrationRatio.toFixed(4),
             partitionsEvaluated: r.partitionsEvaluated,
             mip: r.mip ? { partition: r.mip.partition, mutualInformation: +r.mip.mutualInformation.toFixed(4) } : null,
+            note: r.note,
+          };
+        })(),
+        homologyH1: (() => {
+          const pts: Array<[number, number]> = [];
+          for (let i = 10; i < hist.length; i += 7) {
+            const h = hist[i];
+            if (typeof h.R === 'number' && typeof h.tail === 'number') pts.push([h.R, h.tail]);
+          }
+          const r = homologyH1.flagComplexPersistence(pts);
+          if (!r) return { note: 'insufficient points for flag complex' };
+          return {
+            points: r.points,
+            maxBeta1: r.maxBeta1,
+            loopPersistence: +r.loopPersistence.toFixed(4),
+            loopOnsetEpsilon: r.loopOnsetEpsilon === null ? null : +r.loopOnsetEpsilon.toFixed(4),
+            curve: r.curve.map((c) => ({ eps: +c.epsilon.toFixed(4), b0: c.beta0, b1: c.beta1, edges: c.edges, triangles: c.triangles })),
+            note: r.note,
+          };
+        })(),
+        kuramotoForecast: (() => {
+          const trace = readJsonl<any>(path.join(RUNTIME(), 'attention-trace.jsonl'), 500);
+          if (trace.length < 50) return { note: 'insufficient attention trace' };
+          const r = kuramotoDynamics.kuramotoForecast(trace);
+          if (!r) return { note: 'fewer than 3 active sources' };
+          return {
+            sources: r.sources,
+            couplingK: r.couplingK,
+            peakR: r.peakR,
+            ignitionAtCycles: r.ignitionAtCycles,
+            interpretation: r.interpretation,
+            rTrajectory: r.rTrajectory,
+            topOmega: r.fittedOmega.slice(0, 5).map((o) => ({ source: o.source, omega: o.omega })),
             note: r.note,
           };
         })(),
