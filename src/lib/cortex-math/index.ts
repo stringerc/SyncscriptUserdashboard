@@ -34,6 +34,9 @@ import * as sheafCohomology from './sheaf-cohomology';
 import * as stochasticResonance from './stochastic-resonance';
 import * as phiProxy from './phi-proxy';
 import * as homologyH1 from './homology-h1';
+import * as h1Pairs from './h1-pairs';
+import * as cechCohomology from './cech-cohomology';
+import * as phiTemporal from './phi-temporal';
 import * as kuramotoDynamics from './kuramoto-dynamics';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
@@ -41,7 +44,7 @@ const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance, phiProxy, homologyH1, kuramotoDynamics };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance, phiProxy, homologyH1, h1Pairs, cechCohomology, phiTemporal, kuramotoDynamics };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -371,6 +374,53 @@ function computeResonanceTopology(sections: sheaf.BeliefSection[]): any {
             loopPersistence: +r.loopPersistence.toFixed(4),
             loopOnsetEpsilon: r.loopOnsetEpsilon === null ? null : +r.loopOnsetEpsilon.toFixed(4),
             curve: r.curve.map((c) => ({ eps: +c.epsilon.toFixed(4), b0: c.beta0, b1: c.beta1, edges: c.edges, triangles: c.triangles, truncated: !!c.truncated })),
+            note: r.note,
+          };
+        })(),
+        h1Pairs: (() => {
+          const pts: Array<[number, number]> = [];
+          for (let i = 10; i < hist.length; i += 7) {
+            const h = hist[i];
+            if (typeof h.R === 'number' && typeof h.tail === 'number') pts.push([h.R, h.tail]);
+          }
+          const r = h1Pairs.h1PersistencePairs(pts);
+          if (!r) return { note: 'insufficient points for H1 pairs' };
+          return {
+            points: r.points, edges: r.edges, triangles: r.triangles,
+            positiveEdges: r.positiveEdges, pairs: r.pairs,
+            finiteBars: r.finiteBars, essential: r.essential,
+            totalPersistence: +r.totalPersistence.toFixed(4),
+            barcodeEntropy: +r.entropy.toFixed(4),
+            longestBar: r.longestBar ? { birth: +r.longestBar.birth.toFixed(4), death: r.longestBar.death === null ? null : +r.longestBar.death.toFixed(4), persistence: r.longestBar.persistence === Infinity ? null : +r.longestBar.persistence.toFixed(4) } : null,
+            bars: r.bars.slice(0, 8).map((b) => ({ birth: +b.birth.toFixed(4), death: b.death === null ? null : +b.death.toFixed(4), persistence: b.persistence === Infinity ? null : +b.persistence.toFixed(4) })),
+            truncated: r.truncated, computeMs: r.computeMs,
+            note: r.note,
+          };
+        })(),
+        cechCohomology: (() => {
+          const r = cechCohomology.cechCohomology(sections);
+          if (!r) return { note: 'insufficient context structure (<3 contexts)' };
+          return {
+            contexts: r.contexts, edges: r.edges, triangles: r.triangles,
+            components: r.components, h1Rank: r.h1Rank,
+            loopContexts: r.loopContexts,
+            topEdges: r.topEdges.map((e) => ({ a: e.a, b: e.b, support: e.support })),
+            note: r.note,
+          };
+        })(),
+        phiTemporal: (() => {
+          const trace = readJsonl<any>(path.join(RUNTIME(), 'attention-trace.jsonl'), 500);
+          if (trace.length < 50) return { note: 'insufficient attention trace' };
+          const r = phiTemporal.phiTemporal(trace);
+          if (!r) return { note: 'insufficient winner-state transitions' };
+          return {
+            states: r.states, transitions: r.transitions,
+            phiTemporal: r.phiTemporal,
+            meanCrossMI: r.meanCrossMI,
+            integrationRatio: r.integrationRatio,
+            partitionsEvaluated: r.partitionsEvaluated,
+            mip: r.mip ? { partition: r.mip.partition, crossMI: +r.mip.crossMI.toFixed(4) } : null,
+            topStates: r.topStates,
             note: r.note,
           };
         })(),
