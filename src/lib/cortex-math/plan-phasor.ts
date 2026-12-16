@@ -60,7 +60,8 @@ export const PHASE_CYCLE_MS = CYCLE_MS;
 export const PILEUP_THRESHOLD = 0.75;
 
 export function toPhasor(p: PlanInput): PhasorPlan {
-  const amplitude = Math.min(1, Math.max(0.05, p.weight ?? 0.5));
+  const w = Number(p.weight);
+  const amplitude = Number.isFinite(w) ? Math.min(1, Math.max(0.05, w)) : 0.5;
   const phase = p.startMs == null ? 0 : ((p.startMs % CYCLE_MS) / CYCLE_MS) * 2 * Math.PI;
   return { ...p, amplitude, phase };
 }
