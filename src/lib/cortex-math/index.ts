@@ -256,9 +256,32 @@ export function mathLayerDigest(depth = 0) {
         note: r.note,
       };
     })(),
-    resonanceTopology: (() => {
-      const hist = readJsonl<any>(path.join(RUNTIME(), 'resonance', 'history.jsonl'), 5000);
-      if (hist.length < 50) return { note: 'insufficient resonance history' };
+    resonanceTopology: resonanceTopologyCached(sections),
+  };
+}
+
+// ── resonanceTopology: expensive topology/RG/H1/SR/phi/Kuramoto analysis
+// over the 10s resonance history + attention trace. Cached 5min — the
+// flag-complex GF(2) ranks are the costly part and self-state is polled
+// frequently; staleness is honest (computedAt travels with the value).
+const TOPO_CACHE_TTL_MS = 5 * 60_000;
+let topoCache: { at: number; value: any } | null = null;
+
+function resonanceTopologyCached(sections: sheaf.BeliefSection[]): any {
+  const now = Date.now();
+  if (topoCache && now - topoCache.at < TOPO_CACHE_TTL_MS) return topoCache.value;
+  try {
+    topoCache = { at: now, value: computeResonanceTopology(sections) };
+  } catch {
+    topoCache = { at: now, value: { note: 'resonance topology computation failed' } };
+  }
+  return topoCache.value;
+}
+
+function computeResonanceTopology(sections: sheaf.BeliefSection[]): any {
+  const hist = readJsonl<any>(path.join(RUNTIME(), 'resonance', 'history.jsonl'), 5000);
+  if (hist.length < 50) return { note: 'insufficient resonance history' };
+  {
       const topoChannels: Record<string, any> = {};
       const rgChannels: Record<string, any> = {};
       for (const ch of ['R', 'agg', 'entropy', 'tail']) {
@@ -368,6 +391,5 @@ export function mathLayerDigest(depth = 0) {
           };
         })(),
       };
-    })(),
-  };
+  }
 }
