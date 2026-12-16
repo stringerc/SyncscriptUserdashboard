@@ -28,13 +28,15 @@ import * as planPhasor from './plan-phasor';
 import * as spectralGap from './spectral-gap';
 import * as cognitiveKuramoto from './cognitive-kuramoto';
 import * as controllability from './controllability';
+import * as persistence from './persistence';
+import * as renormalization from './renormalization';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // Lazy: this module is imported by client components too — a top-level
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -247,6 +249,37 @@ export function mathLayerDigest(depth = 0) {
           minEigen: a.minEigen === null ? null : +a.minEigen.toFixed(6),
         })),
         note: r.note,
+      };
+    })(),
+    resonanceTopology: (() => {
+      const hist = readJsonl<any>(path.join(RUNTIME(), 'resonance', 'history.jsonl'), 5000);
+      if (hist.length < 50) return { note: 'insufficient resonance history' };
+      const topoChannels: Record<string, any> = {};
+      const rgChannels: Record<string, any> = {};
+      for (const ch of ['R', 'agg', 'entropy', 'tail']) {
+        const vals = hist.map((h: any) => h[ch]).filter((v: any) => typeof v === 'number');
+        const pr = persistence.analyzeChannel(ch, vals);
+        if (pr) topoChannels[ch] = {
+          samples: pr.samples, bars: pr.bars,
+          dominantPersistence: pr.dominant ? +pr.dominant.persistence.toFixed(4) : null,
+          barcodeEntropy: +pr.entropy.toFixed(4),
+          significantRegimes: pr.significant,
+        };
+      }
+      for (const ch of ['R', 'entropy', 'tail']) {
+        const vals = hist.map((h: any) => h[ch]).filter((v: any) => typeof v === 'number');
+        const rr = renormalization.renormalize(vals);
+        if (rr) rgChannels[ch] = {
+          hurstExponent: rr.hurstExponent,
+          coarseAutocorr: rr.coarseAutocorr === null ? null : +rr.coarseAutocorr.toFixed(4),
+          coherenceDecay: rr.coherenceDecay,
+          interpretation: rr.interpretation,
+          levels: rr.levels.map((l) => ({ window: l.windowLabel, blocks: l.blocks, mean: +l.mean.toFixed(4) })),
+        };
+      }
+      return {
+        persistence: { channels: topoChannels, note: 'H0 sublevel persistence per channel — exact merge-tree bars; barcode entropy = regime turbulence.' },
+        renormalization: { channels: rgChannels, note: 'Block-average RG of the 10s series — Hurst exponent + coherence decay.' },
       };
     })(),
   };
