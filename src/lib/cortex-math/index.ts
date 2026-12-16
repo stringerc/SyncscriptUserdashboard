@@ -24,13 +24,15 @@ import * as activeInference from './active-inference';
 import * as stepindex from './stepindex';
 import * as mdl from './mdl';
 import * as induction from './induction';
+import * as planPhasor from './plan-phasor';
+import * as spectralGap from './spectral-gap';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // Lazy: this module is imported by client components too — a top-level
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -131,6 +133,49 @@ export function mathLayerDigest(depth = 0) {
     };
   } catch {}
 
+  // Plan-phasor interference: pending strategy proposals as phasors —
+  // same agent+resource scheduled in-phase = prospective pile-up.
+  let planInterferenceReport = null;
+  try {
+    const sp = readJson<any>(path.join(RUNTIME(), 'strategy-proposals.json'));
+    const list = Array.isArray(sp) ? sp : (sp?.proposals || []);
+    const pending = list.filter((p: any) => ['pending', 'approved'].includes(p.status));
+    planInterferenceReport = planPhasor.planInterference(pending.map((p: any) => ({
+      id: String(p.id || ''),
+      resourceKey: `${p.agentId || 'any'}:${String(p.title || p.action || '').slice(0, 60)}`,
+      startMs: p.decidedAt ? Date.parse(p.decidedAt) : (p.createdAt ? Date.parse(p.createdAt) : null),
+      weight: p.priority != null ? Number(p.priority) : 0.5,
+      label: String(p.title || '').slice(0, 80),
+    })));
+  } catch { }
+
+  // Spectral-gap fragility: fleet dependency graph Laplacian λ₂ + Fiedler
+  // bottleneck — robustness that R(t) coherence cannot see.
+  const FLEET_NODES = ['cortex-vite', 'magpie', 'phoenix', 'perception-vlm', 'emotion-ser', 'speaches', 'mlx-lm', 'mlx-abliterated', 'parakeet-stt', 'chatterbox-tts', 'imsg-rpc'];
+  const FLEET_EDGES = [
+    { a: 'cortex-vite', b: 'magpie' }, { a: 'cortex-vite', b: 'perception-vlm' },
+    { a: 'cortex-vite', b: 'emotion-ser' }, { a: 'cortex-vite', b: 'speaches' },
+    { a: 'cortex-vite', b: 'mlx-lm' }, { a: 'cortex-vite', b: 'mlx-abliterated' },
+    { a: 'cortex-vite', b: 'parakeet-stt' }, { a: 'cortex-vite', b: 'chatterbox-tts' },
+    { a: 'cortex-vite', b: 'imsg-rpc' }, { a: 'cortex-vite', b: 'phoenix' },
+    { a: 'speaches', b: 'parakeet-stt' }, { a: 'parakeet-stt', b: 'chatterbox-tts' },
+  ];
+  const spectralReport = spectralGap.spectralGap(FLEET_NODES, FLEET_EDGES);
+
+  // Resonance-coupled conformal: map live coherenceScore → adaptive α.
+  let resonanceConformal = null;
+  try {
+    const rs = readJson<any>(path.join(RUNTIME(), 'resonance', 'latest.json'));
+    const coh = typeof rs?.resonance?.coherenceScore === 'number' ? rs.resonance.coherenceScore : null;
+    if (coh !== null) {
+      resonanceConformal = {
+        coherence: +coh.toFixed(4),
+        alphaAtNominal01: +conformal.adaptiveAlpha(0.1, coh).toFixed(4),
+        stale: false,
+      };
+    }
+  } catch { }
+
   return {
     depth,
     kernel: kernel
@@ -163,5 +208,10 @@ export function mathLayerDigest(depth = 0) {
       inductionAt: inductionState?.computedAt ?? null,
     },
     revenue,
+    planPhasor: planInterferenceReport
+      ? { planCount: planInterferenceReport.planCount, resourceGroups: planInterferenceReport.resourceGroups, maxCoherence: +planInterferenceReport.maxCoherence.toFixed(4), pileups: planInterferenceReport.pileups, topGroup: planInterferenceReport.groups[0] ? { resourceKey: planInterferenceReport.groups[0].resourceKey, coherence: +planInterferenceReport.groups[0].coherence.toFixed(4), plans: planInterferenceReport.groups[0].plans.length } : null }
+      : { note: 'no pending proposals' },
+    spectralGap: spectralReport,
+    resonanceConformal,
   };
 }

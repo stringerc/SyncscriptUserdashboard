@@ -50,6 +50,7 @@
 <div class="card"><div class="summary" id="summary"></div></div>
 
 <div class="card"><h2>Ops Checklist — verified live</h2><div id="manual"><span class="empty">loading…</span></div></div>
+<div class="card"><h2>Her Wishlist</h2><div id="wishlist"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Today she moved</h2><div id="today"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Live Agent Tasks</h2><div id="tasks"><span class="empty">loading…</span></div></div>
 <div class="card"><h2>Distribution Queue</h2><div id="queue"><span class="empty">loading…</span></div></div>
@@ -89,6 +90,19 @@ async function refresh() {
           return `<div class="item ${done?'done':''}"><input type="checkbox" ${done?'checked':''} onchange="toggle('${it.id}',this.checked)"><label>${esc(it.label)}</label></div>`;
         }).join('');
       } catch { $('manual').innerHTML = '<span class="empty">checklist unavailable</span>'; }
+    }
+
+    // Her Wishlist — full ledger from mission.wishlist (active-first sort).
+    const wl = snap?.mission?.wishlist;
+    if (Array.isArray(wl) && wl.length) {
+      const shown = wl.slice(0, 20);
+      $('wishlist').innerHTML = shown.map(w => {
+        const ac = w.acTotal ? ` <span style="color:var(--dim)">[${w.acMet}/${w.acTotal} AC]</span>` : '';
+        const goal = w.goal ? ` <span class="badge queued">${esc(w.goal)}</span>` : '';
+        return `<div class="item"><span class="badge ${esc(w.status)}">${esc(w.status)}</span><span><b>${esc(w.id)}</b> ${esc(w.statement)}${ac}${goal}</span></div>`;
+      }).join('') + (wl.length > shown.length ? `<div class="empty">+ ${wl.length - shown.length} more</div>` : '');
+    } else {
+      $('wishlist').innerHTML = '<span class="empty">wishlist empty or unavailable</span>';
     }
 
     // Today she moved — tasks completed, proposals dispatched, wish moves.

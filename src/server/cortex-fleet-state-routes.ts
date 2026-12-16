@@ -91,6 +91,7 @@ export function registerCortexFleetStateRoutes(server: any, deps: Deps): void {
             verifiedAt: o.verifiedAt || null,
           }));
           const today: any = { tasks: [], proposals: [], wishes: [] };
+          const wishlist: any[] = [];
           try {
             const arch = path.join(process.cwd(), '.cortex-runtime', 'task-archive.jsonl');
             const lines = fsSync.readFileSync(arch, 'utf8').split('\n').filter(Boolean).slice(-600);
@@ -124,6 +125,22 @@ export function registerCortexFleetStateRoutes(server: any, deps: Deps): void {
               }
             }
             today.wishes = today.wishes.slice(-15).reverse();
+            // Full wishlist for the visualizer — every wish with status and
+            // acceptance-criteria progress, sorted active-first then newest.
+            const statusRank: Record<string, number> = { in_progress: 0, verifying: 1, accepted: 2, proposed: 3, failed: 4, rejected: 5, fulfilled: 6, rejected_fulfilled: 7 };
+            wishlist.push(...(doc.wishes || []).map((w: any) => {
+              const acs = Array.isArray(w.acceptanceCriteria) ? w.acceptanceCriteria : [];
+              return {
+                id: w.id,
+                statement: String(w.wishStatement || w.title || '').slice(0, 140),
+                status: w.status || 'proposed',
+                agent: w.assignedAgent || null,
+                goal: w.goal || null,
+                acMet: acs.filter((a: any) => a && a.met === true).length,
+                acTotal: acs.length,
+                updatedAt: w.updatedAtIso || w.updatedAt || null,
+              };
+            }).sort((a: any, b: any) => (statusRank[a.status] ?? 9) - (statusRank[b.status] ?? 9) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || ''))));
           } catch { }
           mission = {
             goals: gp.filter((g) => g.status === 'active').map((g) => ({ id: g.goalId, title: g.title.slice(0, 80), progress: g.progress, orphaned: g.orphaned })),
@@ -135,6 +152,7 @@ export function registerCortexFleetStateRoutes(server: any, deps: Deps): void {
               items: opsItems,
             },
             today,
+            wishlist,
             plannedBlocks: ms.blocks.filter((b) => b.status === 'planned').length,
             upcomingBlocks: ms.blocks
               .filter((b) => b.status === 'planned' && b.start > Date.now() - 3_600_000)

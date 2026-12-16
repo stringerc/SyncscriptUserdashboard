@@ -36,6 +36,31 @@ export function probNonconformity(p: number, outcome: 0 | 1): number {
   return Math.abs(outcome - Math.min(1, Math.max(0, p)));
 }
 
+/**
+ * adaptiveAlpha — resonance-coupled miscoverage target.
+ *
+ * Split-conformal's guarantee is distribution-free, so α can be steered
+ * by an external signal without breaking exchangeability — the coverage
+ * stays ≥ 1−α_eff for whatever α_eff is chosen at prediction time.
+ * Coherence c ∈ [0,1] (fleet R(t) mapped through posture) modulates α:
+ *   - c high (fleet locked)  → α_eff larger → tighter sets (trust the moment)
+ *   - c low  (decohered)     → α_eff smaller → wider sets (hedge)
+ * Bounded to [ALPHA_MIN, ALPHA_MAX] so sets never become trivial or
+ * absurdly conservative. HONEST CAVEAT: this couples interval width to a
+ * heuristic coherence signal — the per-set coverage guarantee holds for
+ * the realized α_eff under exchangeability, but α_eff itself is no longer
+ * a fixed design constant; long-run coverage can drift if coherence is
+ * autocorrelated with difficulty. Track realized coverage to detect that.
+ */
+export const ALPHA_MIN = 0.02;
+export const ALPHA_MAX = 0.30;
+export function adaptiveAlpha(alpha: number, coherence: number): number {
+  const c = Math.min(1, Math.max(0, coherence));
+  // coherence=1 → alpha*1.6 (tighter), coherence=0 → alpha*0.5 (wider)
+  const scale = 0.5 + 1.1 * c;
+  return Math.min(ALPHA_MAX, Math.max(ALPHA_MIN, alpha * scale));
+}
+
 export interface CalibrationReport {
   n: number;
   alpha: number;
