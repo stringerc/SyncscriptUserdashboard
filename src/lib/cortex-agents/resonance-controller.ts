@@ -48,12 +48,12 @@ const MIN_OUTCOMES_PER_ARM = 8;   // don't retune on noise
 
 /** Learned per-signal gain multipliers, bounded [0.5, 2.0]. Retuned from
  *  treatment-vs-control outcome deltas; missing/invalid file = all 1.0. */
-interface ResonanceParams { tail: number; noisy: number; rigid: number; capacity: number; pileup: number; fragility: number; updatedAt?: string }
+interface ResonanceParams { tail: number; noisy: number; rigid: number; capacity: number; pileup: number; fragility: number; absorbing: number; regime: number; obstruction: number; updatedAt?: string }
 const PARAM_BOUNDS: [number, number] = [0.5, 2.0];
 let paramsCache: { at: number; params: ResonanceParams } | null = null;
 
 function defaultParams(): ResonanceParams {
-  return { tail: 1, noisy: 1, rigid: 1, capacity: 1, pileup: 1, fragility: 1 };
+  return { tail: 1, noisy: 1, rigid: 1, capacity: 1, pileup: 1, fragility: 1, absorbing: 1, regime: 1, obstruction: 1 };
 }
 
 function clampParam(v: number): number {
@@ -65,7 +65,7 @@ function loadResonanceParams(now = Date.now()): ResonanceParams {
   let params = defaultParams();
   try {
     const raw = JSON.parse(fs.readFileSync(PARAMS_FILE, 'utf8'));
-    for (const k of ['tail', 'noisy', 'rigid', 'capacity', 'pileup', 'fragility'] as const) {
+    for (const k of ['tail', 'noisy', 'rigid', 'capacity', 'pileup', 'fragility', 'absorbing', 'regime', 'obstruction'] as const) {
       const v = Number(raw?.[k]);
       if (Number.isFinite(v)) params[k] = clampParam(v);
     }
@@ -115,14 +115,23 @@ export interface ResonancePosture {
   live: boolean;
   /** One-line human summary for dispatch reasons / endpoints. */
   summary: string;
-  /** cortex-math advisories (WISH-045/047/048 closed loop): pending-work
-   *  pile-ups, fleet structural fragility, cognitive coherence. Null when
-   *  the math layer is unavailable — advisory only, never gates. */
+  /** cortex-math advisories (resonance-calculus closed loop): pending-work
+   *  pile-ups, fleet structural fragility, cognitive coherence, attention
+   *  absorbing-regime, regime churn, belief obstruction. Null when the
+   *  math layer is unavailable — advisory only, never gates. */
   mathAdvisory?: {
     pileups: number;
     maxCoherence: number | null;
     fragility: number | null;
     cognitiveR: number | null;
+    /** Winner-stream dominance by the top attentional source (0..1). */
+    attentionDominance: number | null;
+    /** Φ_temporal — cross-cut MI of the winner→winner chain (nats). */
+    phiTemporal: number | null;
+    /** H1 total persistence of the (R,tail) flag complex — regime churn. */
+    regimeChurn: number | null;
+    /** Sheaf-frustration obstruction rank — belief conflict cycles. */
+    obstructionRank: number | null;
   } | null;
 }
 
@@ -141,12 +150,20 @@ function mathAdvisory(): NonNullable<ResonancePosture['mathAdvisory']> | null {
     const ph = m?.planPhasor;
     const sg = m?.spectralGap;
     const ck = m?.cognitiveKuramoto;
+    const topo = m?.resonanceTopology;
     if (!ph && !sg && !ck) return null;
+    const top = Array.isArray(ck?.topOscillators) ? ck.topOscillators[0] : null;
+    const decisions = typeof ck?.decisions === 'number' ? ck.decisions : 0;
     return {
       pileups: typeof ph?.pileups === 'number' ? ph.pileups : 0,
       maxCoherence: typeof ph?.maxCoherence === 'number' ? ph.maxCoherence : null,
       fragility: typeof sg?.fragility === 'number' ? sg.fragility : null,
       cognitiveR: typeof ck?.orderParameter === 'number' ? ck.orderParameter : null,
+      attentionDominance: top && decisions > 0 && typeof top.events === 'number'
+        ? Math.min(1, top.events / decisions) : null,
+      phiTemporal: typeof topo?.phiTemporal?.phiTemporal === 'number' ? topo.phiTemporal.phiTemporal : null,
+      regimeChurn: typeof topo?.h1Pairs?.totalPersistence === 'number' ? topo.h1Pairs.totalPersistence : null,
+      obstructionRank: typeof topo?.sheafCohomology?.obstructionRank === 'number' ? topo.sheafCohomology.obstructionRank : null,
     };
   } catch {
     return null;
@@ -262,7 +279,7 @@ export function maybeRetuneResonanceParams(now = Date.now()): void {
     // applied reasons include it; control outcomes are those whose
     // shadowReasons include it (would-have-fired). Compare failure rate
     // and median completed duration.
-    for (const [key, prefix] of [['tail', 'resonance-tail'], ['noisy', 'resonance-noisy'], ['rigid', 'resonance-rigid'], ['capacity', 'resonance-capacity'], ['pileup', 'resonance-pileup'], ['fragility', 'resonance-fragility']] as const) {
+    for (const [key, prefix] of [['tail', 'resonance-tail'], ['noisy', 'resonance-noisy'], ['rigid', 'resonance-rigid'], ['capacity', 'resonance-capacity'], ['pileup', 'resonance-pileup'], ['fragility', 'resonance-fragility'], ['absorbing', 'resonance-absorbing'], ['regime', 'resonance-regime'], ['obstruction', 'resonance-obstruction']] as const) {
       const has = (o: any, applied: boolean) => {
         const rs: string[] = applied ? (o.reasons || []) : (o.shadowReasons || []);
         return rs.some((r: string) => r === prefix || r.startsWith(prefix + ':'));
@@ -404,6 +421,36 @@ export function resonanceDispatchOverlay(
     const add = Math.round(180_000 * (ma.fragility - 0.5) * 2 * scale * params.fragility);
     extra += add;
     reasons.push(`resonance-fragility:${ma.fragility.toFixed(2)}`);
+  }
+
+  // Absorbing attention regime (phiTemporal gap-closure): winner stream
+  // dominated by one source AND temporally decomposable → autonomous
+  // dispatch feeds a self-referential loop. Hold non-urgent work so
+  // dream/goal cycles get room to break the attractor.
+  if (ma && ma.attentionDominance !== null && ma.attentionDominance > 0.5
+      && ma.phiTemporal !== null && ma.phiTemporal <= 0.05) {
+    const add = Math.round(90_000 * ma.attentionDominance * scale * params.absorbing);
+    extra += add;
+    reasons.push(`resonance-absorbing:${ma.attentionDominance.toFixed(2)}`);
+  }
+
+  // Regime churn (h1Pairs): high total persistence in the (R,tail) flag
+  // complex = the fleet's state trajectory is weaving through many
+  // short-lived loops — regime instability. Proportional caution.
+  if (ma && ma.regimeChurn !== null && ma.regimeChurn > 0.015) {
+    const churn = Math.min(1, ma.regimeChurn / 0.05);
+    const add = Math.round(120_000 * churn * scale * params.regime);
+    extra += add;
+    reasons.push(`resonance-regime:${ma.regimeChurn.toFixed(4)}`);
+  }
+
+  // Belief obstruction (sheaf-cohomology): frustration cycles in her
+  // belief cover → hold dispatch so consolidation can resolve them.
+  if (ma && ma.obstructionRank !== null && ma.obstructionRank > 0) {
+    const sev = Math.min(1, ma.obstructionRank / 3);
+    const add = Math.round(60_000 * sev * scale * params.obstruction);
+    extra += add;
+    reasons.push(`resonance-obstruction:${ma.obstructionRank}`);
   }
 
   const shadowExtraMs = Math.min(extra, MAX_EXTRA_DELAY_MS);
