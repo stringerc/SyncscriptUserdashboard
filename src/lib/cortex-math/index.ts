@@ -26,13 +26,14 @@ import * as mdl from './mdl';
 import * as induction from './induction';
 import * as planPhasor from './plan-phasor';
 import * as spectralGap from './spectral-gap';
+import * as cognitiveKuramoto from './cognitive-kuramoto';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // Lazy: this module is imported by client components too — a top-level
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -213,5 +214,23 @@ export function mathLayerDigest(depth = 0) {
       : { note: 'no pending proposals' },
     spectralGap: spectralReport,
     resonanceConformal,
+    cognitiveKuramoto: (() => {
+      const trace = readJsonl<any>(path.join(RUNTIME(), 'attention-trace.jsonl'), 500);
+      const bcasts = readJsonl<any>(path.join(RUNTIME(), 'workspace-broadcasts.jsonl'), 300);
+      if (!trace.length) return { note: 'no attention trace yet' };
+      const r = cognitiveKuramoto.cognitiveKuramoto(trace, bcasts);
+      return {
+        decisions: r.decisions,
+        sources: r.sources,
+        orderParameter: +r.orderParameter.toFixed(4),
+        ignitionCorrelation: r.ignitionCorrelation === null ? null : +r.ignitionCorrelation.toFixed(4),
+        transitions: r.transitions,
+        topOscillators: r.oscillators.slice(0, 6).map((o) => ({
+          source: o.source, events: o.events, wins: o.wins,
+          phase: +o.phase.toFixed(3), frequency: +o.frequency.toFixed(3),
+        })),
+        note: r.note,
+      };
+    })(),
   };
 }
