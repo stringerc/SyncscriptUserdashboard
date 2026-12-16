@@ -163,7 +163,12 @@ function mathAdvisory(): NonNullable<ResonancePosture['mathAdvisory']> | null {
         ? Math.min(1, top.events / decisions) : null,
       phiTemporal: typeof topo?.phiTemporal?.phiTemporal === 'number' ? topo.phiTemporal.phiTemporal : null,
       regimeChurn: typeof topo?.h1Pairs?.totalPersistence === 'number' ? topo.h1Pairs.totalPersistence : null,
-      obstructionRank: typeof topo?.sheafCohomology?.obstructionRank === 'number' ? topo.sheafCohomology.obstructionRank : null,
+      // Strongest available obstruction measure: frustration-graph β1
+      // (proxy) OR content-coefficient sheaf H¹ (exact on learned ρ's).
+      obstructionRank: Math.max(
+        typeof topo?.sheafCohomology?.obstructionRank === 'number' ? topo.sheafCohomology.obstructionRank : 0,
+        typeof topo?.sheafH1Content?.h1Rank === 'number' ? topo.sheafH1Content.h1Rank : 0,
+      ) || null,
     };
   } catch {
     return null;
