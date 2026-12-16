@@ -32,13 +32,14 @@ import * as persistence from './persistence';
 import * as renormalization from './renormalization';
 import * as sheafCohomology from './sheaf-cohomology';
 import * as stochasticResonance from './stochastic-resonance';
+import * as phiProxy from './phi-proxy';
 
 const IS_NODE = typeof process !== 'undefined' && !!process?.versions?.node;
 // Lazy: this module is imported by client components too — a top-level
 // process.env/cwd read crashes the browser bundle ("process is not defined").
 const RUNTIME = () => process.env.CORTEX_AGENTS_STATE_DIR || path.join(process.cwd(), '.cortex-runtime');
 
-export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance };
+export { effects, conformal, sheaf, activeInference, stepindex, mdl, induction, planPhasor, spectralGap, cognitiveKuramoto, controllability, persistence, renormalization, sheafCohomology, stochasticResonance, phiProxy };
 
 function readJsonl<T = any>(file: string, maxLines = 2000): T[] {
   try {
@@ -307,6 +308,29 @@ export function mathLayerDigest(depth = 0) {
             };
           }
           return { channels: out, note: 'SR sweep on subthreshold-band anomalies (robust-z band); optimalSigma/dPrime per channel.' };
+        })(),
+        phiProxy: (() => {
+          const trace = readJsonl<any>(path.join(RUNTIME(), 'attention-trace.jsonl'), 500);
+          if (trace.length < 50) return { note: 'insufficient attention trace' };
+          const co = new Map<string, number>();
+          const nodeSet = new Set<string>();
+          for (const d of trace) {
+            const srcs = [...new Set(((d.candidates || []) as any[]).map((c: any) => cognitiveKuramoto.sourceLabel(String(c.text || ''), String(c.kind || 'inner'))))];
+            for (const s of srcs) nodeSet.add(s);
+            for (let i = 0; i < srcs.length; i++) for (let j = i + 1; j < srcs.length; j++) {
+              const k = [srcs[i], srcs[j]].sort().join('|');
+              co.set(k, (co.get(k) || 0) + 1);
+            }
+          }
+          const r = phiProxy.phiProxy([...nodeSet], co);
+          return {
+            nodes: r.nodes, edges: r.edges,
+            phiProxy: +r.phiProxy.toFixed(4),
+            integrationRatio: r.integrationRatio === null ? null : +r.integrationRatio.toFixed(4),
+            partitionsEvaluated: r.partitionsEvaluated,
+            mip: r.mip ? { partition: r.mip.partition, mutualInformation: +r.mip.mutualInformation.toFixed(4) } : null,
+            note: r.note,
+          };
         })(),
       };
     })(),
